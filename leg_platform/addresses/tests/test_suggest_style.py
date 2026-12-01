@@ -54,6 +54,18 @@ class StylesheetLoadingTests(SimpleTestCase):
         self.assertIn("--address-accent", ADMIN)
         self.assertIn(".form-row.address-host", ADMIN)
 
+    def test_the_widgets_take_the_width_of_the_row_in_the_column_layout_of_the_administration(self):
+        # Django 6 makes .flex-container a column with align-items: flex-start; without stretch the overlay of the
+        # notice and of the list has zero width (the notice breaks after every word).
+        admin = re.sub(r"/\*.*?\*/", "", ADMIN, flags=re.S)
+        match = re.search(
+            r"\.form-row \.flex-container > \.address-assist,\s*\.form-row \.flex-container > \.address-notice\s*\{(.*?)\}",
+            admin,
+            re.S,
+        )
+        self.assertIsNotNone(match)
+        self.assertIn("align-self: stretch", match.group(1))
+
     def test_the_stylesheet_is_a_static_file_without_imports_of_its_own(self):
         self.assertNotIn("@import", COMMENTLESS)
         self.assertNotIn("url(", COMMENTLESS)
