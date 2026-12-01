@@ -490,6 +490,56 @@ class PublicationTests(TestCase):
         self.assertFalse(Plant.objects.filter(generation=stray).exists())
         self.assertEqual(Plant.objects.count(), 2)
 
+    def publish_stopped(self, lines, checksum="f" * 64):
+        """Publishes ``lines`` in chunks of one; the stop signal of the worker arrives after the first chunk."""
+        original = plants._insert
+
+        def stopping(rows, progress):
+            original(rows, progress)
+            raise jobs.WorkerStopped
+
+        with patch.object(plants, "PLANT_CHUNK_ROWS", 1), patch.object(plants, "_insert", stopping), \
+                patch.object(plants, "_delete_generation", wraps=plants._delete_generation) as delete, \
+                self.assertRaises(jobs.WorkerStopped):
+            self.publish(lines, checksum=checksum)
+        return delete
+
+    def test_a_stop_during_the_load_leaves_the_published_register_and_deletes_nothing(self):
+        # D-133, stage rehearsal 2026-12-01: the deletion before the interruption is recorded could outlast the stop
+        # timeout of the service; the rows of the stopped run stay invisible until the next run deletes them.
+        self.publish([plant_line(1), plant_line(2)])
+        published = PlantRegister.objects.get(pk=1)
+        delete = self.publish_stopped([plant_line(3), plant_line(4)])
+        delete.assert_not_called()
+        register = PlantRegister.objects.get(pk=1)
+        self.assertEqual((register.generation, register.checksum, register.row_count), (published.generation, CHECKSUM, 2))
+        self.assertEqual(Plant.objects.exclude(generation=published.generation).count(), 1)
+        self.assertEqual(plant_lookup.plant_summary(1003).count, 0)
+        self.assertEqual(plant_lookup.plant_summary(1001).count, 1)
+
+    def test_the_next_run_deletes_the_rows_of_a_stopped_one_also_with_an_unchanged_file(self):
+        self.publish([plant_line(1), plant_line(2)])
+        published = PlantRegister.objects.get(pk=1).generation
+        self.publish_stopped([plant_line(3), plant_line(4)])
+        # The same file as the published one: nothing is loaded, but the leftover is deleted.
+        self.assertEqual(self.publish([plant_line(1), plant_line(2)]), 2)
+        self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {published})
+        # And after a changed file only its new generation stays.
+        self.publish_stopped([plant_line(3), plant_line(4)])
+        self.publish([plant_line(5), plant_line(6)], checksum="e" * 64)
+        current = PlantRegister.objects.get(pk=1).generation
+        self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {current})
+
+    def test_an_ordinary_failure_still_deletes_the_unpublished_rows(self):
+        self.publish([plant_line(number) for number in range(1, 101)])
+        before = PlantRegister.objects.get(pk=1).generation
+        with patch.object(plants, "_delete_generation", wraps=plants._delete_generation) as delete, \
+                self.assertRaises(importer.ImportFailure):
+            # Twice the rows of the published register: refused after the load.
+            self.publish([plant_line(number) for number in range(1, 301)], checksum="b" * 64)
+        delete.assert_called_once()
+        self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {before})
+
     def test_several_plants_of_one_building_are_summed_and_their_coordinates_averaged(self):
         self.publish([
             plant_line(1, EGID="5000", TotalPower="10", _x="2600000.000", _y="1200000.000"),

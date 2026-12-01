@@ -544,6 +544,14 @@ def execute(claimed, progress=None):
     transformer = None
     try:
         try:
+            if claimed.took_over:
+                # The process that held the job is gone (its heartbeat or lease ran out, D-090). If it was an address
+                # import, it may still hold the lease on the directory: free it whatever source runs now, so that a
+                # killed address import followed by a plant or transformer job does not block the next address import
+                # for the six hours of ``importer.IMPORT_LEASE`` (D-133). The previous holder gave no sign of life (stale
+                # heartbeat or expired job lease); a writer that is still alive loses the lease at its next chunk and
+                # cannot publish (the chunk insert, the switch and the release are guarded by its token).
+                clear_stale_lease()
             if claimed.source == ImportRequest.Source.TRANSFORMER:
                 from .transformers import run_scan
 
@@ -554,9 +562,6 @@ def execute(claimed, progress=None):
 
                 count = import_plants(claim_token=claimed.token, **options)
             else:
-                if claimed.took_over:
-                    # The process that held the lease on the directory is gone (its heartbeat or lease ran out, D-090).
-                    clear_stale_lease()
                 if claimed.manual:
                     count = import_directory(repair=True, **options)
                 else:

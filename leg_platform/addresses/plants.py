@@ -285,6 +285,16 @@ def _prune_generations(keep):
         _delete_generation(generation)
 
 
+def _prune_quietly(keep, progress):
+    """Delete every generation except ``keep`` after a switch; a database error only leaves them to the next run."""
+    try:
+        if progress is not None:
+            progress.phase("finishing")
+        _prune_generations(keep)
+    except DatabaseError:
+        logger.warning("Old plant register generations could not be deleted.")
+
+
 def _switch(generation, previous, claim_token, values):
     """The one switch of the published generation (D-117, M4).
 
@@ -318,11 +328,19 @@ def _publish(archive, checksum, data_date, progress, claim_token):
 
     The same file as the published one (same SHA-256) is not loaded again: its plants and counts stay, and the statistic
     is rewritten with the time of this run and the current address count (D-117).
+
+    A failure (``Exception``) deletes the rows of the unpublished generation. A stop (``jobs.WorkerStopped`` and the
+    other ``BaseException`` that are no ``Exception``) does not: the deletion could outlast the stop timeout of the
+    service, which would then kill the process before the interruption is recorded and the job queued again (D-133).
+    The rows stay invisible (``PlantRegister.generation`` names the published generation); the next successful run
+    deletes them, also when its file is unchanged.
     """
     register, _created = PlantRegister.objects.get_or_create(pk=1)
     if register.row_count > 0 and register.checksum == checksum:
         values = {"data_date": data_date, "imported_at": timezone.now(), "address_count": _address_count()}
         _switch(register.generation, register.generation, claim_token, values)
+        # What a stopped or killed run left behind (usually nothing).
+        _prune_quietly(register.generation, None)
         return register.row_count
     previous = register.generation
     previous_count = register.row_count
@@ -345,16 +363,11 @@ def _publish(archive, checksum, data_date, progress, claim_token):
         if progress is not None:
             progress.phase("publishing")
         _switch(generation, previous, claim_token, values)
-    except BaseException:
+    except Exception:
         _discard_generation(generation)
         raise
     # Only the new generation is kept after the switch: every other one, not just the previous one (M4).
-    try:
-        if progress is not None:
-            progress.phase("finishing")
-        _prune_generations(generation)
-    except DatabaseError:
-        logger.warning("Old plant register generations could not be deleted.")
+    _prune_quietly(generation, progress)
     # After the claim is still ours: no write follows the checkpoint.
     _finish_file()
     return stored
