@@ -3,6 +3,12 @@
 Connections are read-only (``PRAGMA query_only``) unless the process called ``mark_writer`` (the
 worker, operator commands, ``migrate``). This guards against code mistakes, not against a
 compromised web process (same service user).
+
+A marker also applies to a directory connection the calling thread already opened read-only: it is closed, and the next
+query opens a writable one. ``run_scheduled_tasks`` runs every task in one process, and a task before
+``scheduled_address_import`` reads the directory (``fill_transformer_circuits``); without the close, that read-only
+connection stayed open and the daily import failed with "attempt to write a readonly database" (found on the stage
+rehearsal, 2026-12-01).
 """
 
 import os
@@ -26,18 +32,42 @@ _writer = False
 _thread = threading.local()
 
 
+def _close_read_only_connection():
+    """Close the read-only directory connection of the calling thread, if one is open (see the module docstring).
+
+    Django keeps one connection per alias and thread, so only the calling thread's connection is concerned; another
+    thread keeps its read-only connection. Inside an open transaction on the directory the connection cannot be closed
+    without breaking that transaction: a code mistake, refused before anything changes.
+    """
+    connection = getattr(_thread, "read_only_connection", None)
+    if connection is None:
+        return
+    if connection.connection is not None and connection.in_atomic_block:
+        raise RuntimeError(
+            "The address directory connection is read-only and inside a transaction; declare the writer before it."
+        )
+    _thread.read_only_connection = None
+    connection.close()
+
+
 def mark_writer():
-    """Declare that this process may write the directory; call before the first directory connection."""
+    """Declare that this process may write the directory, from now on.
+
+    Best called before the first directory connection; a read-only connection the calling thread already opened is
+    closed, so the next query opens a writable one (raises RuntimeError inside a transaction on the directory).
+    """
     global _writer
+    _close_read_only_connection()
     _writer = True
 
 
 def mark_thread_writer():
-    """Declare that the calling thread (an import thread of the web process) may write the directory.
+    """Declare that the calling thread (the housekeeping thread of the button, D-119) may write the directory.
 
-    Call it before the thread's first directory connection and ``unmark_thread_writer`` (with a
-    close of the thread's connections) when the thread ends.
+    Best called before the thread's first directory connection (an open read-only one is closed, as for
+    ``mark_writer``), and ``unmark_thread_writer`` (with a close of the thread's connections) when the thread ends.
     """
+    _close_read_only_connection()
     _thread.writer = True
 
 
@@ -240,8 +270,14 @@ def directory_database(path):
 
 
 def _make_connection_read_only(sender, connection, **kwargs):
-    if connection.alias == DIRECTORY_ALIAS and not is_writer():
-        connection.connection.execute("PRAGMA query_only = ON")
+    if connection.alias != DIRECTORY_ALIAS:
+        return
+    if is_writer():
+        _thread.read_only_connection = None
+        return
+    connection.connection.execute("PRAGMA query_only = ON")
+    # Remembered for this thread, so that a later ``mark_writer`` can close it (Django opens connections per thread).
+    _thread.read_only_connection = connection
 
 
 connection_created.connect(_make_connection_read_only, dispatch_uid="addresses-read-only")

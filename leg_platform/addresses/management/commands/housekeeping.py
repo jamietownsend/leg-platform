@@ -27,10 +27,10 @@ class Command(BaseCommand):
         parser.add_argument("--now", action="store_true", help="Start a run now (manual).")
 
     def handle(self, *args, **options):
-        # This process is the one writer of the address directory file for the run (storage.mark_writer).
-        mark_writer()
+        # This process writes the address directory file only when a run starts (storage.mark_writer, called after the
+        # lease is taken): the other ticks of run_scheduled_tasks leave it, and the tasks after it, read-only (D-075).
         if options["now"]:
-            result = housekeeping.run_now("manual")
+            result = housekeeping.run_now("manual", on_start=mark_writer)
         else:
-            result = housekeeping.run_scheduled()
+            result = housekeeping.run_scheduled(on_start=mark_writer)
         self.stdout.write(MESSAGES.get(result, "The housekeeping did not start."))

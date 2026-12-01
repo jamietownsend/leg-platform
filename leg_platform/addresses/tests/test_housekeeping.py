@@ -265,9 +265,12 @@ class ScheduleTests(HousekeepingBase):
         self.assertEqual(SecurityEvent.objects.filter(event=SecurityEvent.Event.HOUSEKEEPING_RUN).count(), 1)
 
     def test_the_command_runs_the_weekly_check_by_default(self):
-        with patch.object(housekeeping, "run_scheduled", return_value=housekeeping.NOT_SUNDAY) as scheduled,                 patch("leg_platform.addresses.storage.mark_writer"):
+        from leg_platform.addresses.management.commands import housekeeping as command
+
+        with patch.object(housekeeping, "run_scheduled", return_value=housekeeping.NOT_SUNDAY) as scheduled:
             call_command("housekeeping")
-        scheduled.assert_called_once_with()
+        # The process becomes a writer only when the run starts (D-075): the marker is handed over, not called.
+        scheduled.assert_called_once_with(on_start=command.mark_writer)
 
 
 class AdminPermissionTests(HousekeepingBase):

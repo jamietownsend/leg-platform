@@ -439,21 +439,36 @@ def _release_lease():
     HousekeepingStatus.objects.filter(pk=1).update(running_until=None, finished_at=timezone.now())
 
 
-def run_now(trigger, actor=None, now=None):
-    """Run the housekeeping in this process (the command, the scheduled run). Returns ``DONE`` or a refusal."""
+def run_now(trigger, actor=None, now=None, *, on_start=None):
+    """Run the housekeeping in this process (the command, the scheduled run). Returns ``DONE`` or a refusal.
+
+    ``on_start`` is called once the lease is taken, before the first access to the directory file: the command passes
+    the writer marker of ``storage``, so a refused run leaves the process a reader (D-075)."""
     now = now or timezone.now()
     refusal = _claim(trigger, actor, now)
     if refusal:
         return refusal
-    _execute(now)  # releases the lease in every case
+    _start(now, on_start)
     return DONE
 
 
-def run_scheduled(now=None):
+def _start(now, on_start):
+    """``on_start``, then both steps; the lease is released in every case."""
+    try:
+        if on_start is not None:
+            on_start()
+    except BaseException:
+        _release_lease()
+        raise
+    _execute(now)  # releases the lease in every case
+
+
+def run_scheduled(now=None, *, on_start=None):
     """The weekly scheduled run (``run_scheduled_tasks``): Sunday from ``SCHEDULED_TIME``, once per ISO week.
 
     A manual run in the same week counts as the week's run (its ``last_run_week`` is set), so the scheduled run
-    then does not start again.
+    then does not start again. ``on_start`` as for ``run_now``: on every other call (each tick of the scheduled tasks)
+    the process stays a reader.
     """
     now = now or timezone.now()
     local = timezone.localtime(now)
@@ -464,7 +479,7 @@ def run_scheduled(now=None):
     refusal = _claim("scheduled", None, now, once_per_week=True)
     if refusal:
         return refusal
-    _execute(now)  # releases the lease in every case
+    _start(now, on_start)
     return DONE
 
 
