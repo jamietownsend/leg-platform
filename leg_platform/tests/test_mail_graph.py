@@ -1,19 +1,25 @@
 """Tests of the Microsoft Graph email backend and its certificate configuration (D-006).
 
-No test contacts Microsoft: MSAL and the HTTP request are replaced by mocks. Addresses use the
-reserved domain example.com (RFC 2606).
+No test contacts Microsoft: MSAL and the HTTP request are replaced by mocks, or the endpoint URLs are pointed at a
+local server on 127.0.0.1 (GraphTlsVerificationTests). Addresses use the reserved domain example.com (RFC 2606).
 """
 
+import contextlib
 import io
 import json
+import os
+import ssl
+import tempfile
 import threading
 import warnings
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 from urllib.error import HTTPError, URLError
-from urllib.request import Request
+from urllib.parse import quote
+from urllib.request import HTTPSHandler, Request
 
+import msal
 import requests
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -32,8 +38,10 @@ from leg_platform.accounts.tests.helpers import instance_mail_addresses
 from leg_platform.accounts.encryption import DecryptionError, is_current
 from leg_platform.accounts.models import GRAPH_CERTIFICATE_KEY_PURPOSE, GraphConfiguration, SecurityEvent
 from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.tests.test_mail_smtp import write_certificate
 from leg_platform.mail import (
     GRAPH_TIMEOUT_SECONDS,
+    TOKEN_UNAVAILABLE_MESSAGE,
     GraphEmailBackend,
     GraphEmailError,
     _TokenSession,
@@ -615,3 +623,234 @@ class GraphRedirectTests(SimpleTestCase):
             urlopen(Request(url, data=b"{}", method="POST"), timeout=5)
         self.assertEqual(context.exception.code, 302)
         self.assertEqual(requested, ["/start"])
+
+
+class LocalHttpsServer(ThreadingHTTPServer):
+    """An HTTPS server on 127.0.0.1 (no other network) that answers like the Microsoft login (tenant discovery and
+    token) and like Graph (sendMail). ``requests`` records ``(method, path, has Authorization)`` of every HTTP request
+    that arrives, which is only possible after a TLS handshake that the client accepted."""
+
+    def __init__(self, certificate):
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.load_cert_chain(*certificate)
+        self.requests = []
+        super().__init__(("127.0.0.1", 0), self._handler())
+        self.port = self.server_address[1]
+
+    def get_request(self):
+        # The handshake runs here; a client that refuses the certificate ends it with an OSError (ssl.SSLError),
+        # which socketserver drops before any request is read.
+        connection, address = self.socket.accept()
+        connection.settimeout(10)
+        return self.tls.wrap_socket(connection, server_side=True), address
+
+    def handle_error(self, request, client_address):
+        pass
+
+    def _handler(self):
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def record(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                server.requests.append((self.command, self.path, "Authorization" in self.headers))
+
+            def answer(self, status, payload=None):
+                data = json.dumps(payload).encode() if payload is not None else b""
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self.record()
+                base = f"https://localhost:{server.port}/{TENANT_ID}"
+                if self.path == f"/{TENANT_ID}/v2.0/.well-known/openid-configuration":
+                    self.answer(200, {
+                        "authorization_endpoint": f"{base}/oauth2/v2.0/authorize",
+                        "token_endpoint": f"{base}/oauth2/v2.0/token",
+                        "issuer": f"{base}/v2.0",
+                    })
+                else:
+                    self.answer(404, {})
+
+            def do_POST(self):
+                self.record()
+                if self.path == f"/{TENANT_ID}/oauth2/v2.0/token":
+                    self.answer(200, {"access_token": TOKEN, "token_type": "Bearer", "expires_in": 3600})
+                elif self.path.endswith("/sendMail"):
+                    self.answer(202)
+                else:
+                    self.answer(404, {})
+
+            def log_message(self, format, *args):
+                pass
+
+        return Handler
+
+
+@override_settings(EMAIL_MODE="graph")
+@instance_mail_addresses(sender_address=SENDER)
+class GraphTlsVerificationTests(TestCase):
+    """The TLS checks of the Graph delivery against a real TLS stack on 127.0.0.1: the sendMail request (urllib,
+    ``mail.urlopen``) and the token request (MSAL with ``mail._TokenSession``). Only the endpoint URLs are pointed at
+    the local server; the TLS handling is the one of ``leg_platform.mail``. A trusted certificate for the host is the
+    control that the server and the redirected URLs work."""
+
+    SEND_PATH = f"/v1.0/users/{quote(SENDER, safe='')}/sendMail"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.private_pem, cls.certificate_pem = make_credentials()
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.directory.cleanup)
+        cls.localhost = write_certificate(cls.directory.name, ["localhost"])
+        cls.other_host = write_certificate(cls.directory.name, ["graph.example.org"])
+
+    def setUp(self):
+        configuration = GraphConfiguration.load()
+        configuration.tenant_id = TENANT_ID
+        configuration.client_id = CLIENT_ID
+        configuration.sender_address = SENDER
+        configuration.save()
+        configuration.set_certificate(self.private_pem, self.certificate_pem)
+
+    def server(self, certificate):
+        server = LocalHttpsServer(certificate)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"https://localhost:{server.port}"
+        for patcher in (
+            mock.patch("leg_platform.mail.GRAPH_SEND_MAIL_URL", base + "/v1.0/users/{sender}/sendMail"),
+            mock.patch("leg_platform.mail.LOGIN_AUTHORITY_URL", base + "/{tenant_id}"),
+            # MSAL asks login.microsoftonline.com about an authority host it does not know (instance discovery);
+            # known, the local host gets the tenant discovery directly, so no request leaves the machine.
+            mock.patch("msal.authority.WELL_KNOWN_AUTHORITY_HOSTS", msal.authority.WELL_KNOWN_AUTHORITY_HOSTS | {"localhost"}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return server
+
+    @staticmethod
+    def https_handler():
+        return next(handler for handler in urlopen.__self__.handlers if isinstance(handler, HTTPSHandler))
+
+    def trusting(self, certificate):
+        """Both clients with the test certificate as their trust store and nothing else changed: for ``mail.urlopen``
+        a context that copies the checks of the opener's own context (so a weaker opener weakens it too), for MSAL the
+        CA bundle of requests (``REQUESTS_CA_BUNDLE``; the session's own ``verify`` stays)."""
+        own = self.https_handler()._context
+        context = ssl.create_default_context(cafile=str(certificate[0]))
+        context.check_hostname = own.check_hostname
+        context.verify_mode = own.verify_mode
+        context.minimum_version = own.minimum_version
+        return (
+            mock.patch.object(self.https_handler(), "_context", context),
+            mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": str(certificate[0])}),
+        )
+
+    def fixed_token(self):
+        application = mock.Mock()
+        application.acquire_token_for_client.return_value = {"access_token": TOKEN}
+        return mock.patch("leg_platform.mail.msal.ConfidentialClientApplication", return_value=application)
+
+    def send(self):
+        message = mail.EmailMessage("Subject", "Body text of the message", SENDER, ["recipient@example.com"])
+        return GraphEmailBackend().send_messages([message])
+
+    @contextlib.contextmanager
+    def retry_logged(self):
+        """The retry of the session (``HTTPAdapter(max_retries=1)``) is logged by urllib3 with the request path, which
+        holds the tenant ID; never the token, the client assertion or the private key."""
+        with self.assertLogs("urllib3", level="WARNING") as logs:
+            yield
+        for line in logs.output:
+            self.assertIn("CERTIFICATE_VERIFY_FAILED", line)
+            for secret in (TOKEN, "client_assertion", "PRIVATE KEY"):
+                self.assertNotIn(secret, line)
+
+    def assert_refused_without_secret(self, error):
+        text = str(error.exception)
+        for secret in (TOKEN, "Body text of the message", "recipient@example.com", "localhost", TENANT_ID, CLIENT_ID):
+            self.assertNotIn(secret, text)
+        self.assertIsNone(error.exception.__cause__)
+        self.assertTrue(error.exception.__suppress_context__)
+
+    def test_the_opener_verifies_certificate_and_host_name(self):
+        context = self.https_handler()._context
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_with_a_trusted_certificate_for_the_host_token_and_send_reach_the_local_server(self):
+        server = self.server(self.localhost)
+        trust_urllib, trust_requests = self.trusting(self.localhost)
+
+        with trust_urllib, trust_requests:
+            self.assertEqual(self.send(), 1)
+
+        self.assertEqual(
+            server.requests,
+            [
+                ("GET", f"/{TENANT_ID}/v2.0/.well-known/openid-configuration", False),
+                ("POST", f"/{TENANT_ID}/oauth2/v2.0/token", False),
+                ("POST", self.SEND_PATH, True),
+            ],
+        )
+
+    def test_send_to_a_server_with_an_untrusted_certificate_is_refused(self):
+        server = self.server(self.localhost)
+
+        with self.fixed_token(), self.assertRaises(GraphEmailError) as error:
+            self.send()
+
+        self.assertEqual(str(error.exception), "Microsoft Graph could not be reached; no email was sent.")
+        self.assert_refused_without_secret(error)
+        self.assertEqual(server.requests, [])
+
+    def test_send_to_a_server_with_a_trusted_certificate_for_another_host_is_refused(self):
+        server = self.server(self.other_host)
+        trust_urllib, _trust_requests = self.trusting(self.other_host)
+
+        with self.fixed_token(), trust_urllib, self.assertRaises(GraphEmailError) as error:
+            self.send()
+
+        self.assertEqual(str(error.exception), "Microsoft Graph could not be reached; no email was sent.")
+        self.assert_refused_without_secret(error)
+        self.assertEqual(server.requests, [])
+
+    def test_send_with_a_trusted_certificate_for_the_host_is_the_control(self):
+        server = self.server(self.localhost)
+        trust_urllib, _trust_requests = self.trusting(self.localhost)
+
+        with self.fixed_token(), trust_urllib:
+            self.assertEqual(self.send(), 1)
+
+        self.assertEqual(server.requests, [("POST", self.SEND_PATH, True)])
+
+    def test_token_request_to_a_server_with_an_untrusted_certificate_is_refused(self):
+        server = self.server(self.localhost)
+
+        with self.retry_logged(), mock.patch("leg_platform.mail.urlopen") as send:
+            with self.assertRaises(GraphEmailError) as error:
+                self.send()
+
+        self.assertEqual(str(error.exception), TOKEN_UNAVAILABLE_MESSAGE)
+        self.assert_refused_without_secret(error)
+        self.assertEqual(server.requests, [])
+        send.assert_not_called()
+
+    def test_token_request_to_a_server_with_a_trusted_certificate_for_another_host_is_refused(self):
+        server = self.server(self.other_host)
+        _trust_urllib, trust_requests = self.trusting(self.other_host)
+
+        with trust_requests, self.retry_logged(), mock.patch("leg_platform.mail.urlopen") as send:
+            with self.assertRaises(GraphEmailError) as error:
+                self.send()
+
+        self.assertEqual(str(error.exception), TOKEN_UNAVAILABLE_MESSAGE)
+        self.assert_refused_without_secret(error)
+        self.assertEqual(server.requests, [])
+        send.assert_not_called()

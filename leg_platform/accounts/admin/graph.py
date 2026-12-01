@@ -1,5 +1,7 @@
-"""Administration of the E-Mail chapter (D-006, D-116): the Microsoft Graph delivery, the sender and the contact
-address, and a link to the email texts. One row, system administrators only."""
+"""Administration of the E-Mail chapter (D-006, D-116, D-143): the sender and the contact address, a link to the email
+texts and, with EMAIL_MODE graph (and console), the Microsoft Graph delivery. With EMAIL_MODE=smtp the Graph fields are
+neither shown nor accepted; the SMTP access lives only in the environment (D-143). One row, system administrators
+only."""
 
 import logging
 
@@ -26,8 +28,9 @@ from leg_platform.accounts.models import (
     GraphConfiguration,
     SecurityEvent,
 )
-from leg_platform.environment import EMAIL_MODE_CONSOLE
-from leg_platform.mail import GraphEmailBackend, GraphEmailError
+from leg_platform.environment import EMAIL_MODE_CONSOLE, EMAIL_MODE_SMTP
+from leg_platform.mail import EmailDeliveryError, GraphEmailBackend
+from leg_platform.smtp_mail import SmtpEmailBackend
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +39,8 @@ Event = SecurityEvent.Event
 GRAPH_CONFIGURATION_PK = 1
 GRAPH_UPLOAD_MAX_BYTES = 16 * 1024
 GRAPH_SETTING_FIELDS = ("tenant_id", "client_id", "sender_address", "contact_address")
+# The fields of the chapter with EMAIL_MODE=smtp: no Graph application, no certificate (D-143).
+SMTP_SETTING_FIELDS = ("sender_address", "contact_address")
 
 
 class GraphConfigurationForm(forms.ModelForm):
@@ -82,8 +87,45 @@ class GraphConfigurationForm(forms.ModelForm):
         return private_key_pem, certificate_pem
 
 
+class SmtpConfigurationForm(forms.ModelForm):
+    """The form with EMAIL_MODE=smtp: only the sender and the contact address, so no Graph value and no certificate
+    upload can be written while they are not shown (D-143)."""
+
+    # Never set: the form has no certificate upload. save_model() reads it from either form.
+    new_certificate = None
+
+    class Meta:
+        model = GraphConfiguration
+        fields = SMTP_SETTING_FIELDS
+
+
+# The fieldsets of both modes.
+SENDER_FIELDSET = (
+    _("Sender and contact"),
+    {
+        "description": _(
+            "All emails are sent from the sender address; without it no email is sent. The messages of the "
+            "contact form go to the contact address."
+        ),
+        "fields": ("sender_address", "contact_address"),
+    },
+)
+TEXTS_FIELDSET = (
+    _("Email texts"),
+    {
+        "description": _("The subject and the text of every email are edited under Mail texts."),
+        "fields": ("mail_texts_link",),
+    },
+)
+
+
+def smtp_mode():
+    return settings.EMAIL_MODE == EMAIL_MODE_SMTP
+
+
 class GraphConfigurationAdmin(admin.ModelAdmin):
-    """No row can be added or deleted; only the public certificate data is displayed."""
+    """No row can be added or deleted; only the public certificate data is displayed. With EMAIL_MODE=smtp only the
+    sender, the contact address and the link to the texts are shown and accepted (``get_fieldsets``, ``get_form``)."""
 
     form = GraphConfigurationForm
     fieldsets = (
@@ -94,16 +136,7 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
                 "fields": ("tenant_id", "client_id", "is_ready"),
             },
         ),
-        (
-            _("Sender and contact"),
-            {
-                "description": _(
-                    "All emails are sent from the sender address; without it no email is sent. The messages of the "
-                    "contact form go to the contact address."
-                ),
-                "fields": ("sender_address", "contact_address"),
-            },
-        ),
+        SENDER_FIELDSET,
         (
             _("Certificate"),
             {
@@ -117,13 +150,23 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
                 )
             },
         ),
+        TEXTS_FIELDSET,
+    )
+    smtp_fieldsets = (
         (
-            _("Email texts"),
+            _("Sending of emails (SMTP)"),
             {
-                "description": _("The subject and the text of every email are edited under Mail texts."),
-                "fields": ("mail_texts_link",),
+                # Only a note: host, user name and password are never shown in the administration (D-143).
+                "description": _(
+                    "The emails are sent through an SMTP server. Its access (server, security, user name and "
+                    "password) is set in the environment file of the server (docs/DEPLOYMENT.md, section 5), not "
+                    "here."
+                ),
+                "fields": (),
             },
         ),
+        SENDER_FIELDSET,
+        TEXTS_FIELDSET,
     )
     readonly_fields = (
         "is_ready",
@@ -182,6 +225,15 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
             return expires
         return format_html("{} <strong>{}</strong>", expires, note)
 
+    def get_fieldsets(self, request, obj=None):
+        return self.smtp_fieldsets if smtp_mode() else super().get_fieldsets(request, obj)
+
+    def get_form(self, request, obj=None, **kwargs):
+        if smtp_mode():
+            # The form class itself has no Graph field and no upload; get_fieldsets() names no other field either.
+            kwargs["form"] = SmtpConfigurationForm
+        return super().get_form(request, obj, **kwargs)
+
     @staticmethod
     def _change_url():
         return reverse("admin:accounts_graphconfiguration_change", args=(GRAPH_CONFIGURATION_PK,))
@@ -200,14 +252,14 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
         return HttpResponseRedirect(self._change_url())
 
     def save_model(self, request, obj, form, change):
+        # Only the fields of the form's mode are compared and written; with smtp the Graph values stay as stored.
+        fields = SMTP_SETTING_FIELDS if isinstance(form, SmtpConfigurationForm) else GRAPH_SETTING_FIELDS
         with transaction.atomic():
             stored = GraphConfiguration.objects.select_for_update().get(pk=obj.pk)
-            settings_changed = any(
-                getattr(stored, name) != getattr(obj, name) for name in GRAPH_SETTING_FIELDS
-            )
+            settings_changed = any(getattr(stored, name) != getattr(obj, name) for name in fields)
             if form.new_certificate is None:
                 # Only the settings are written; the certificate fields keep their stored values.
-                obj.save(update_fields=(*GRAPH_SETTING_FIELDS, "updated_at"))
+                obj.save(update_fields=(*fields, "updated_at"))
             else:
                 # The upload was checked in the form; set_certificate() stores it encrypted.
                 obj.set_certificate(*form.new_certificate)
@@ -230,8 +282,8 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
-    # Test email: through GraphEmailBackend, never the email framework, and only to the address
-    # of the person who asks.
+    # Test email: through the backend of the mode (GraphEmailBackend, or SmtpEmailBackend with EMAIL_MODE=smtp, D-143),
+    # never the email framework, and only to the address of the person who asks.
 
     def get_urls(self):
         info = self.opts.app_label, self.opts.model_name
@@ -248,6 +300,11 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
     @staticmethod
     def _test_refusal(configuration, address):
         """Return the reason why no test email may be sent to the address, or None."""
+        if settings.EMAIL_MODE == EMAIL_MODE_SMTP:
+            # The SMTP delivery needs no Microsoft Graph certificate, only the sender (D-143).
+            if not configuration.sender_address:
+                return _("The sender address is not set. Save it first.")
+            return None
         if not configuration.is_configured:
             return _(
                 "The Microsoft Graph configuration is incomplete. Save the settings and upload "
@@ -275,6 +332,7 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
             "original": configuration,
             "address": request.user.email,
             "refusal": self._test_refusal(configuration, request.user.email),
+            "smtp": settings.EMAIL_MODE == EMAIL_MODE_SMTP,
             "change_url": self._change_url(),
         }
         return TemplateResponse(request, "admin/accounts/graphconfiguration/send_test.html", context)
@@ -299,15 +357,20 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
         if refusal is not None:
             self.message_user(request, refusal, messages.ERROR)
             return
-        message = emails.graph_test_message(address, configuration.sender_address)
+        if settings.EMAIL_MODE == EMAIL_MODE_SMTP:
+            delivery, backend = "SMTP", SmtpEmailBackend
+            message = emails.smtp_test_message(address, configuration.sender_address)
+        else:
+            delivery, backend = "Microsoft Graph", GraphEmailBackend
+            message = emails.graph_test_message(address, configuration.sender_address)
         try:
-            sent = GraphEmailBackend().send_messages([message])
-        except GraphEmailError as error:
-            # The text of GraphEmailError names no secret, address or token.
-            logger.error("A Microsoft Graph test email could not be sent: %s", error)
+            sent = backend().send_messages([message])
+        except EmailDeliveryError as error:
+            # The text of an EmailDeliveryError names no secret, address, token or server reply.
+            logger.error("A %s test email could not be sent: %s", delivery, error)
             sent = 0
         except Exception as error:  # noqa: BLE001 - any other failure; only its class is logged
-            logger.error("A Microsoft Graph test email could not be sent: %s.", type(error).__name__)
+            logger.error("A %s test email could not be sent: %s.", delivery, type(error).__name__)
             sent = 0
         if sent == 1:
             self.message_user(

@@ -23,7 +23,7 @@ from leg_platform.community.models import Direction
 from leg_platform.community.persons import PersonError
 from leg_platform.customer import banners, card_edit, contact, forms, limits, overview, returns, texts
 from leg_platform.customer.access import CustomerAccessMixin
-from leg_platform.mail import GraphEmailError
+from leg_platform.mail import EmailDeliveryError
 from leg_platform.customer.wizard import too_many_requests
 from leg_platform.downloads import pdf_attachment, pdf_inline
 
@@ -242,7 +242,7 @@ class ContactView(CustomerAccessMixin, View):
             return self.show(request, form)
         try:
             phone = contact.send(request.user, form.cleaned_data)
-        except (GraphEmailError, OSError):
+        except (EmailDeliveryError, OSError):
             messages.error(request, texts.message("contact_failed"))
             return self.show(request, form)
         if phone and phone != str(request.user.phone_number or ""):

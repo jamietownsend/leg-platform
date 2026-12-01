@@ -8,6 +8,7 @@ tests can call them with any values. Error messages never contain secret values.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import unicodedata
@@ -25,7 +26,25 @@ APP_ENVS = (APP_ENV_LOCAL, APP_ENV_STAGE, APP_ENV_PRODUCTION)
 
 EMAIL_MODE_CONSOLE = "console"
 EMAIL_MODE_GRAPH = "graph"
-EMAIL_MODES = (EMAIL_MODE_CONSOLE, EMAIL_MODE_GRAPH)
+EMAIL_MODE_SMTP = "smtp"
+
+# SMTP delivery (D-143): implicit TLS or STARTTLS, never plain text.
+SMTP_SECURITY_SSL = "ssl"
+SMTP_SECURITY_STARTTLS = "starttls"
+SMTP_SECURITIES = (SMTP_SECURITY_SSL, SMTP_SECURITY_STARTTLS)
+# The submission ports of RFC 8314 (section 3.3, implicit TLS) and RFC 6409 (section 3.1, STARTTLS).
+SMTP_DEFAULT_PORTS = {SMTP_SECURITY_SSL: 465, SMTP_SECURITY_STARTTLS: 587}
+# Read only with EMAIL_MODE=smtp; with any other mode a value refuses the start, so it is never ignored silently.
+SMTP_VARIABLES = (
+    "EMAIL_SMTP_HOST",
+    "EMAIL_SMTP_PORT",
+    "EMAIL_SMTP_SECURITY",
+    "EMAIL_SMTP_USERNAME",
+    "EMAIL_SMTP_PASSWORD",
+)
+# Where an operator sets the variables (docs/DEPLOYMENT.md, section 5; docs/STARTUP.md, sections 4 and 6).
+SERVER_ENVIRONMENT_FILE = "/etc/leg-platform/app.env"
+WITHHELD_VALUE_NOTE = "The value is not shown because it might contain a secret."
 
 # One year, the value Django's documentation calls common for SECURE_HSTS_SECONDS.
 DEFAULT_HSTS_SECONDS = 31536000
@@ -67,14 +86,36 @@ LOCAL_INSTANCE_BASE_URL = "http://127.0.0.1:8000"
 _TRUE_VALUES = ("true",)
 _FALSE_VALUES = ("false",)
 
-# Delivery modes per APP_ENV (D-028, D-070, D-116): local allows console output (the default); stage and
-# production allow only Microsoft Graph delivery, so security links never reach console or server logs and stage
-# behaves exactly like production.
+# Delivery modes per APP_ENV (D-028, D-070, D-116, D-143): local allows console output (the default) and SMTP; stage
+# and production allow Microsoft Graph or SMTP delivery, never the console, so security links never reach console or
+# server logs, and stage behaves exactly like production.
 ALLOWED_EMAIL_MODES = {
-    APP_ENV_LOCAL: (EMAIL_MODE_CONSOLE,),
-    APP_ENV_STAGE: (EMAIL_MODE_GRAPH,),
-    APP_ENV_PRODUCTION: (EMAIL_MODE_GRAPH,),
+    APP_ENV_LOCAL: (EMAIL_MODE_CONSOLE, EMAIL_MODE_SMTP),
+    APP_ENV_STAGE: (EMAIL_MODE_GRAPH, EMAIL_MODE_SMTP),
+    APP_ENV_PRODUCTION: (EMAIL_MODE_GRAPH, EMAIL_MODE_SMTP),
 }
+
+
+@dataclass(frozen=True)
+class SmtpDelivery:
+    """The SMTP delivery (D-143). The password, the user name and the host never appear in repr()."""
+
+    host: str
+    port: int
+    security: str
+    username: str
+    password: str
+
+    @property
+    def use_ssl(self) -> bool:
+        return self.security == SMTP_SECURITY_SSL
+
+    @property
+    def use_tls(self) -> bool:
+        return self.security == SMTP_SECURITY_STARTTLS
+
+    def __repr__(self) -> str:
+        return f"SmtpDelivery(security={self.security!r}, port={self.port!r})"
 
 
 @dataclass(frozen=True)
@@ -111,6 +152,8 @@ class EnvironmentConfig:
     log_directory: str = ""
     # The one server that collects the Swisseldex Datahub messages (D-139); never with APP_ENV=local.
     datahub_collection_allowed: bool = False
+    # Only with EMAIL_MODE=smtp (D-143); None otherwise.
+    email_smtp: SmtpDelivery | None = None
 
     @property
     def is_local(self) -> bool:
@@ -148,8 +191,13 @@ def _parse_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
 def parse_app_env(env: Mapping[str, str]) -> str:
     value = _get(env, "APP_ENV")
     if value not in APP_ENVS:
+        # The value is not repeated (a malformed line could carry a secret into it); APP_ENV itself is unknown here,
+        # so both places are named.
         raise ImproperlyConfigured(
-            f"APP_ENV must be one of {', '.join(APP_ENVS)}; got {value!r}."
+            f"APP_ENV must be one of {', '.join(APP_ENVS)}. Set APP_ENV in the environment file "
+            f"{SERVER_ENVIRONMENT_FILE} on a server (docs/DEPLOYMENT.md, section 5), or locally in the environment "
+            f"variables of the process (user variables or the start block, docs/STARTUP.md, sections 4 and 6). "
+            f"{WITHHELD_VALUE_NOTE}"
         )
     return value
 
@@ -288,16 +336,24 @@ def parse_email(env: Mapping[str, str], app_env: str) -> str:
         if app_env != APP_ENV_LOCAL:
             raise ImproperlyConfigured("EMAIL_MODE must be set outside APP_ENV=local.")
         mode = EMAIL_MODE_CONSOLE
-    if mode not in EMAIL_MODES:
-        raise ImproperlyConfigured(
-            f"EMAIL_MODE must be one of {', '.join(EMAIL_MODES)}; got {mode!r}."
-        )
     allowed = ALLOWED_EMAIL_MODES[app_env]
     if mode not in allowed:
+        # The value is not repeated: a malformed line of the environment could carry a secret into it.
         raise ImproperlyConfigured(
-            f"APP_ENV={app_env} allows only EMAIL_MODE={' or '.join(allowed)}; got {mode!r}."
+            f"EMAIL_MODE has a value that is not allowed with APP_ENV={app_env}. Allowed: {', '.join(allowed)}. "
+            f"{where_to_set('EMAIL_MODE', app_env)} {WITHHELD_VALUE_NOTE}"
         )
     return mode
+
+
+def where_to_set(name: str, app_env: str) -> str:
+    """The sentence of a start error that says where the operator corrects a variable."""
+    if app_env == APP_ENV_LOCAL:
+        return (
+            f"Set {name} in the environment variables of the process (user variables or the start block, "
+            f"docs/STARTUP.md, sections 4 and 6)."
+        )
+    return f"Set {name} in the environment file {SERVER_ENVIRONMENT_FILE} (docs/DEPLOYMENT.md, section 5)."
 
 
 def is_valid_sender_address(value: str) -> bool:
@@ -416,6 +472,81 @@ def parse_instance_link(env: Mapping[str, str], name: str, required: bool) -> st
 _SENDER_ADDRESS = re.compile(
     r"[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
 )
+
+
+# A host name of one or more labels (RFC 1123, section 2.1), optionally ending in a dot.
+_HOST_NAME = re.compile(
+    r"(?=[A-Za-z0-9.-]{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?"
+)
+
+
+def _is_host(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return bool(_HOST_NAME.fullmatch(value))
+    return True
+
+
+def parse_smtp(env: Mapping[str, str], app_env: str, email_mode: str) -> SmtpDelivery | None:
+    """Return the SMTP delivery for EMAIL_MODE=smtp, else None (D-143).
+
+    The variables are read only in that mode; with another mode a value refuses the start. Error messages name the
+    variable and where to set it, never its value.
+    """
+    if email_mode != EMAIL_MODE_SMTP:
+        for name in SMTP_VARIABLES:
+            if _get(env, name):
+                raise ImproperlyConfigured(
+                    f"{name} is read only with EMAIL_MODE=smtp (D-143). Remove it: {where_to_set(name, app_env)}"
+                )
+        return None
+    values = {
+        name: _get(env, name)
+        for name in ("EMAIL_SMTP_HOST", "EMAIL_SMTP_SECURITY", "EMAIL_SMTP_USERNAME", "EMAIL_SMTP_PASSWORD")
+    }
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        raise ImproperlyConfigured(
+            f"Missing SMTP settings for EMAIL_MODE=smtp: {', '.join(missing)}. {where_to_set(missing[0], app_env)}"
+        )
+
+    def invalid(name: str, rule: str) -> ImproperlyConfigured:
+        return ImproperlyConfigured(f"{name} {rule}. {where_to_set(name, app_env)} {WITHHELD_VALUE_NOTE}")
+
+    host = values["EMAIL_SMTP_HOST"]
+    if not _is_host(host):
+        raise invalid("EMAIL_SMTP_HOST", "must be a host name or an IP address")
+    security = values["EMAIL_SMTP_SECURITY"].lower()
+    if security not in SMTP_SECURITIES:
+        # No plain-text option and no fallback: the connection is always encrypted.
+        raise invalid("EMAIL_SMTP_SECURITY", f"must be one of {', '.join(SMTP_SECURITIES)}")
+    port_value = _get(env, "EMAIL_SMTP_PORT")
+    if not port_value:
+        port = SMTP_DEFAULT_PORTS[security]
+    elif _is_ascii_number(port_value) and PORT_MIN <= int(port_value) <= PORT_MAX:
+        port = int(port_value)
+    else:
+        raise invalid("EMAIL_SMTP_PORT", f"must be a number from {PORT_MIN} to {PORT_MAX}")
+    username = values["EMAIL_SMTP_USERNAME"]
+    if has_unsafe_url_character(username):
+        raise invalid("EMAIL_SMTP_USERNAME", "must not contain white space or control characters")
+    if not username.isascii():
+        # smtplib encodes the AUTH exchange as ASCII; a non-ASCII value would fail at the first send.
+        raise invalid("EMAIL_SMTP_USERNAME", "must contain ASCII characters only")
+    password = values["EMAIL_SMTP_PASSWORD"]
+    if any(unicodedata.category(character) in ("Cc", "Zl", "Zp") for character in password):
+        raise invalid("EMAIL_SMTP_PASSWORD", "must not contain control or line separator characters")
+    if not password.isascii():
+        raise invalid("EMAIL_SMTP_PASSWORD", "must contain ASCII characters only")
+    return SmtpDelivery(
+        host=host,
+        port=port,
+        security=security,
+        username=username,
+        password=values["EMAIL_SMTP_PASSWORD"],
+    )
 
 
 def parse_security_log_retention(env: Mapping[str, str]) -> tuple[int, int]:
@@ -566,6 +697,7 @@ def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
     debug = parse_debug(env, app_env)
     secret_key, secret_key_fallbacks = parse_secret_keys(env, app_env)
     email_mode = parse_email(env, app_env)
+    email_smtp = parse_smtp(env, app_env, email_mode)
     database = parse_database(env)
     security_log_retention = parse_security_log_retention(env)
     allowed_hosts = parse_allowed_hosts(env, app_env)
@@ -601,6 +733,7 @@ def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
         address_import_automatic=_parse_bool(env, "ADDRESS_IMPORT_AUTOMATIC", True),
         log_directory=parse_log_directory(env, app_env),
         datahub_collection_allowed=parse_datahub_collection_allowed(env, app_env),
+        email_smtp=email_smtp,
     )
 
 
@@ -641,12 +774,14 @@ def security_settings(config: EnvironmentConfig) -> dict[str, object]:
 def email_backend(config: EnvironmentConfig) -> str:
     """Return the email backend for EMAIL_MODE.
 
-    The mode graph sends through Microsoft Graph (``leg_platform.mail``). That backend fails
-    closed when it is not configured; it never falls back to Django's default SMTP backend or to
-    the console.
+    The mode graph sends through Microsoft Graph (``leg_platform.mail``). The mode smtp (D-143) sends
+    through ``leg_platform.smtp_mail`` (Django's SMTP backend with the settings of D-143). Both fail closed; neither
+    falls back to Django's default SMTP backend with its ``EMAIL_*`` settings or to the console.
     """
     if config.email_mode == EMAIL_MODE_CONSOLE:
         return "django.core.mail.backends.console.EmailBackend"
+    if config.email_mode == EMAIL_MODE_SMTP:
+        return "leg_platform.smtp_mail.SmtpEmailBackend"
     return "leg_platform.mail.GraphEmailBackend"
 
 

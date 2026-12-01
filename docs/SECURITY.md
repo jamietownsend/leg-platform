@@ -337,6 +337,8 @@ Sources: Django 6.0 docs (`SECURE_REFERRER_POLICY`, CSRF "Limitations", CSP refe
   * Backups hold the encrypted values, so a restore needs the same `SECRET_KEY` (or the fallback).
   * **Residual risk:** old plain values remain in backups made before migration `community/0005_encrypted_iban`, in the binary log and in freed database pages until overwritten (`docs/DEPLOYMENT.md`, section 12.3, step 6).
 * After accidental disclosure, revoke or rotate the affected secrets. If `SECRET_KEY` is changed without keeping the old key in `SECRET_KEY_FALLBACKS`, the Microsoft Graph certificate and private key must be uploaded again and the Swisseldex Datahub password entered again (D-139).
+* **SMTP password (D-143).** `EMAIL_SMTP_PASSWORD` lives only in the environment, like `DB_PASSWORD`: on a server in `/etc/leg-platform/app.env` (0600 root), never in the database, the administration, a log or an error message. It is usually a real mailbox password: use a dedicated portal mailbox with an app password of the provider.
+  * **Sent folder:** Graph sends with `saveToSentItems` false; SMTP has no such switch, and whether the provider keeps a copy of submitted mail is provider-dependent (Infomaniak: no Sent copy observed for one mailbox on a stage rehearsal on 2026-12-01, `docs/DECISIONS.md` section 15; the operator re-checks the Sent folder of the instance's own mailbox after the gate-1 test send; other providers unverified). Whoever holds the SMTP credential with mailbox access could then start a public password reset and read the live link in the Sent folder, which takes over every account without a second factor. Required before go-live: a submission-only credential without mailbox or IMAP access, or a verified absence of sent copies, or a server-side rule that deletes them permanently at once, not to Trash, verified by the operator (`docs/INSTALLATION.md`, "SMTP sender"; D-143).
 * **One database account for everything in MariaDB (D-075, approved deviation from D-033, D-049, D-052; risk assessment there).**
   * The address directory is public data without reference to a profile. It is kept in its own SQLite file (mode 0600 for the service user, not part of any backup).
   * Every process opens it read-only (`PRAGMA query_only`) unless it declares itself a writer (worker, operator commands, `migrate`; the web processes only through the import thread of section 6).
@@ -361,11 +363,12 @@ Sources: Django 6.0 docs (`SECURE_REFERRER_POLICY`, CSRF "Limitations", CSP refe
   * The configuration is accessible only to system administrators. Every change is logged.
   * The test send never displays secrets. Email logs contain no tokens, passwords or complete security links.
   * System emails are plain text embedded in a fixed HTML frame (D-137): all text and operator values are escaped, only clean https addresses are linked, no script, tracking, button or per-mail image address; the logo address is the public logo route without a token. Nothing of the body or HTML is logged.
-* **Delivery by environment (D-070, approved deviation from the stage allow-list of D-006 and D-028; risks and mitigations there).**
-  * Locally: console output (default) or Microsoft Graph restricted to allowed recipients.
-  * Stage and production allow only unrestricted Graph delivery. Security links never reach console or server logs, and stage does not differ from production.
+* **Delivery by environment (D-070, approved deviation from the stage allow-list of D-006 and D-028; D-143; risks and mitigations there).**
+  * Locally: console output (default) or SMTP (D-143); Graph is refused locally (D-116).
+  * Stage and production allow Graph or SMTP delivery without recipient restriction, never the console. Security links never reach console or server logs, and stage does not differ from production.
+  * SMTP (D-143): implicit TLS or STARTTLS only, certificate and host name verified, no plain-text fallback, 30 s timeout; only the sender of the chapter "Email"; `Auto-Submitted: auto-generated`; errors are logged by class and reply code, never with the server reply.
   * A stage instance is production-grade: same security configuration, separate database and secrets, no copy of production data, no real personal data of third parties without need. A mistyped test address receives real email.
-* Local Graph delivery uses a dedicated development app registration and sender mailbox, separate from stage and production (section 7; D-020).
+* Local delivery (SMTP) uses its own mailbox and credentials, separate from stage and production (section 7; D-020).
   * The sender and the contact address of emails are stored in the chapter "Email" of the administration (`GraphConfiguration`); the address of the portal (`INSTANCE_BASE_URL`) is an environment value. Only system administrators change the first two (D-116).
 * Automated tests never send real email (in-memory backend) and use only reserved domains (RFC 2606: `example.com`, `example.net`, `example.org`, `.test`, `.invalid`).
 * Automatic emails do not invite a reply (noreply sender by default). A mailbox that receives replies anyway can contain personal data.

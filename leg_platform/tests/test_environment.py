@@ -20,6 +20,8 @@ from leg_platform.environment import (
 STRONG_KEY = "test-key-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
 OTHER_STRONG_KEY = "other-test-key-" + "ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210zyxw"
 TEST_DB_PASSWORD = "test-password"
+TEST_SMTP_PASSWORD = "test-smtp-password-value"
+TEST_SMTP_USERNAME = "portal-sender@example.org"
 
 DEFAULT_EMAIL_MODE = {"local": "console", "stage": "graph", "production": "graph"}
 
@@ -41,6 +43,19 @@ def make_env(app_env="production", **overrides):
     return {name: value for name, value in env.items() if value is not None}
 
 
+def make_smtp_env(app_env="production", **overrides):
+    """Return a valid environment with EMAIL_MODE=smtp (D-143); an override of None removes the variable."""
+    values = {
+        "EMAIL_MODE": "smtp",
+        "EMAIL_SMTP_HOST": "smtp.example.org",
+        "EMAIL_SMTP_SECURITY": "starttls",
+        "EMAIL_SMTP_USERNAME": TEST_SMTP_USERNAME,
+        "EMAIL_SMTP_PASSWORD": TEST_SMTP_PASSWORD,
+    }
+    values.update(overrides)
+    return make_env(app_env, **values)
+
+
 class AppEnvTests(SimpleTestCase):
     def test_missing_app_env_refuses_start(self):
         with self.assertRaisesMessage(ImproperlyConfigured, "APP_ENV"):
@@ -55,6 +70,18 @@ class AppEnvTests(SimpleTestCase):
             with self.subTest(value=value):
                 with self.assertRaisesMessage(ImproperlyConfigured, "APP_ENV"):
                     load_environment(make_env(APP_ENV=value))
+
+    def test_an_unknown_app_env_is_not_repeated_and_the_places_are_named(self):
+        value = f"production DB_PASSWORD={TEST_SMTP_PASSWORD}"
+        with self.assertRaises(ImproperlyConfigured) as context:
+            load_environment(make_env(APP_ENV=value))
+        message = str(context.exception)
+        self.assertNotIn(TEST_SMTP_PASSWORD, message)
+        self.assertNotIn("DB_PASSWORD", message)
+        self.assertIn("APP_ENV must be one of local, stage, production.", message)
+        self.assertIn("/etc/leg-platform/app.env", message)
+        self.assertIn("docs/STARTUP.md, sections 4 and 6", message)
+        self.assertIn("The value is not shown because it might contain a secret.", message)
 
     def test_known_app_envs_are_accepted(self):
         for value in ("local", "stage", "production"):
@@ -226,20 +253,42 @@ class EmailModeTests(SimpleTestCase):
                     with self.assertRaisesMessage(ImproperlyConfigured, "EMAIL_MODE"):
                         load_environment(make_env(app_env, EMAIL_MODE=value))
 
-    def test_local_allows_only_console_and_not_graph(self):
-        # Unrestricted delivery stays production-only (D-028, D-116: the allowlist mode is gone).
+    def test_local_allows_console_and_smtp_and_not_graph(self):
+        # Graph is refused locally (D-116); SMTP is allowed in every environment (D-143).
         self.assertEqual(load_environment(make_env("local", EMAIL_MODE="console")).email_mode, "console")
-        with self.assertRaisesMessage(ImproperlyConfigured, "EMAIL_MODE=console"):
+        self.assertEqual(load_environment(make_smtp_env("local")).email_mode, "smtp")
+        with self.assertRaisesMessage(ImproperlyConfigured, "Allowed: console, smtp."):
             load_environment(make_env("local", EMAIL_MODE="graph"))
 
     def test_unknown_mode_refuses_start(self):
-        with self.assertRaisesMessage(ImproperlyConfigured, "EMAIL_MODE"):
-            load_environment(make_env("local", EMAIL_MODE="smtp"))
+        for value in ("sendmail", "allowlist", "SMTP"):
+            with self.subTest(value=value), self.assertRaisesMessage(ImproperlyConfigured, "EMAIL_MODE"):
+                load_environment(make_env("local", EMAIL_MODE=value))
+
+    def test_the_message_names_the_place_and_never_the_value(self):
+        # A malformed environment line can put other values, such as a password, into EMAIL_MODE.
+        value = f"smtp EMAIL_SMTP_PASSWORD={TEST_SMTP_PASSWORD}"
+        cases = {
+            "production": ("Allowed: graph, smtp.", "/etc/leg-platform/app.env (docs/DEPLOYMENT.md, section 5)"),
+            "stage": ("Allowed: graph, smtp.", "/etc/leg-platform/app.env (docs/DEPLOYMENT.md, section 5)"),
+            "local": ("Allowed: console, smtp.", "docs/STARTUP.md, sections 4 and 6"),
+        }
+        for app_env, (allowed, place) in cases.items():
+            with self.subTest(app_env=app_env):
+                with self.assertRaises(ImproperlyConfigured) as context:
+                    load_environment(make_env(app_env, EMAIL_MODE=value))
+                message = str(context.exception)
+                self.assertIn(f"EMAIL_MODE has a value that is not allowed with APP_ENV={app_env}.", message)
+                self.assertIn(allowed, message)
+                self.assertIn(place, message)
+                self.assertIn("The value is not shown because it might contain a secret.", message)
+                self.assertNotIn(TEST_SMTP_PASSWORD, message)
+                self.assertNotIn("EMAIL_SMTP_PASSWORD", message)
 
     def test_console_refused_in_stage_and_production(self):
-        # Stage behaves exactly like production: unrestricted Graph delivery only (D-070).
+        # Stage behaves exactly like production: never the console (D-070).
         for app_env in ("stage", "production"):
-            with self.subTest(app_env=app_env), self.assertRaisesMessage(ImproperlyConfigured, "EMAIL_MODE=graph"):
+            with self.subTest(app_env=app_env), self.assertRaisesMessage(ImproperlyConfigured, "Allowed: graph, smtp."):
                 load_environment(make_env(app_env, EMAIL_MODE="console"))
 
     def test_graph_refused_locally(self):
@@ -258,11 +307,14 @@ class EmailModeTests(SimpleTestCase):
         self.assertEqual(silenced_system_checks(stage), silenced_system_checks(production))
 
     def test_allowed_combinations(self):
-        allowed = {"local": ("console",), "stage": ("graph",), "production": ("graph",)}
+        allowed = {"local": ("console", "smtp"), "stage": ("graph", "smtp"), "production": ("graph", "smtp")}
         for app_env, modes in allowed.items():
-            for mode in ("console", "graph"):
+            for mode in ("console", "graph", "smtp"):
                 with self.subTest(app_env=app_env, mode=mode):
-                    env = make_env(app_env, EMAIL_MODE=mode)
+                    if mode == "smtp":
+                        env = make_smtp_env(app_env)
+                    else:
+                        env = make_env(app_env, EMAIL_MODE=mode)
                     if mode in modes:
                         self.assertEqual(load_environment(env).email_mode, mode)
                     else:
@@ -374,8 +426,127 @@ class MovedToAdministrationTests(SimpleTestCase):
             with self.subTest(name=name), self.assertRaisesMessage(ImproperlyConfigured, name):
                 load_environment(make_env(**{name: "portal@example.org"}))
 
+    def test_the_allowed_recipients_refuse_the_start_also_with_smtp(self):
+        # The allowlist stays removed (D-116); the SMTP mode does not read it either (D-143).
+        for app_env in ("local", "stage", "production"):
+            with self.subTest(app_env=app_env), self.assertRaisesMessage(ImproperlyConfigured, "EMAIL_ALLOWED_RECIPIENTS"):
+                load_environment(make_smtp_env(app_env, EMAIL_ALLOWED_RECIPIENTS="portal@example.org"))
+
     def test_without_them_the_start_is_valid(self):
         self.assertEqual(load_environment(make_env("production")).email_mode, "graph")
+
+
+class SmtpModeTests(SimpleTestCase):
+    """EMAIL_MODE=smtp (D-143): every environment, encrypted only; no message repeats a value."""
+
+    def assert_refused(self, env, expected, *secrets):
+        with self.assertRaises(ImproperlyConfigured) as context:
+            load_environment(env)
+        message = str(context.exception)
+        self.assertIn(expected, message)
+        for secret in (TEST_SMTP_PASSWORD, TEST_SMTP_USERNAME, *secrets):
+            self.assertNotIn(secret, message)
+        return message
+
+    def test_smtp_starts_in_every_environment(self):
+        for app_env in ("local", "stage", "production"):
+            with self.subTest(app_env=app_env):
+                config = load_environment(make_smtp_env(app_env))
+                smtp = config.email_smtp
+                self.assertEqual(config.email_mode, "smtp")
+                self.assertEqual(
+                    (smtp.host, smtp.port, smtp.security, smtp.username, smtp.password),
+                    ("smtp.example.org", 587, "starttls", TEST_SMTP_USERNAME, TEST_SMTP_PASSWORD),
+                )
+                self.assertEqual(email_backend(config), "leg_platform.smtp_mail.SmtpEmailBackend")
+
+    def test_stage_and_production_keep_their_rules_with_smtp(self):
+        for app_env in ("stage", "production"):
+            with self.subTest(app_env=app_env):
+                config = load_environment(make_smtp_env(app_env))
+                self.assertEqual(security_settings(config), security_settings(load_environment(make_env(app_env))))
+                with self.assertRaisesMessage(ImproperlyConfigured, "DJANGO_SECRET_KEY"):
+                    load_environment(make_smtp_env(app_env, DJANGO_SECRET_KEY="short"))
+                with self.assertRaisesMessage(ImproperlyConfigured, "DJANGO_DEBUG"):
+                    load_environment(make_smtp_env(app_env, DJANGO_DEBUG="True"))
+        stage = load_environment(make_smtp_env("stage"))
+        production = load_environment(make_smtp_env("production"))
+        self.assertEqual({**vars(stage), "app_env": None}, {**vars(production), "app_env": None})
+
+    def test_the_default_port_follows_the_security(self):
+        self.assertEqual(load_environment(make_smtp_env(EMAIL_SMTP_SECURITY="ssl")).email_smtp.port, 465)
+        self.assertEqual(load_environment(make_smtp_env(EMAIL_SMTP_SECURITY="starttls")).email_smtp.port, 587)
+        self.assertEqual(load_environment(make_smtp_env(EMAIL_SMTP_PORT="2525")).email_smtp.port, 2525)
+        smtp = load_environment(make_smtp_env(EMAIL_SMTP_SECURITY="ssl")).email_smtp
+        self.assertEqual((smtp.use_ssl, smtp.use_tls), (True, False))
+        smtp = load_environment(make_smtp_env(EMAIL_SMTP_SECURITY="starttls")).email_smtp
+        self.assertEqual((smtp.use_ssl, smtp.use_tls), (False, True))
+
+    def test_smtp_variables_refuse_the_start_with_another_mode(self):
+        smtp_only = {
+            "EMAIL_SMTP_HOST": "smtp.example.org",
+            "EMAIL_SMTP_PORT": "587",
+            "EMAIL_SMTP_SECURITY": "starttls",
+            "EMAIL_SMTP_USERNAME": TEST_SMTP_USERNAME,
+            "EMAIL_SMTP_PASSWORD": TEST_SMTP_PASSWORD,
+        }
+        for app_env, mode in (("local", "console"), ("stage", "graph"), ("production", "graph")):
+            for name, value in smtp_only.items():
+                with self.subTest(app_env=app_env, name=name):
+                    self.assert_refused(make_env(app_env, EMAIL_MODE=mode, **{name: value}), name)
+
+    def test_missing_settings_refuse_the_start_and_are_named(self):
+        for name in ("EMAIL_SMTP_HOST", "EMAIL_SMTP_SECURITY", "EMAIL_SMTP_USERNAME", "EMAIL_SMTP_PASSWORD"):
+            for value in (None, "", "   "):
+                with self.subTest(name=name, value=value):
+                    self.assert_refused(make_smtp_env(**{name: value}), name)
+
+    def test_only_encrypted_connections_are_accepted(self):
+        for value in ("none", "plaintext", "tls-maybe", "ssl,starttls", "starttls-optional"):
+            with self.subTest(value=value):
+                self.assert_refused(make_smtp_env(EMAIL_SMTP_SECURITY=value), "EMAIL_SMTP_SECURITY", value)
+
+    def test_invalid_host_and_port_refuse_the_start(self):
+        for value in ("smtp://smtp.example.org", "smtp.example.org:587", "user@smtp.example.org", "smtp example.org",
+                      "-smtp.example.org", "smtp.example.org/"):
+            with self.subTest(host=value):
+                self.assert_refused(make_smtp_env(EMAIL_SMTP_HOST=value), "EMAIL_SMTP_HOST", value)
+        for value in ("0", "65536", "-1", "port", "\u00b2"):
+            with self.subTest(port=value):
+                self.assert_refused(make_smtp_env(EMAIL_SMTP_PORT=value), "EMAIL_SMTP_PORT")
+        for value in ("127.0.0.1", "::1", "localhost", "mail.example.org"):
+            with self.subTest(valid_host=value):
+                self.assertEqual(load_environment(make_smtp_env(EMAIL_SMTP_HOST=value)).email_smtp.host, value)
+
+    def test_control_characters_in_the_credentials_refuse_the_start(self):
+        self.assert_refused(make_smtp_env(EMAIL_SMTP_USERNAME="user\r\nname@example.org"), "EMAIL_SMTP_USERNAME")
+        self.assert_refused(
+            make_smtp_env(EMAIL_SMTP_PASSWORD="hunter-value\nRCPT TO:x"), "EMAIL_SMTP_PASSWORD", "hunter-value", "RCPT"
+        )
+
+    def test_non_ascii_credentials_refuse_the_start(self):
+        # smtplib encodes the AUTH exchange as ASCII (Lib/smtplib.py, SMTP.auth).
+        self.assert_refused(make_smtp_env(EMAIL_SMTP_PASSWORD="pässwort-value"), "EMAIL_SMTP_PASSWORD", "pässwort")
+        self.assert_refused(make_smtp_env(EMAIL_SMTP_USERNAME="pörtal@example.org"), "EMAIL_SMTP_USERNAME", "pörtal")
+
+    def test_a_withheld_value_says_where_to_set_it(self):
+        for app_env, place in (
+            ("production", "Set EMAIL_SMTP_SECURITY in the environment file /etc/leg-platform/app.env"),
+            ("local", "Set EMAIL_SMTP_SECURITY in the environment variables of the process"),
+        ):
+            with self.subTest(app_env=app_env):
+                message = self.assert_refused(make_smtp_env(app_env, EMAIL_SMTP_SECURITY="plain"), place, "plain")
+                self.assertIn("The value is not shown because it might contain a secret.", message)
+
+    def test_repr_shows_neither_password_nor_user_name_nor_host(self):
+        config = load_environment(make_smtp_env())
+        for text in (repr(config), repr(config.email_smtp), str(config.email_smtp)):
+            for secret in (TEST_SMTP_PASSWORD, TEST_SMTP_USERNAME, "smtp.example.org"):
+                self.assertNotIn(secret, text)
+
+    def test_other_modes_have_no_smtp_delivery(self):
+        self.assertIsNone(load_environment(make_env("local")).email_smtp)
+        self.assertIsNone(load_environment(make_env("production")).email_smtp)
 
 
 class AddressDirectoryFileTests(SimpleTestCase):

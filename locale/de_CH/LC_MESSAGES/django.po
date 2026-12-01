@@ -1963,6 +1963,21 @@ msgstr ""
 "Ein erfolgreicher Versand bestätigt nur, dass Microsoft Graph die E-Mail "
 "angenommen hat. Prüfen Sie den Posteingang, ob sie angekommen ist."
 
+msgid "Test email of the SMTP delivery"
+msgstr "Test-E-Mail des SMTP-Versands"
+
+msgid "This is a test email of the SMTP email delivery. No action is needed."
+msgstr "Dies ist eine Test-E-Mail des Versands über SMTP. Es ist keine Handlung nötig."
+
+msgid "The test email is sent by SMTP to your own address:"
+msgstr "Die Test-E-Mail wird über SMTP an Ihre eigene Adresse gesendet:"
+
+msgid "A successful send confirms only that the SMTP server accepted the email. Check the inbox to confirm that it arrived."
+msgstr "Ein erfolgreicher Versand bestätigt nur, dass der SMTP-Server die E-Mail angenommen hat. Prüfen Sie den Posteingang, ob sie angekommen ist."
+
+msgid "The sender address is not set. Save it first."
+msgstr "Die Absenderadresse ist nicht gesetzt. Speichern Sie sie zuerst."
+
 msgid "Enter a town."
 msgstr "Geben Sie einen Ort ein."
 
@@ -2931,6 +2946,15 @@ msgstr "bereit"
 
 msgid "not ready"
 msgstr "nicht bereit"
+
+msgid "Sending of emails (SMTP)"
+msgstr "Versand von E-Mails (SMTP)"
+
+msgid "Sending of emails (console, local only)"
+msgstr "Versand von E-Mails (Konsole, nur lokal)"
+
+msgid "no delivery"
+msgstr "kein Versand"
 
 msgid "Which rights do I need for what?"
 msgstr "Welche Rechte brauche ich wofür?"
@@ -9011,21 +9035,17 @@ msgstr ""
 msgid "sender address"
 msgstr "Absenderadresse"
 
-msgid ""
-"The address all emails are sent from. It is the mailbox of the Microsoft "
-"Graph application. Without it no email is sent. Use an address of the "
-"instance that does not invite a reply, for example noreply@example.org."
-msgstr ""
-"Die Adresse, von der aus alle E-Mails gesendet werden. Es ist das Postfach "
-"der Microsoft-Graph-Anwendung. Ohne sie wird keine E-Mail versendet. "
-"Verwenden Sie eine Adresse, die nicht zu einer Antwort einlädt, zum Beispiel"
-" noreply@example.org."
+msgid "The address all emails are sent from. With Microsoft Graph it is the mailbox of the Graph application; with SMTP the SMTP account must be allowed to send from it. Without it no email is sent. Use an address of the instance that does not invite a reply, for example noreply@example.org."
+msgstr "Die Adresse, von der aus alle E-Mails gesendet werden. Bei Microsoft Graph ist es das Postfach der Microsoft-Graph-Anwendung; bei SMTP muss das SMTP-Konto von dieser Adresse aus senden dürfen. Ohne sie wird keine E-Mail versendet. Verwenden Sie eine Adresse, die nicht zu einer Antwort einlädt, zum Beispiel noreply@example.org."
 
 msgid "Microsoft Graph"
 msgstr "Microsoft Graph"
 
 msgid "The application that sends the emails through Microsoft Graph."
 msgstr "Die Anwendung, die die E-Mails über Microsoft Graph versendet."
+
+msgid "The emails are sent through an SMTP server. Its access (server, security, user name and password) is set in the environment file of the server (docs/DEPLOYMENT.md, section 5), not here."
+msgstr "Die E-Mails werden über einen SMTP-Server versendet. Sein Zugang (Server, Sicherheit, Benutzername und Passwort) wird in der Umgebungsdatei des Servers festgelegt (docs/DEPLOYMENT.md, Abschnitt 5), nicht hier."
 
 msgid "Sender and contact"
 msgstr "Absender und Kontakt"
