@@ -2747,8 +2747,15 @@ class ReadOnlyDefaultTests(TransactionTestCase):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "handle":
+                # Called in handle, or handed to the service that calls it once its run starts (housekeeping, D-075).
                 return any(
-                    isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "mark_writer"
+                    isinstance(call, ast.Call) and (
+                        (isinstance(call.func, ast.Name) and call.func.id == "mark_writer")
+                        or any(
+                            isinstance(argument, ast.Name) and argument.id == "mark_writer"
+                            for argument in [*call.args, *(keyword.value for keyword in call.keywords)]
+                        )
+                    )
                     for call in ast.walk(node)
                 )
         return False
