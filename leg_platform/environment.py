@@ -310,8 +310,11 @@ def is_valid_sender_address(value: str) -> bool:
 MOVED_TO_ADMINISTRATION = (
     "EMAIL_SENDER_ADDRESS",
     "CONTACT_EMAIL_ADDRESS",
-    "EMAIL_ALLOWED_RECIPIENTS",
 )
+
+# Settings removed without a replacement (D-116: the recipient allowlist). A value is refused at start as well, so
+# that nobody relies on a protection that no longer exists; the message must not point to the administration.
+REMOVED_WITHOUT_REPLACEMENT = ("EMAIL_ALLOWED_RECIPIENTS",)
 
 
 def refuse_moved_variables(env: Mapping[str, str]) -> None:
@@ -320,6 +323,12 @@ def refuse_moved_variables(env: Mapping[str, str]) -> None:
             raise ImproperlyConfigured(
                 f"{name} is no longer read from the environment (D-116): set it in the portal settings of the "
                 f"administration and remove the variable."
+            )
+    for name in REMOVED_WITHOUT_REPLACEMENT:
+        if _get(env, name):
+            raise ImproperlyConfigured(
+                f"{name} is no longer supported (D-116): the recipient allowlist was removed and has no "
+                f"replacement. Remove the variable from the environment."
             )
 
 
