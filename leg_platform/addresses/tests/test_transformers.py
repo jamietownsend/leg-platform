@@ -1,7 +1,8 @@
 """Transformer station scan (D-118): the map reading, the limits and politeness, the weekly step, the stored result.
 
 No test reaches the network or loads an OCR model: the session, the map tiles and the label reader are fakes. The tests
-that read pixels need numpy, scipy and Pillow (``requirements/transformers.txt``) and are skipped without them.
+that read pixels need numpy, scipy and Pillow (``requirements/transformers.txt``) and are skipped without them; the test
+of the reader's own arithmetic also needs OpenCV.
 """
 
 import importlib.util
@@ -37,6 +38,10 @@ PACKAGES = all(importlib.util.find_spec(name) is not None for name in ("numpy", 
 needs_packages = unittest.skipUnless(
     PACKAGES, "needs the image packages of requirements/transformers.txt (not installed here)",
 )
+needs_opencv = unittest.skipUnless(
+    PACKAGES and importlib.util.find_spec("cv2") is not None,
+    "needs the image packages and OpenCV of requirements/transformers.txt (not installed here)",
+)
 
 
 def publish(rows, generation=None):
@@ -66,13 +71,15 @@ def running_scan(token=None):
 
 
 class FakeReader:
-    """Stands in for the OCR reader: returns the labels it was given for every tile."""
+    """Stands in for the label reader: answers the crops with the given texts, in order, and keeps the crops."""
 
-    def __init__(self, labels=()):
-        self.labels = list(labels)
+    def __init__(self, texts=()):
+        self.texts = list(texts)
+        self.crops = []
 
-    def read_tile(self, img):
-        return list(self.labels)
+    def read_lines(self, crops):
+        self.crops.extend(crop.copy() for crop in crops)
+        return [self.texts.pop(0) for _crop in crops]
 
 
 class FakeResponse:
@@ -113,8 +120,9 @@ class FakeSession:
         return FakeResponse(self.png)
 
 
-def tile_png(px, dots=((50, 50),)):
-    """A synthetic tile: red dots (saturated) and a grey bar (text, not a dot). Returns (PNG bytes, RGBA array)."""
+def tile_png(px, dots=((50, 50),), bars=()):
+    """A synthetic tile: red dots (saturated), a thin grey bar (not a dot, too low for a text line) and ``bars``
+    (left, top, width, height) of dark grey that stand for text lines. Returns (PNG bytes, RGBA array)."""
     import numpy as np
     from PIL import Image
 
@@ -123,6 +131,8 @@ def tile_png(px, dots=((50, 50),)):
     for col, row in dots:
         canvas[(xx - col) ** 2 + (yy - row) ** 2 <= 16] = (220, 30, 30, 255)
     canvas[200:204, 200:280] = (90, 90, 90, 255)
+    for left, top, width, height in bars:
+        canvas[top:top + height, left:left + width] = (60, 60, 60, 255)
     buffer = io.BytesIO()
     Image.fromarray(canvas, "RGBA").save(buffer, format="PNG")
     return buffer.getvalue(), canvas
@@ -143,23 +153,71 @@ class ParsingTests(SimpleTestCase):
             with self.subTest(raw=raw):
                 self.assertFalse(transformers.CLEAN_NAME.fullmatch(raw))
 
-    def test_the_most_common_place_name_of_a_number_wins(self):
+    def test_a_place_name_is_kept_as_read_also_when_other_dots_of_the_number_carry_another_one(self):
+        """Dots of one number in two municipalities keep their own place name (no vote over the run)."""
         dots = [
-            transformers.Dot(0, 0, raw_label="Dtigen TRA12"),
-            transformers.Dot(0, 0, raw_label="Ittigen TRA12"),
-            transformers.Dot(0, 0, raw_label="Ittigen TRA12"),
+            transformers.Dot(2617066.0, 1175864.0, raw_label="Oberhofen_TRA20841"),
+            transformers.Dot(2616980.0, 1175864.0, raw_label="Hilterfingen_TRA20841"),
+            transformers.Dot(2616960.0, 1175864.0, raw_label="Hilterfingen_TRA20841"),
+            transformers.Dot(2616940.0, 1175864.0, raw_label="Hilterfingen TRA20841"),
+            # Also right next to each other: a place name that was read is never replaced.
+            transformers.Dot(2616945.0, 1175864.0, raw_label="Oberhofen_TRA20841"),
             transformers.Dot(0, 0, raw_label="Strasse 5"),
             transformers.Dot(0, 0, raw_label="TRA7"),
         ]
         transformers.settle_names(dots)
-        self.assertEqual([dot.name for dot in dots], ["Ittigen_TRA12", "Ittigen_TRA12", "Ittigen_TRA12", "", "TRA7"])
+        self.assertEqual(
+            [dot.name for dot in dots],
+            ["Oberhofen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841",
+             "Oberhofen_TRA20841", "", "TRA7"],
+        )
+
+    def test_a_missing_or_garbled_place_name_is_repaired_only_by_near_dots_of_the_same_number(self):
+        radius = transformers.PLACE_REPAIR_RADIUS
+        self.assertEqual(radius, 50.0)
+        dots = [
+            transformers.Dot(1000.0, 1000.0, raw_label="Hilterfingen_TRA20841"),
+            transformers.Dot(1020.0, 1000.0, raw_label="Hilterfingen_TRA20841"),
+            transformers.Dot(1010.0, 1005.0, raw_label="e1_TRA20841"),  # the place name was lost: repaired
+            transformers.Dot(1000.0, 1000.0 + radius, raw_label="TRA20841"),  # at the radius: repaired
+            transformers.Dot(1000.0, 1000.5 + radius, raw_label="TRA20841"),  # just outside of every named dot
+            transformers.Dot(1015.0, 1000.0, raw_label="ilterfingen_TRA20841"),  # no capital: not a place name
+            transformers.Dot(1010.0, 1000.0, raw_label="TRA1540"),  # another number: its neighbours do not count
+            transformers.Dot(5000.0, 5000.0, raw_label="ttigen_TRA12"),  # nothing near: stays as read
+        ]
+        transformers.settle_names(dots)
+        self.assertEqual(
+            [dot.name for dot in dots],
+            ["Hilterfingen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841",
+             "TRA20841", "Hilterfingen_TRA20841", "TRA1540", "ttigen_TRA12"],
+        )
+
+    def test_a_missing_place_name_between_two_place_names_is_not_guessed(self):
+        dots = [
+            transformers.Dot(1000.0, 1000.0, raw_label="Oberhofen_TRA20841"),
+            transformers.Dot(1020.0, 1000.0, raw_label="Hilterfingen_TRA20841"),
+            transformers.Dot(1010.0, 1000.0, raw_label="TRA20841"),
+        ]
+        transformers.settle_names(dots)
+        self.assertEqual([dot.name for dot in dots], ["Oberhofen_TRA20841", "Hilterfingen_TRA20841", "TRA20841"])
 
     @needs_packages
-    def test_a_label_goes_to_its_nearest_dot_only_within_the_distance(self):
-        dots = [transformers.Dot(0, 0, col=50, row=50), transformers.Dot(0, 0, col=500, row=500)]
-        transformers.assign_labels(dots, [(60, 52, "Ittigen TRA12"), (900, 900, "Far TRA3")])
-        self.assertEqual(dots[0].raw_label, "Ittigen TRA12")
-        self.assertEqual(dots[1].raw_label, "")
+    def test_a_dot_takes_its_nearest_line_within_the_distance_and_a_line_serves_one_dot(self):
+        positions = [(50.0, 50.0), (500.0, 500.0), (251.0, 150.0), (300.0, 300.0), (300.0, 322.0)]
+        boxes = [
+            (61, 44, 190, 56),  # right of the first dot
+            (900, 900, 1000, 912),  # far from every dot
+            (120, 144, 240, 156),  # ends at the third dot: the label was moved to the left of its dot
+            (311, 304, 440, 316),  # between the last two dots, nearer to the fourth
+        ]
+        self.assertEqual(
+            transformers.assign_lines(positions, boxes), {0: (0, "left"), 2: (2, "right"), 3: (3, "left")},
+        )
+        self.assertEqual(transformers.assign_lines(positions, []), {})
+        self.assertEqual(transformers.assign_lines([], boxes), {})
+        limit = transformers.LABEL_TOUCH
+        self.assertEqual(transformers.assign_lines([(100.0, 50.0)], [(100 + limit, 44, 300, 56)]), {0: (0, "left")})
+        self.assertEqual(transformers.assign_lines([(100.0, 50.0)], [(101 + limit, 44, 300, 56)]), {})
 
     @needs_packages
     def test_a_building_matches_an_exact_dot_a_fallback_dot_or_none(self):
@@ -194,12 +252,175 @@ class MapReadingTests(SimpleTestCase):
         canvas[10, 10] = (220, 30, 30, 255)
         self.assertEqual(transformers.find_dots(canvas), [])
 
-    def test_the_labels_of_a_tile_name_their_dots(self):
-        _png, canvas = tile_png(300, dots=((50, 50), (150, 120)))
+    def test_text_lines_are_found_by_their_ink_and_the_ring_of_a_dot_is_not_text(self):
+        from PIL import Image
+        import numpy as np
+
+        bars = (
+            (61, 44, 60, 12), (129, 44, 61, 12),  # two words 8 pixels apart: one line
+            (20, 120, 29, 12),  # too narrow
+            (20, 150, 120, 6),  # too low
+            (0, 250, 40, 12),  # at the left edge
+        )
+        _png, canvas = tile_png(300, dots=((50, 50),), bars=bars)
+        yy, xx = np.ogrid[:300, :300]
+        ring = (xx - 50) ** 2 + (yy - 50) ** 2
+        canvas[(ring > 16) & (ring <= 36)] = (20, 20, 20, 255)  # the dark outline of the dot
+        grey = transformers._grey_on_white(canvas)
+        self.assertEqual((grey.shape, grey.dtype), ((300, 300), np.uint8))
+        self.assertEqual((int(grey[0, 0]), int(grey[50, 50]), int(grey[45, 100]), int(grey[50, 55])), (255, 255, 60, 20))
+        # The same grey as Pillow's own compositing on white, where no dot is.
+        flat = Image.alpha_composite(Image.new("RGBA", (300, 300), "white"), Image.fromarray(canvas, "RGBA"))
+        self.assertEqual(int(np.asarray(flat.convert("RGB"))[45, 100, 0]), int(grey[45, 100]))
+        boxes = transformers.label_lines(grey, [(50.0, 50.0)])
+        self.assertEqual(sorted(boxes), [(0, 250, 40, 262), (61, 44, 190, 56)])
+        self.assertEqual(int(grey[50, 55]), 255)  # the ring was painted white
+
+    def test_each_dot_reads_its_own_label_and_a_cut_or_overprinted_label_gives_no_text(self):
+        dots_at = ((50, 50), (150, 120), (250, 170), (60, 250), (220, 30), (150, 280))
+        bars = (
+            (61, 44, 129, 12),  # right of the first dot
+            (10, 114, 129, 12),  # left of the second dot (moved by the map server)
+            (261, 164, 39, 12),  # right of the third dot, runs to the tile edge
+            (71, 240, 129, 20),  # right of the fourth dot, two lines printed over each other
+            # the fifth dot has no label
+            (161, 274, 120, 12),  # right of the sixth dot: two labels read as one line
+        )
+        _png, canvas = tile_png(300, dots=dots_at, bars=bars)
+        before = canvas.copy()
         dots = [transformers.Dot(0, 0, col=col, row=row) for col, row in transformers.find_dots(canvas)]
-        transformers.assign_labels(dots, FakeReader([(62, 50, "Ittigen TRA12"), (160, 120, "Dtigen TRA3")]).read_tile(canvas))
+        self.assertEqual([(round(dot.col), round(dot.row)) for dot in dots], [(220, 30), *dots_at[:4], (150, 280)])
+        reader = FakeReader([" Ittigen_TRA12 ", "Ittigen_TRA3", "Ittigen_TRA5Ittigen_TRA6"])
+        transformers.read_labels(canvas, dots, reader)
+        self.assertEqual(
+            {(round(dot.col), round(dot.row)): dot.raw_label for dot in dots},
+            {(220, 30): "", (50, 50): "Ittigen_TRA12", (150, 120): "Ittigen_TRA3", (250, 170): "", (60, 250): "",
+             (150, 280): "Ittigen_TRA5"},
+        )
+        # One crop per readable label: the ink and the white margin, grey on white.
+        margin_x, margin_y = transformers.CROP_MARGIN
+        self.assertEqual([crop.shape for crop in reader.crops], [(12 + 2 * margin_y, 129 + 2 * margin_x)] * 2 + [
+            (12 + 2 * margin_y, 120 + 2 * margin_x)])
+        first = reader.crops[0]
+        self.assertEqual(str(first.dtype), "uint8")
+        self.assertTrue((first[margin_y:-margin_y, margin_x:-margin_x] == 60).all())
+        self.assertTrue((first[:margin_y] == 255).all() and (first[:, :margin_x] == 255).all())
+        self.assertTrue((canvas == before).all())  # the tile itself is not changed
         transformers.settle_names(dots)
-        self.assertEqual(sorted(dot.name for dot in dots), ["Dtigen_TRA3", "Ittigen_TRA12"])
+        self.assertEqual(sorted(dot.name for dot in dots if dot.name), ["Ittigen_TRA12", "Ittigen_TRA3", "Ittigen_TRA5"])
+
+    def test_of_two_labels_in_one_line_the_dot_takes_the_one_at_its_end(self):
+        self.assertEqual(transformers._own_label("Ittigen_TRA5Ittigen_TRA6", "left"), "Ittigen_TRA5")
+        self.assertEqual(transformers._own_label("Ittigen_TRA5Ittigen_TRA6", "right"), "Ittigen_TRA6")
+        self.assertEqual(transformers._own_label("Ittigen_TRA5", "right"), "Ittigen_TRA5")
+        self.assertEqual(transformers._own_label("Strasse", "left"), "Strasse")
+
+    def test_a_tile_without_a_label_line_does_not_ask_the_reader(self):
+        _png, canvas = tile_png(300, dots=((50, 50),))
+        dots = [transformers.Dot(0, 0, col=col, row=row) for col, row in transformers.find_dots(canvas)]
+        reader = FakeReader()
+        transformers.read_labels(canvas, dots, reader)
+        self.assertEqual((reader.crops, dots[0].raw_label), ([], ""))
+
+    @needs_opencv
+    def test_the_reader_gives_the_model_normalised_lines_and_decodes_its_answer(self):
+        """``LabelReader.read_lines`` with a stand-in for the model session (no model file): what it passes and returns."""
+        import numpy as np
+
+        seen = []
+
+        class Session:
+            def run(self, outputs, feed):
+                (name, pixels), = feed.items()
+                seen.append((outputs, name, pixels))
+                if len(seen) > 1:
+                    return [np.zeros((pixels.shape[0], 4, 7), dtype=np.float32)]
+                # Steps of the two lines of the first call, as indexes of the alphabet "", A, b, _, 1, a Chinese
+                # character, blank space. Index 5 scores highest in one step, but is not a character of a label.
+                steps = [[1, 1, 0, 1, 2, 5, 0, 3], [4, 4, 3, 0, 0, 2, 2, 0]]
+                scores = np.zeros((2, 8, 7), dtype=np.float32)
+                for line, choices in enumerate(steps):
+                    for step, choice in enumerate(choices):
+                        scores[line, step, choice] = 0.9
+                        scores[line, step, 4 if choice == 5 else 0] += 0.05
+                return [scores]
+
+        reader = transformers.LabelReader.__new__(transformers.LabelReader)
+        reader._session = Session()
+        reader._input = "x"
+        reader._set_alphabet(["A", "b", "_", "1", "\u4e2d"])
+        wide = np.full((16, 160), 255, dtype=np.uint8)
+        narrow = np.zeros((16, 80), dtype=np.uint8)
+        # The narrower line comes first in the batch; the texts come back in the order of the crops.
+        self.assertEqual(reader.read_lines([wide, narrow]), ["1_b", "AAb1_"])
+        outputs, name, pixels = seen[0]
+        height = transformers.RECOGNITION_HEIGHT
+        self.assertEqual((outputs, name, pixels.shape, str(pixels.dtype)), (None, "x", (2, 3, height, 480), "float32"))
+        self.assertTrue((pixels[0, :, :, :240] == -1.0).all())  # black ink
+        self.assertTrue((pixels[0, :, :, 240:] == 1.0).all())  # white padding up to the widest line
+        self.assertTrue((pixels[1] == 1.0).all())
+        self.assertEqual(reader.read_lines([]), [])
+        # More lines than one batch holds: several calls of the model.
+        seen.clear()
+        seen.append(None)
+        self.assertEqual(reader.read_lines([wide] * (transformers.RECOGNITION_BATCH + 1)), [""] * 17)
+        self.assertEqual([entry[2].shape[0] for entry in seen[1:]], [transformers.RECOGNITION_BATCH, 1])
+
+    def test_a_dot_with_a_cut_label_takes_the_reading_of_the_same_dot_in_the_neighbouring_tile(self):
+        px = transformers.TILE_PX + 102
+        metres = transformers.TILE_SIZE + 2 * transformers.TILE_OVERLAP
+        buildings = [
+            transformers.Building(1, "3063", 2600000.0, 1200000.0),
+            transformers.Building(2, "3063", 2600300.0, 1200000.0),
+        ]
+        # One dot half a metre inside the second tile's core, 100 m north of the origin. The first tile shows it in its
+        # overlap with a whole label, the second tile shows it at its left edge with a label that is cut there.
+        row = round((transformers.TILE_SIZE + transformers.TILE_OVERLAP - 100.0) * px / metres - 0.5)
+        col_first = round((transformers.TILE_SIZE + 0.5 + transformers.TILE_OVERLAP) * px / metres - 0.5)
+        col_second = round((0.5 + transformers.TILE_OVERLAP) * px / metres - 0.5)
+        first, _canvas = tile_png(px, dots=((col_first, row),), bars=((col_first - 141, row - 6, 130, 12),))
+        second, _canvas = tile_png(px, dots=((col_second, row),), bars=((0, row - 6, col_second - 11, 12),))
+        empty, _canvas = tile_png(px, dots=())
+
+        def scan(pngs, texts):
+            reader = FakeReader(texts)
+            session = FakeSession(responses=[FakeResponse(png) for png in pngs])
+            dots, tiles = transformers.scan_tiles(
+                buildings, session=session, reader=reader, sleep=lambda seconds: None, clock=lambda: 0.0,
+            )
+            self.assertEqual((tiles, len(session.calls)), (2, 2))
+            return [dot.name for dot in dots], len(reader.crops)
+
+        # The cut label is never given to the reader; the dot counts once, in the tile of its core.
+        self.assertEqual(scan([first, second], ["Ittigen_TRA12"]), (["Ittigen_TRA12"], 1))
+        # Without the neighbouring reading the dot has no name, rather than a wrong one.
+        self.assertEqual(scan([empty, second], []), ([""], 0))
+
+    def test_the_reading_of_another_dot_is_never_borrowed(self):
+        dots = [transformers.Dot(1000.0, 1000.0), transformers.Dot(2000.0, 2000.0, raw_label="Ittigen_TRA3")]
+        limit = transformers.SAME_DOT_METRES
+        transformers._borrow_from_neighbours(dots, [(1000.0 + limit + 0.1, 1000.0, "Ittigen_TRA12")])
+        self.assertEqual([dot.raw_label for dot in dots], ["", "Ittigen_TRA3"])
+        transformers._borrow_from_neighbours(dots, [(1000.0 + limit - 0.1, 1000.0, "Ittigen_TRA12"),
+                                                    (2000.0, 2000.0, "Ittigen_TRA99")])
+        self.assertEqual([dot.raw_label for dot in dots], ["Ittigen_TRA12", "Ittigen_TRA3"])
+
+
+class ReaderLoadingTests(SimpleTestCase):
+    """How the recognition model is found (D-118): the model file of the installed package, the package not imported."""
+
+    def test_a_missing_model_is_an_import_error_before_any_package_is_loaded(self):
+        with patch.object(transformers.importlib.util, "find_spec", return_value=None) as find_spec:
+            with self.assertRaises(ImportError):
+                transformers.LabelReader()
+        find_spec.assert_called_once_with("rapidocr_onnxruntime")
+
+    def test_the_module_imports_neither_the_ocr_package_nor_an_image_package_at_load(self):
+        source = Path(transformers.__file__).read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"^\s*(import|from)\s+rapidocr", source, re.MULTILINE))
+        self.assertIsNone(re.search(r"^(import|from)\s+(numpy|scipy|cv2|PIL|onnxruntime)", source, re.MULTILINE))
+        for gone in ("RapidOCR", "read_tile", "OCR_UPSCALE"):
+            self.assertNotIn(gone, source)
 
 
 class TileLimitTests(SimpleTestCase):
@@ -490,6 +711,15 @@ class StoreTests(TestCase):
         job = ImportRequest.objects.get(pk=1)
         self.assertEqual((job.last_transformer_state, job.last_transformer_error), ("succeeded", ""))
         self.assertEqual((job.last_transformer_buildings, job.last_transformer_with_name), (2, 1))
+
+    def test_a_server_without_the_reader_gets_a_fixed_reason_and_requests_no_tile(self):
+        session = FakeSession()
+        with patch.object(transformers, "LabelReader", side_effect=ImportError("not installed")):
+            with self.assertRaises(transformers.ScanFailure) as raised:
+                transformers.run_scan(self.claim.token, session=session)
+        self.assertEqual(str(raised.exception), jobs.SCAN_READER_MISSING)
+        self.assertEqual(session.calls, [])
+        self.assertEqual(self.rows("3063"), [])
 
     def test_a_lost_claim_writes_nothing(self):
         ImportRequest.objects.filter(pk=1).update(claim_token=uuid.uuid4())
