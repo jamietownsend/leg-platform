@@ -12,6 +12,7 @@ from leg_platform.accounts.tests.helpers import instance_mail_addresses
 from leg_platform.customer.contact import swiss_phone
 from leg_platform.customer.tests.helpers import customer, login
 from leg_platform.mail import GraphEmailError
+from leg_platform.smtp_mail import SmtpEmailError
 
 PAGE = reverse("customer:contact")
 LEG = "leg@example.org"
@@ -138,11 +139,15 @@ class ContactTests(TestCase):
         self.assertEqual(mail.outbox[0].reply_to, [self.mine.email])
 
     def test_a_failed_delivery_is_shown_and_the_number_is_not_saved(self):
-        with patch.object(EmailMessage, "send", side_effect=GraphEmailError("refused")):
-            response = self.post(reply_by="phone", phone="079 123 45 67")
-        self.assertIn("Die Nachricht konnte nicht gesendet werden.", response.content.decode())
-        self.mine.refresh_from_db()
-        self.assertFalse(self.mine.phone_number)
+        # The delivery error of either backend (Graph or SMTP, D-143) is shown, never a server error.
+        for error in (GraphEmailError("refused"), SmtpEmailError("refused")):
+            with self.subTest(error=type(error).__name__):
+                with patch.object(EmailMessage, "send", side_effect=error):
+                    response = self.post(reply_by="phone", phone="079 123 45 67")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("Die Nachricht konnte nicht gesendet werden.", response.content.decode())
+                self.mine.refresh_from_db()
+                self.assertFalse(self.mine.phone_number)
 
     def test_the_menu_links_to_the_page(self):
         self.assertIn('href="' + PAGE + '"', login(self.mine).get(reverse("customer:contract")).content.decode())

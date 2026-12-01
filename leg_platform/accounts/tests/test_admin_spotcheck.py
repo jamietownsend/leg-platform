@@ -8,7 +8,7 @@ from pathlib import Path
 from axes.models import AccessAttempt
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Group, Permission
-from django.test import SimpleTestCase, TestCase, tag
+from django.test import SimpleTestCase, TestCase, override_settings, tag
 from django.urls import reverse
 from django.utils import timezone, translation
 
@@ -24,6 +24,8 @@ STATIC_CSS = Path(__file__).resolve().parents[2] / "static" / "css" / "admin-por
 GROUP_ADD = reverse("admin:auth_group_add")
 
 
+# The item of the Microsoft Graph delivery; the other modes: tests/test_mail_smtp.py, EmailChapterModeTests (D-143).
+@override_settings(EMAIL_MODE="graph")
 @tag("mariadb")
 class GraphStepTests(TestCase):
     """L-3: an expired certificate is not "ready"."""

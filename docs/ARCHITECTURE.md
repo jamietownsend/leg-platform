@@ -76,14 +76,15 @@ States and rules: `docs/PROJECT.md`, "Account States" and "Account Lifecycle" (D
 
 ## Email
 
-* Sending goes through one interface: `leg_platform.mail.GraphEmailBackend` (D-006). It fails closed while no configuration exists (D-028).
+* Sending goes through the backend of `EMAIL_MODE`: `leg_platform.mail.GraphEmailBackend` (D-006) or `leg_platform.smtp_mail.SmtpEmailBackend` (D-143: Django's SMTP backend, TLS only, sender of the chapter "Email"). Both fail closed while no configuration exists (D-028).
 * The Graph configuration lives in the database, maintained in the chapter "Email" of the administration (D-006, D-116): tenant ID, client ID, sender address, contact address, certificate authentication (signed client assertion, no client secret), public certificate with expiry warning, private key, test send. Key handling: `docs/SECURITY.md`, sections 7 and 8.
 * `EMAIL_MODE` controls delivery; the allowed values depend on `APP_ENV`. Stage behaves exactly like production (D-070): `APP_ENV=stage` is only a label.
 
 | Value | `local` | `stage` | `production` | Behaviour |
 | ----- | ------- | ------- | ------------ | --------- |
 | `console` | allowed (default) | refused | refused | Console or test output only (security links would end up in server logs). |
-| `graph` | refused | required | required | Sent via Graph without restriction (on stage: real emails to real addresses, D-070). |
+| `graph` | refused | allowed | allowed | Sent via Graph without restriction (on stage: real emails to real addresses, D-070). |
+| `smtp` | allowed | allowed | allowed | Sent by SMTP without restriction (implicit TLS or STARTTLS, verified certificate; D-143). |
 
 * Outside `APP_ENV=local`, `EMAIL_MODE` has no default and must be set; "refused" means the application refuses to start. A missing or unknown `APP_ENV` prevents the start. `leg_platform/environment.py` has no rule distinguishing stage from production (`docs/SECURITY.md`, sections 3, 8, 11).
 * Links in emails are built from the canonical base URL of the instance configuration, never from the request. `ALLOWED_HOSTS` lists only the application's host names (D-025). Automatic emails do not invite a reply (D-038; sender default `noreply@<host>`; rules: `docs/SECURITY.md`, sections 3 and 8).

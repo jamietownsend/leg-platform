@@ -59,7 +59,7 @@ Routine deployment of an existing instance: `docs/DEPLOYMENT.md`, section 0.5, t
 * **D8. First system administrator** (created by `setup_instance` at the first start, D-076; steps: `docs/DEPLOYMENT.md`, section 9). The person who will administer the instance writes `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` and `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` (at least 8 characters) into the protected environment file; the AI neither chooses nor sees it. Created only while the account table is empty. First login: change the password, set up the second factor (D-041, D-042). **The instance must not be publicly reachable until then** (the initial password has no expiry). **Remove `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` after the first login and restart the services.** Alternative without a password in a file: `python manage.py setup_initial_administrator` (`docs/INSTALLATION.md`).
 * **D9. Mail worker:** `python manage.py process_mail_queue --loop`, supervised. Without it no email is sent.
 * **D10. Cleanup tasks:** `python manage.py run_scheduled_tasks` every 15 minutes (`docs/INSTALLATION.md`, "Scheduled tasks").
-* **D11. Email mode for stage:** `EMAIL_MODE=graph`, as production (D-070; `docs/DEPLOYMENT.md`, section 5.4). Stage sends real emails: testers use only their own or test addresses. Stage has its own Graph configuration (`docs/INSTALLATION.md`).
+* **D11. Email mode for stage:** the mode of production, `EMAIL_MODE=graph` or `smtp` (D-070, D-143; `docs/DEPLOYMENT.md`, section 5.4). Stage sends real emails: testers use only their own or test addresses. Stage has its own Graph configuration or SMTP mailbox (`docs/INSTALLATION.md`).
 * **D12. Emergency command** `emergency_access`: only when the owner asks (`docs/INSTALLATION.md`, D-044).
 * **D13. Acceptance test:** `docs/ACCEPTANCE.md` on stage with test accounts only; no real personal data of third parties without need (D-070). Before it confirm the stage checklist of `docs/DEPLOYMENT.md`, section 5.4.
 * **D14. Report** to the owner what was done and every step still NOT YET VERIFIED.
@@ -69,7 +69,7 @@ Routine deployment of an existing instance: `docs/DEPLOYMENT.md`, section 0.5, t
 An existing production instance: `docs/DEPLOYMENT.md`, section 12.3, with its own instance record and explicit owner approval for the exact release accepted on stage. Never rerun initial setup; never copy stage databases, accounts or secrets. First production installation (**NOT YET VERIFIED**):
 
 1. Owner's written approval after stage was checked; all deployment gates in `README.md` closed.
-2. Repeat D2 to D10 and D6 with production values (no stage data, secrets or accounts). `EMAIL_MODE=graph` is the only mode production allows (`leg_platform/environment.py`).
+2. Repeat D2 to D10 and D6 with production values (no stage data, secrets or accounts). Production allows `EMAIL_MODE=graph` or `smtp` (`leg_platform/environment.py`, D-143).
 3. Test a backup and a restore before the first real use (`docs/SECURITY.md`, section 9). Report to the owner.
 
 ### F. Backups and the secret key
@@ -80,13 +80,13 @@ An existing production instance: `docs/DEPLOYMENT.md`, section 12.3, with its ow
 
 Names only; never write values into a document, ticket or the repository. Stage and production are identical. Full list, defaults and values: `docs/DEPLOYMENT.md`, section 5.2 and `.env.example`.
 
-* **Required:** `APP_ENV` (`stage` or `production`), `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `INSTANCE_BASE_URL`, `INSTANCE_PRIVACY_URL`, `EMAIL_MODE` (`graph`), `DB_NAME`, `DB_USER`, `DB_PASSWORD`.
+* **Required:** `APP_ENV` (`stage` or `production`), `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `INSTANCE_BASE_URL`, `INSTANCE_PRIVACY_URL`, `EMAIL_MODE` (`graph` or `smtp`), `DB_NAME`, `DB_USER`, `DB_PASSWORD`.
 * **Required once:** `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` (may stay), `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` (secret; remove it after the first login and restart the services, D-076).
-* **Conditional:** `DJANGO_SECURE_PROXY_SSL_HEADER` (only if a proxy ends HTTPS in front of Django; form `HTTP_<HEADER>,<value>`); `AXES_IPWARE_PROXY_COUNT` (number of proxies; verify the topology first, `docs/INSTALLATION.md`, "Trusted Proxies"; default **NOT YET VERIFIED**).
-* **Optional:** `DJANGO_SECRET_KEY_FALLBACKS`, `DJANGO_DEBUG` (`False` or unset; `True` is refused outside `local`), `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_HSTS_SECONDS`, `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` (HSTS default one year; may be lowered for tests, not disabled; subdomains default `False`; D-028), `INSTANCE_NAME` (default `LEG Platform`, at most 100 characters), `INSTANCE_WEBSITE_URL`, `EMAIL_SENDER_ADDRESS` (default `noreply@` plus the host of `INSTANCE_BASE_URL`), `DB_HOST`, `DB_PORT` (defaults `127.0.0.1`, `3306`; encrypted transport for a remote host is open, D-028), `SECURITY_LOG_RETENTION_DAYS`, `SECURITY_LOG_LONG_RETENTION_DAYS` (defaults 30 and 365 days).
+* **Conditional:** with `EMAIL_MODE=smtp` `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY`, `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` (secret, like `DB_PASSWORD`), optional `EMAIL_SMTP_PORT` (D-143; with `graph` they stay unset); `DJANGO_SECURE_PROXY_SSL_HEADER` (only if a proxy ends HTTPS in front of Django; form `HTTP_<HEADER>,<value>`); `AXES_IPWARE_PROXY_COUNT` (number of proxies; verify the topology first, `docs/INSTALLATION.md`, "Trusted Proxies"; default **NOT YET VERIFIED**).
+* **Optional:** `DJANGO_SECRET_KEY_FALLBACKS`, `DJANGO_DEBUG` (`False` or unset; `True` is refused outside `local`), `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_HSTS_SECONDS`, `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` (HSTS default one year; may be lowered for tests, not disabled; subdomains default `False`; D-028), `INSTANCE_NAME` (default `LEG Platform`, at most 100 characters), `INSTANCE_WEBSITE_URL`, `DB_HOST`, `DB_PORT` (defaults `127.0.0.1`, `3306`; encrypted transport for a remote host is open, D-028), `SECURITY_LOG_RETENTION_DAYS`, `SECURITY_LOG_LONG_RETENTION_DAYS` (defaults 30 and 365 days).
 * **Not read any more (D-116):** `EMAIL_ALLOWED_RECIPIENTS`, `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS`; a value stops the start. The sender and the contact address are set in the administration, chapter "Email".
 * `DJANGO_SECRET_KEY`: at least 50 characters, at least 5 different. `DJANGO_ALLOWED_HOSTS`: exact host names, no wildcards. `INSTANCE_BASE_URL`: `https://` origin without path, host in `DJANGO_ALLOWED_HOSTS`.
-* Microsoft Graph settings (sender, certificate) are entered in the Django admin, not in the environment (`README.md`, gate 1).
+* Microsoft Graph settings (sender, certificate) are entered in the Django admin, not in the environment; the SMTP connection is in the environment, the sender in the admin (`README.md`, gate 1; D-143).
 
 Names follow `leg_platform/environment.py` and `leg_platform/settings.py`; not checked against a running server.
 

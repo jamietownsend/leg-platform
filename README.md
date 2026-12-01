@@ -11,7 +11,7 @@ The first phase creates a secure, extensible foundation. LEG domain functions, b
 ## Technology Direction
 
 * Python, Django, MariaDB (minimum 10.11, used 12.3 LTS; MySQL not supported; D-002, D-030). Tabler (responsive; `docs/DESIGN.md`). Django admin for system administration.
-* Email: Microsoft Graph, configured in the Django admin. Login: email address with password, or passkey (D-106).
+* Email: Microsoft Graph, configured in the Django admin, or SMTP with the connection in the environment (D-143). Login: email address with password, or passkey (D-106).
 * Two-factor: authenticator app (TOTP), mandatory for staff users and system administrators.
 * Environments: local, stage, production. Hosting of the Ittigen instance: Infomaniak "VPS Lite 1" (owner, 2026-10-11, D-008); other hosting details open.
 * One independent instance per municipality. Minimum versions only: as old as possible while still receiving vendor security updates (D-015).
@@ -81,7 +81,7 @@ BSD 3-Clause License (`LICENSE`), the same as Django (D-029). Dependencies are i
 **Verification on a real system** (not possible on the development machine).
 
 * Inspect and record the existing stage setup (D-064). Every step of `docs/DEPLOYMENT.md` during the initial setup.
-* Microsoft Graph delivery with real credentials. Then open one link mail in Outlook, Apple Mail, Gmail and a Swiss webmail and click the link (D-069).
+* The configured delivery (Graph or SMTP) with real credentials. Then open one link mail in Outlook, Apple Mail, Gmail and a Swiss webmail and click the link (D-069).
 * Address directory: a real import (time, file size, `StateDirectory=`, file modes) and the query plans of the lookup (`docs/DEPLOYMENT.md` section 10.2). The file is about 1.7 GB for about 3.3 million addresses (owner figure, 2026-10-28; including the two lookup tables and the index of `addresses` migrations 0020 and 0021). Not measured on a server: the bounds of the approximate address search (at most 20,000 streets, `APPROXIMATE_STREET_LIMIT` in `leg_platform/addresses/services.py`; 300 comparisons; 0.25 s; threshold 0.75). `AXES_IPWARE_PROXY_COUNT` must be correct (`docs/INSTALLATION.md`).
 * Real host: HTTPS, HSTS, cookies, request body limits including the `3m` logo upload location, proxy and client IP check (F-1 in `docs/DEPLOYMENT.md`; ASGI needs the proxy body limit, D-052), supervised services and the scheduler (D-008).
 * Real phones, browsers and screen readers (WCAG 2.2 AA is not established by automated tests); an SVG logo with style attributes under the sandbox policy; the live colour preview under the CSP; the portal settings at 375 px (D-073).
@@ -94,7 +94,7 @@ BSD 3-Clause License (`LICENSE`), the same as Django (D-029). Dependencies are i
 
 **Deployment gates.** No stage or production instance is deployed before:
 
-1. Microsoft Graph email delivery is tested with real credentials (a real test send) and restricted to the sender mailbox (D-006, D-028). Stage delivers like production, without a recipient restriction (D-070).
+1. The configured email delivery, Microsoft Graph or SMTP (D-143), is tested with real credentials (a real test send). With Graph the application is restricted to the sender mailbox (D-006, D-028); with SMTP a dedicated portal mailbox with an app password is used, and either the credential is submission-only (no mailbox or IMAP access) or it is verified that the provider keeps no sent copy or a server-side rule deletes it permanently at once, not to Trash, verified by the operator (D-143). Stage delivers like production, without a recipient restriction (D-070).
 2. The owner's human review of the second-factor, reset, lifecycle and administration changes (D-019) and a passed CI run of the current code on both jobs.
 3. HTTPS, secure cookies, HSTS and a request body size limit of the web server are confirmed on the real host (`docs/INSTALLATION.md`, D-052).
 4. Token-bearing URLs stay redacted from request logs (`leg_platform/log_filters.py` covers the registration, password reset, second factor removal and email change links); repeat for every further token URL (`docs/SECURITY.md`, section 10).

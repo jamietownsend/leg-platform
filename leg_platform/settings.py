@@ -323,6 +323,10 @@ if django.VERSION >= (6, 1):
     MAILERS = {"default": {"BACKEND": email_backend(ENVIRONMENT)}}
 else:
     EMAIL_BACKEND = email_backend(ENVIRONMENT)
+# The SMTP delivery (EMAIL_MODE=smtp, D-143), None in every other mode. leg_platform.smtp_mail reads
+# it and passes every value to Django's SMTP backend itself, with its own timeout: Django 6.1 refuses EMAIL_HOST,
+# EMAIL_TIMEOUT and the other EMAIL_* settings together with MAILERS. Its repr() shows neither password nor user name.
+SMTP_DELIVERY = ENVIRONMENT.email_smtp
 
 # Security log retention in days (D-018).
 SECURITY_LOG_RETENTION_DAYS = ENVIRONMENT.security_log_retention_days

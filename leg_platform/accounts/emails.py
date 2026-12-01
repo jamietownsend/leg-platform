@@ -173,6 +173,15 @@ def graph_test_message(address, sender_address):
     return EmailMessage(subject=subject, body=body, from_email=sender_address, to=[address])
 
 
+def smtp_test_message(address, sender_address):
+    """The test email of the SMTP delivery (D-143), without a secret; sent by the administration with
+    SmtpEmailBackend."""
+    with translation.override(settings.LANGUAGE_CODE):
+        subject = gettext("Test email of the SMTP delivery")
+        body = gettext("This is a test email of the SMTP email delivery. No action is needed.")
+    return EmailMessage(subject=subject, body=body, from_email=sender_address, to=[address])
+
+
 def send_registration_code(address, code, lifetime: timedelta):
     """Send the confirmation code of a registration (D-136): HTML with a plain text variant, the code also in the subject.
 

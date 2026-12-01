@@ -15,8 +15,13 @@
   {% if refusal %}
     <p>{{ refusal }}</p>
   {% else %}
+    {% if smtp %}
+    <p>{% translate "The test email is sent by SMTP to your own address:" %} <strong>{{ address }}</strong></p>
+    <p>{% translate "A successful send confirms only that the SMTP server accepted the email. Check the inbox to confirm that it arrived." %}</p>
+    {% else %}
     <p>{% translate "The test email is sent through Microsoft Graph to your own address:" %} <strong>{{ address }}</strong></p>
     <p>{% translate "A successful send confirms only that Microsoft Graph accepted the email. Check the inbox to confirm that it arrived." %}</p>
+    {% endif %}
     <form method="post" action="{% url 'admin:accounts_graphconfiguration_send_test' %}">
       {% csrf_token %}
       <input type="submit" class="default" value="{% translate 'Send test email' %}">

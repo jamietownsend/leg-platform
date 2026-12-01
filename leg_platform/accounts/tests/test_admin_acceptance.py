@@ -5,7 +5,7 @@ the words of the administration (design package; AGENTS.md, section 6: no predef
 import re
 
 from django.contrib.auth.models import Group, Permission
-from django.test import TestCase, tag
+from django.test import TestCase, override_settings, tag
 from django.urls import reverse
 
 from leg_platform.accounts.models import PortalSettings
@@ -44,6 +44,8 @@ def administrator_client():
     return client, administrator
 
 
+# The item of the Microsoft Graph delivery; the other modes: tests/test_mail_smtp.py, EmailChapterModeTests (D-143).
+@override_settings(EMAIL_MODE="graph")
 @tag("mariadb")
 class FirstStepsTests(TestCase):
     def test_a_system_administrator_sees_the_live_status_with_a_link_each(self):

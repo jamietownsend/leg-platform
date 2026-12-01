@@ -1,7 +1,8 @@
 {% extends "admin/change_form_object_tools.html" %}
 {% load i18n %}
 {% comment %}
-The test email of the Microsoft Graph configuration is offered to system administrators only (D-006).
+The test email of the E-Mail chapter is offered to system administrators only (D-048); it goes through the
+delivery of EMAIL_MODE, Microsoft Graph or SMTP (D-143).
 {% endcomment %}
 {% block object-tools-items %}{% if original %}
 <li><a href="{% url 'admin:accounts_graphconfiguration_send_test' %}">{% translate "Send test email" %}</a></li>
