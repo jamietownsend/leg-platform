@@ -831,6 +831,120 @@ class DirectoryDatabaseTests(TestCase):
         importer._publish(io.BytesIO(archive_bytes()), "2" * 64, timezone.localdate())
         self.assertFalse(Address.objects.filter(generation=orphan).exists())
         self.assertEqual(Address.objects.count(), 2)
+
+    def _publish_stopped_after_the_first_chunk(self, stop=jobs.WorkerStopped):
+        """Publish three chunks; the stop signal arrives after the first one was committed (what ``worker.request_stop``
+        raises in the main thread)."""
+        text = HEADER + "".join(f"Chunk Street {number};1;9999 Town;x;x\n" for number in range(3))
+        original = importer._insert_chunk
+        inserted = []
+
+        def stopping(chunk, token):
+            original(chunk, token)
+            inserted.append(len(chunk))
+            raise stop
+
+        with patch.object(importer, "CHUNK_ROWS", 1), patch.object(importer, "_insert_chunk", stopping), \
+                patch.object(importer, "_delete_generation", wraps=importer._delete_generation) as delete, \
+                patch.object(importer, "prune_old_generations") as prune:
+            with self.assertRaises(stop):
+                importer._publish(io.BytesIO(archive_bytes(text)), "2" * 64, timezone.localdate())
+        self.assertEqual(inserted, [1])
+        return delete, prune
+
+    def test_a_stop_during_the_load_releases_the_lease_at_once_without_deleting_the_unpublished_rows(self):
+        # Stage rehearsal 2026-12-01 (D-133): the slow deletion before the release outlasted the stop timeout, the
+        # process was killed and the lease blocked every import for six hours.
+        delete, prune = self._publish_stopped_after_the_first_chunk()
+        delete.assert_not_called()
+        prune.assert_not_called()
+        directory = Directory.objects.get(pk=1)
+        self.assertIsNone(directory.import_token)
+        self.assertIsNone(directory.import_lease_until)
+        # The published directory is unchanged; the committed chunk is there but invisible.
+        self.assertEqual(
+            (directory.generation, directory.checksum, directory.row_count), (self.generation, "0" * 64, 1),
+        )
+        self.assertEqual(Address.objects.exclude(generation=self.generation).count(), 1)
+        self.assertEqual(lookup({"street": "Chunk"})["results"], [])
+        self.assertEqual(lookup({"street": "Previous"})["results"][0]["street"], "Previous Street")
+        # The lease is free: the next import starts at once.
+        self.assertEqual(importer._publish(io.BytesIO(archive_bytes()), "3" * 64, timezone.localdate()), 1)
+
+    def test_an_interrupt_or_exit_is_a_stop_too(self):
+        for stop in (KeyboardInterrupt, SystemExit):
+            with self.subTest(stop=stop.__name__):
+                delete, _prune = self._publish_stopped_after_the_first_chunk(stop)
+                delete.assert_not_called()
+                self.assertIsNone(Directory.objects.get(pk=1).import_token)
+
+    def test_the_next_successful_import_deletes_the_rows_a_stopped_import_left(self):
+        self._publish_stopped_after_the_first_chunk()
+        leftover = set(Address.objects.exclude(generation=self.generation).values_list("generation", flat=True))
+        self.assertEqual(len(leftover), 1)
+        importer._publish(io.BytesIO(archive_bytes()), "3" * 64, timezone.localdate())
+        current = Directory.objects.get(pk=1).generation
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {current, self.generation})
+        self.assertFalse(Address.objects.filter(generation__in=leftover).exists())
+
+    def test_an_ordinary_failure_still_deletes_the_unpublished_rows_before_the_release(self):
+        text = HEADER + "Chunk Street 1;1;9999 Town;x;x\nBad;1;invalid;x;x\n"
+        order = []
+        original_delete, original_release = importer._delete_generation, importer._release_lease
+
+        def deleting(generation):
+            order.append("delete")
+            return original_delete(generation)
+
+        def releasing(token):
+            order.append("release")
+            return original_release(token)
+
+        with patch.object(importer, "CHUNK_ROWS", 1), patch.object(importer, "_delete_generation", deleting), \
+                patch.object(importer, "_release_lease", releasing), self.assertRaises(importer.ImportFailure):
+            importer._publish(io.BytesIO(archive_bytes(text)), "2" * 64, timezone.localdate())
+        self.assertEqual(order, ["delete", "release"])
+        self.assertEqual(list(Address.objects.values_list("generation", flat=True)), [self.generation])
+        self.assertIsNone(Directory.objects.get(pk=1).import_token)
+
+    def test_a_stop_during_the_deletion_of_a_failed_import_still_releases_the_lease(self):
+        text = HEADER + "Chunk Street 1;1;9999 Town;x;x\nBad;1;invalid;x;x\n"
+        with patch.object(importer, "CHUNK_ROWS", 1), \
+                patch.object(importer, "_delete_generation", side_effect=jobs.WorkerStopped), \
+                self.assertRaises(jobs.WorkerStopped):
+            importer._publish(io.BytesIO(archive_bytes(text)), "2" * 64, timezone.localdate())
+        self.assertIsNone(Directory.objects.get(pk=1).import_token)
+        self.assertEqual(Directory.objects.get(pk=1).generation, self.generation)
+
+    def test_a_stop_that_arrives_during_the_release_does_not_keep_the_lease(self):
+        original = importer._release_lease
+        calls = []
+
+        def interrupted_once(token):
+            calls.append(token)
+            if len(calls) == 1:
+                # The signal handler raises before the UPDATE ran; it raises only once per job.
+                raise jobs.WorkerStopped
+            return original(token)
+
+        with patch.object(importer, "_release_lease", interrupted_once), patch.object(importer, "_finish_file"), \
+                self.assertRaises(jobs.WorkerStopped):
+            importer._publish(io.BytesIO(archive_bytes()), "2" * 64, timezone.localdate())
+        self.assertEqual(len(calls), 2)
+        self.assertIsNone(Directory.objects.get(pk=1).import_token)
+        self.assertIsNone(Directory.objects.get(pk=1).import_lease_until)
+
+    def test_a_stop_right_after_the_lease_was_taken_releases_it(self):
+        original = importer._acquire_lease
+
+        def acquired_then_stopped(token=None):
+            original(token)
+            raise jobs.WorkerStopped
+
+        with patch.object(importer, "_acquire_lease", acquired_then_stopped), self.assertRaises(jobs.WorkerStopped):
+            importer._publish(io.BytesIO(archive_bytes()), "2" * 64, timezone.localdate())
+        self.assertIsNone(Directory.objects.get(pk=1).import_token)
+
     def test_a_second_import_cannot_run_while_the_lease_is_held_and_takes_over_an_expired_lease(self):
         token = importer._acquire_lease()
         with self.assertRaises(importer.ImportFailure):
@@ -869,6 +983,7 @@ class DirectoryDatabaseTests(TestCase):
         self.assertEqual(len(seen), 2)
         self.assertTrue(all(until > timezone.now() + timedelta(hours=5) for until in seen))
         self.assertLessEqual(seen[0], seen[1])
+
     def test_the_file_is_analysed_after_a_published_import_and_not_inside_an_open_transaction(self):
         with patch.object(importer, "_finish_file") as finish:
             importer._publish(io.BytesIO(archive_bytes()), "1" * 64, timezone.localdate())

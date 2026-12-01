@@ -2,6 +2,7 @@
 
 Synthetic data only: nothing is downloaded, the importers are replaced by stand-ins."""
 
+import io
 import uuid
 from datetime import timedelta
 import threading
@@ -17,10 +18,11 @@ from django.utils import timezone, translation
 
 from leg_platform.accounts.models import SecurityEvent
 from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
-from leg_platform.addresses import jobs, published, runner, schedule, status, worker
+from leg_platform.addresses import importer, jobs, published, runner, schedule, status, worker
 from leg_platform.addresses.models import (
-    Directory, ImportLogEntry, ImportQueueEntry, ImportRequest, PlantRegister, PublishedFigures,
+    Address, Directory, ImportLogEntry, ImportQueueEntry, ImportRequest, PlantRegister, PublishedFigures,
 )
+from leg_platform.addresses.tests.test_directory import HEADER, archive_bytes
 
 Source = ImportRequest.Source
 State = ImportRequest.State
@@ -260,6 +262,61 @@ class ImportWorkerTests(TransactionTestCase):
         self.assertEqual(row["state"], "queued")
         self.assertIn("stopped", row["error"])
         self.assertTrue(row["last_run"])
+
+    def test_a_stop_during_the_load_of_an_address_import_frees_the_lease_and_queues_the_job_again(self):
+        # Stage rehearsal 2026-12-01 (D-133): the stopped import deleted its rows before releasing the lease, outlasted
+        # the stop timeout of the unit and was killed; the lease then refused every address import for six hours.
+        generation = uuid.uuid4()
+        Directory.objects.create(
+            pk=1, generation=generation, data_date=timezone.localdate(), imported_at=timezone.now(),
+            checksum="0" * 64, row_count=1, has_egid=True,
+        )
+        Address.objects.create(
+            generation=generation, street="Previous Street", house_number="1", postal_code="9999", locality="Town",
+        )
+        jobs.enqueue([Source.ADDRESS, Source.PLANT], in_order=True)
+        text = HEADER + "".join(f"Chunk Street {number};1;9999 Town;x;x\n" for number in range(3))
+        original = importer._insert_chunk
+
+        def chunk_then_signal(chunk, token):
+            original(chunk, token)
+            # What the signal handler does in the main thread: it raises ``WorkerStopped`` while the job runs.
+            worker.request_stop()
+
+        def run_import(**_kwargs):
+            return importer._publish(io.BytesIO(archive_bytes(text)), "1" * 64, timezone.localdate())
+
+        with patch.object(importer, "import_directory", side_effect=run_import), \
+                patch.object(importer, "CHUNK_ROWS", 1), patch.object(importer, "_insert_chunk", chunk_then_signal), \
+                patch.object(importer, "_delete_generation") as delete, \
+                self.assertLogs("leg_platform.addresses.jobs", "WARNING"):
+            self.assertEqual(worker.drain(), 1)
+        delete.assert_not_called()
+        directory = Directory.objects.get(pk=1)
+        self.assertEqual((directory.import_token, directory.import_lease_until), (None, None))
+        self.assertEqual((directory.generation, directory.row_count), (generation, 1))
+        job = ImportRequest.objects.get(pk=1)
+        self.assertEqual((job.state, job.last_address_error), (State.FAILED, jobs.STOPPED))
+        self.assertEqual(queue_order(), [Source.ADDRESS, Source.PLANT])
+        # The lease is free: the restarted worker can take the job at once.
+        token = importer._acquire_lease()
+        importer._release_lease(token)
+
+    def test_a_takeover_by_another_source_frees_the_lease_of_a_killed_address_import(self):
+        now = timezone.now()
+        Directory.objects.create(pk=1, import_token=uuid.uuid4(), import_lease_until=now + importer.IMPORT_LEASE)
+        ImportRequest.objects.create(
+            pk=1, state=State.RUNNING, source=Source.ADDRESS, started_at=now - timedelta(minutes=10),
+            claim_token=uuid.uuid4(), heartbeat_at=now - jobs.HEARTBEAT_STALE_AFTER - timedelta(seconds=1),
+        )
+        jobs.enqueue([Source.PLANT])
+        with self.assertLogs("leg_platform.addresses.jobs", "WARNING"):
+            claimed = jobs.claim(web=True, queued=True)
+        self.assertEqual((claimed.source, claimed.took_over), (Source.PLANT, True))
+        with patch("leg_platform.addresses.plants.import_plants", return_value=1):
+            jobs.execute(claimed)
+        directory = Directory.objects.get(pk=1)
+        self.assertEqual((directory.import_token, directory.import_lease_until), (None, None))
 
     def test_the_restarted_worker_runs_the_job_that_was_put_back(self):
         jobs.enqueue([Source.PLANT, Source.ADDRESS], in_order=True)

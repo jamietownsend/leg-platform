@@ -238,6 +238,34 @@ class ImporterLookupTests(TestCase):
         self.assertEqual({row.generation for row in AddressStreet.objects.all()}, {self.generation})
         self.assertEqual({row.generation for row in AddressPlace.objects.all()}, {self.generation})
 
+    def test_a_stopped_import_leaves_invisible_lookup_rows_and_the_next_import_deletes_them(self):
+        # A stop (D-133) releases the lease without deleting the unpublished generation; the lookups read the published
+        # generation only, and the next successful import prunes every other one, its lookup rows included.
+        original = importer._insert_chunk
+
+        def stopping(chunk, token):
+            original(chunk, token)
+            raise jobs.WorkerStopped
+
+        with mock.patch.object(importer, "CHUNK_ROWS", 1), mock.patch.object(importer, "_insert_chunk", stopping), \
+                self.assertRaises(jobs.WorkerStopped):
+            self.publish()
+        self.assertEqual(Directory.objects.get(pk=1).generation, self.generation)
+        leftover = {row.generation for row in AddressStreet.objects.exclude(generation=self.generation)}
+        self.assertEqual(len(leftover), 1)
+        (stopped,) = leftover
+        self.assertEqual(streets_of(stopped), {("Chunk Street", "9999", "Town")})
+        self.assertEqual(places_of(stopped), {("9999", "Town")})
+        self.assertIsNone(Directory.objects.get(pk=1).import_token)
+
+        generation = self.publish(checksum="2" * 64)
+
+        self.assertEqual(
+            {row.generation for row in AddressStreet.objects.all()}, {generation, self.generation},
+        )
+        self.assertEqual({row.generation for row in AddressPlace.objects.all()}, {generation, self.generation})
+        self.assertFalse(Address.objects.filter(generation=stopped).exists())
+
     def test_deleting_a_generation_removes_its_lookup_rows_and_only_theirs(self):
         old = uuid.uuid4()
         Address.objects.bulk_create([address(old, "Old Street", "1", ITTIGEN), address(old, "Old Street", "2", BERN)])
