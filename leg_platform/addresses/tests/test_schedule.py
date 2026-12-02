@@ -293,7 +293,7 @@ class DailyRunTests(TestCase):
     def test_the_column_failures_are_the_ones_that_back_off(self):
         self.assertEqual(
             jobs.COLUMN_FAILURES,
-            {"Missing EGID column.", "Missing entrance column.", "Missing coordinate column."},
+            {"Missing EGID column.", "Missing entrance column.", "Missing coordinate column.", "Missing municipality column."},
         )
         self.assertLessEqual(jobs.COLUMN_FAILURES, jobs.SAFE_FAILURES)
         self.assertEqual(schedule.COLUMNS_RETRY_INTERVAL, timedelta(days=7))

@@ -515,7 +515,7 @@ class SetupInstanceDirectoryTests(TransactionTestCase):
                     {"django_migrations", "addresses_address", "addresses_directory", "addresses_plant",
                      "addresses_plantregister", "addresses_transformerstation",
                      # The lookup tables of the address suggestions (migration 0020, H).
-                     "addresses_addressplace", "addresses_addressstreet"},
+                     "addresses_addressplace", "addresses_addressstreet", "addresses_municipality"},
                 )
                 job = ImportRequest.objects.get(pk=1)
                 self.assertEqual(job.state, ImportRequest.State.QUEUED)
@@ -532,7 +532,7 @@ class SetupInstanceDirectoryTests(TransactionTestCase):
                 Directory.objects.create(pk=1, row_count=7, checksum="a" * 64)
                 # Scanned data lives in the same file and must survive every start without a schema change.
                 TransformerStation.objects.create(
-                    egid=1, postal_code="3063", name="Station 1", match="exact", scanned_at=timezone.now(),
+                    egid=1, municipality="Ittigen", name="Station 1", match="exact", scanned_at=timezone.now(),
                 )
                 ImportRequest.objects.filter(pk=1).update(state=ImportRequest.State.SUCCEEDED)
                 before = ImportRequest.objects.values().get(pk=1)

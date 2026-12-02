@@ -742,8 +742,11 @@ msgstr "Importation du répertoire d’adresses terminée"
 msgid "Address directory import failed"
 msgstr "Échec de l’importation du répertoire d’adresses"
 
-msgid "Postal codes of the service area changed"
-msgstr "Codes postaux de la zone desservie modifiés"
+msgid "Municipalities of the service area changed"
+msgstr "Communes de la zone desservie modifiées"
+
+msgid "Transformer stations of a municipality removed"
+msgstr "Postes de transformation d’une commune supprimés"
 
 # D-092: the log files and the log pages of the administration.
 msgid "Log file viewed"
@@ -8974,17 +8977,14 @@ msgid "Source: Federal Office of Energy (BFE), open use (Open Use)"
 msgstr ""
 "Source : Office fédéral de l’énergie (OFEN), utilisation libre (Open Use)"
 
-msgid "Can manage the postal codes of the service area"
-msgstr "Peut gérer les numéros postaux de la zone desservie"
+msgid "Can manage the municipalities of the service area"
+msgstr "Peut gérer les communes de la zone desservie"
 
-msgid "Enter a Swiss postal code with four digits."
-msgstr "Saisissez un numéro postal suisse à quatre chiffres."
+msgid "Municipality of the service area"
+msgstr "Commune de la zone desservie"
 
-msgid "Postal code of the service area"
-msgstr "Numéro postal de la zone desservie"
-
-msgid "Postal codes of the service area"
-msgstr "Numéros postaux de la zone desservie"
+msgid "Municipalities of the service area"
+msgstr "Communes de la zone desservie"
 
 msgid "Transformer station"
 msgstr "Poste de transformation"
@@ -9016,27 +9016,53 @@ msgstr "Le serveur de cartes n’a pas répondu comme prévu."
 msgid "The scan took longer than allowed."
 msgstr "L’analyse a dépassé la durée autorisée."
 
-msgid ""
-"The postal codes cover too large an area for one scan. Use fewer postal "
-"codes."
-msgstr ""
-"Les numéros postaux couvrent une zone trop grande pour une analyse. Utilisez"
-" moins de numéros postaux."
+msgid "The municipalities cover too large an area for one scan. Choose fewer municipalities."
+msgstr "Les communes couvrent une zone trop grande pour une analyse. Choisissez moins de communes."
 
 msgid "The map could not be read."
 msgstr "La carte n’a pas pu être lue."
 
-msgid "No postal code is set for the scan."
-msgstr "Aucun numéro postal n’est défini pour l’analyse."
+msgid "No municipality is chosen for the scan. Choose the municipalities of the service area in the administration."
+msgstr "Aucune commune n’est choisie pour l’analyse. Choisissez les communes de la zone desservie dans l’administration."
 
-msgid "No buildings with a position were found for the postal codes."
-msgstr "Aucun bâtiment avec position n’a été trouvé pour les numéros postaux."
+msgid "No buildings with a position were found for the municipalities."
+msgstr "Aucun bâtiment avec position n’a été trouvé pour les communes."
 
 msgid "The map reader is not installed on this server."
 msgstr "L’outil de lecture des cartes n’est pas installé sur ce serveur."
 
-msgid "Postal codes"
-msgstr "Numéros postaux"
+msgid "Municipality"
+msgstr "Commune"
+
+msgid "Canton"
+msgstr "Canton"
+
+msgid "The official file has no municipality (COM_NAME, COM_CANTON) columns. Nothing was changed."
+msgstr "Le fichier officiel n’a pas de colonnes de commune (COM_NAME, COM_CANTON). Rien n’a été modifié."
+
+msgid "The address directory holds no municipalities yet. Import the address directory, then run the scan again."
+msgstr "Le répertoire d’adresses ne contient pas encore de communes. Importez le répertoire d’adresses, puis relancez l’analyse."
+
+msgid "A chosen municipality is no longer in the address directory. Check the municipalities of the service area."
+msgstr "Une commune choisie ne figure plus dans le répertoire d’adresses. Vérifiez les communes de la zone desservie."
+
+msgid "The service for the municipality boundaries could not be reached. Try again later."
+msgstr "Le service des limites communales est injoignable. Réessayez plus tard."
+
+msgid "The service for the municipality boundaries did not answer as expected."
+msgstr "Le service des limites communales n’a pas répondu comme prévu."
+
+msgid "No current boundary is available for a chosen municipality. Check the municipalities of the service area."
+msgstr "Aucune limite actuelle n’est disponible pour une commune choisie. Vérifiez les communes de la zone desservie."
+
+msgid "The address directory holds no municipalities yet. Import the address directory first."
+msgstr "Le répertoire d’adresses ne contient pas encore de communes. Importez d’abord le répertoire d’adresses."
+
+msgid "Choose a municipality of the chosen canton."
+msgstr "Choisissez une commune du canton choisi."
+
+msgid "Municipalities"
+msgstr "Communes"
 
 msgid "Last scan"
 msgstr "Dernière analyse"
@@ -9529,14 +9555,56 @@ msgstr "Colonnes CSV approuvées manquantes."
 msgid "Missing coordinate column."
 msgstr "Colonne des coordonnées manquante."
 
+msgid "The address directory has not been imported yet. Import it first, then start the transformer station scan again."
+msgstr "Le répertoire d’adresses n’a pas encore été importé. Importez-le d’abord, puis relancez l’analyse des postes de transformation."
+
+msgid "The address directory has not been imported yet."
+msgstr "Le répertoire d’adresses n’a pas encore été importé."
+
+msgid "The buildings of a chosen municipality do not lie inside its boundary. The scan was not run and nothing was changed."
+msgstr "Les bâtiments d’une commune choisie ne se trouvent pas à l’intérieur de sa limite. L’analyse n’a pas été effectuée et rien n’a été modifié."
+
+msgid "The labels of a chosen municipality could not be read for certain. Nothing was changed."
+msgstr "Les étiquettes d’une commune choisie n’ont pas pu être lues avec certitude. Rien n’a été modifié."
+
+msgid "Far fewer buildings than before got a transformer station. Nothing was changed."
+msgstr "Beaucoup moins de bâtiments qu’auparavant ont reçu un poste de transformation. Rien n’a été modifié."
+
+msgid "The buildings of a municipality do not lie inside its boundary. Nothing was changed."
+msgstr "Les bâtiments d'une commune ne se trouvent pas à l'intérieur de sa limite. Rien n'a été modifié."
+
+msgid "The labels of a municipality could not be read for certain. Nothing was changed."
+msgstr "Les étiquettes d'une commune n'ont pas pu être lues avec certitude. Rien n'a été modifié."
+
+msgid "The number of buildings with a transformer station dropped too much. Nothing was changed."
+msgstr "Le nombre de bâtiments avec poste de transformation a trop diminué. Rien n'a été modifié."
+
+msgid "Missing municipality column."
+msgstr "Colonne de la commune manquante."
+
+msgid "The address directory holds no municipalities."
+msgstr "Le répertoire d'adresses ne contient pas de communes."
+
+msgid "A chosen municipality is not in the address directory."
+msgstr "Une commune choisie ne figure pas dans le répertoire d'adresses."
+
+msgid "The municipality boundary service could not be reached."
+msgstr "Le service des limites communales est injoignable."
+
+msgid "The municipality boundary service did not answer as expected."
+msgstr "Le service des limites communales n'a pas répondu comme prévu."
+
+msgid "No current boundary was found for a chosen municipality."
+msgstr "Aucune limite actuelle n'a été trouvée pour une commune choisie."
+
 msgid "Missing entrance column."
 msgstr "Colonne de l'entrée manquante."
 
-msgid "No buildings with coordinates for the postal codes."
-msgstr "Aucun bâtiment avec coordonnées pour les numéros postaux."
+msgid "No buildings with coordinates for the municipalities."
+msgstr "Aucun bâtiment avec coordonnées pour les communes."
 
-msgid "No postal code is set for the transformer scan."
-msgstr "Aucun numéro postal n'est défini pour l'analyse des postes de transformation."
+msgid "No municipality is chosen for the transformer scan."
+msgstr "Aucune commune n'est choisie pour l'analyse des postes de transformation."
 
 msgid "Not enough free disk space for an import."
 msgstr "Espace disque libre insuffisant pour un import."
@@ -9619,14 +9687,14 @@ msgstr "%(done)s sur %(total)s lignes"
 msgid "%(done)s rows"
 msgstr "%(done)s lignes"
 
-msgid "Postal code %(code)s: %(done)s of %(total)s buildings"
-msgstr "NPA %(code)s : %(done)s sur %(total)s bâtiments"
+msgid "%(municipality)s: %(done)s of %(total)s buildings"
+msgstr "%(municipality)s : %(done)s sur %(total)s bâtiments"
 
-msgid "Postal code %(code)s: %(done)s buildings"
-msgstr "NPA %(code)s : %(done)s bâtiments"
+msgid "%(municipality)s: %(done)s buildings"
+msgstr "%(municipality)s : %(done)s bâtiments"
 
-msgid "All postal codes: %(done)s of %(total)s buildings"
-msgstr "Tous les NPA : %(done)s sur %(total)s bâtiments"
+msgid "All municipalities: %(done)s of %(total)s buildings"
+msgstr "Toutes les communes : %(done)s sur %(total)s bâtiments"
 
 msgid "General"
 msgstr "Général"

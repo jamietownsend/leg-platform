@@ -1,6 +1,6 @@
 """Run the transformer station scan now (D-118), by hand; the weekly run is part of ``run_scheduled_tasks``.
 
-Scans the postal codes of the service area (``ServicePostalCode``) once, with the same claim as the imports. Writes the
+Scans the municipalities of the service area (``ServiceMunicipality``) once, with the same claim as the imports. Writes the
 address directory file, so it needs the state directory of the instance (``docs/DEPLOYMENT.md``). Prints one fixed word,
 never a building, an address or a map text.
 """

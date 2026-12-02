@@ -121,7 +121,7 @@ class StoredCardEditTests(TestCase):
         leg = make_leg("LEG Beispiel")
         assign_leg(self.feed_in, leg, valid_from=LONG_AGO)
         TransformerStation.objects.using("addresses").create(
-            egid=90001234, postal_code="3063", name="TRA1234", match="exact", scanned_at="2026-10-01T00:00:00Z"
+            egid=90001234, municipality="Ittigen", name="TRA1234", match="exact", scanned_at="2026-10-01T00:00:00Z"
         )
         MeteringPoint.objects.filter(pk=self.feed_in.pk).update(pv_power_kwp=Decimal("8.4"))
         html = self.client.get(BUILDINGS).content.decode()

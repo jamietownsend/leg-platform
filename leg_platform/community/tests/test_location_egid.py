@@ -31,7 +31,7 @@ def listed(street, number, egid, entrance=0):
 
 def station(egid, name):
     return TransformerStation(
-        egid=egid, postal_code=PLACE[0], name=name, match=TransformerStation.Match.EXACT, scanned_at=timezone.now(),
+        egid=egid, municipality="Ittigen", name=name, match=TransformerStation.Match.EXACT, scanned_at=timezone.now(),
     )
 
 

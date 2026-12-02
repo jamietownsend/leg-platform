@@ -117,7 +117,7 @@ class QueueTests(TestCase):
 
         def fake(claimed):
             seen.append(claimed.source)
-            jobs.record_success(claimed, 1, transformer=SimpleNamespace(postal_codes=["8000"], buildings=1, with_name=0))
+            jobs.record_success(claimed, 1, transformer=SimpleNamespace(municipalities=["Ittigen"], buildings=1, with_name=0))
             if len(seen) == 1:
                 raise RuntimeError("the first one failed")
 
@@ -129,7 +129,7 @@ class QueueTests(TestCase):
 
 
 def succeed(claimed):
-    jobs.record_success(claimed, 1, transformer=SimpleNamespace(postal_codes=["8000"], buildings=1, with_name=0))
+    jobs.record_success(claimed, 1, transformer=SimpleNamespace(municipalities=["Ittigen"], buildings=1, with_name=0))
 
 
 @tag("mariadb")

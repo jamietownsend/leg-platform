@@ -453,7 +453,7 @@ class PageLayoutTests(LogMenuBase):
 
 
 class SidebarEntryTests(LogMenuBase):
-    """Design review B: the mail settings are reached from Protokolle, the postal codes are under Verwaltungsdaten,
+    """Design review B: the mail settings are reached from Protokolle, the municipalities of the service area are under Verwaltungsdaten,
     the sidebar has no quick filter field."""
 
     def sidebar(self):
@@ -472,9 +472,9 @@ class SidebarEntryTests(LogMenuBase):
         self.assertIn(f'href="{mail}"', page)
         self.assertIn("E-Mail-Einstellungen", page)
 
-    def test_the_postal_codes_are_under_management_data(self):
+    def test_the_municipalities_of_the_service_area_are_under_management_data(self):
         html = self.client_for(self.superuser).get(reverse("admin:logmenu")).content.decode()
-        postal = reverse("admin:addresses_servicepostalcode_changelist")
+        postal = reverse("admin:addresses_servicemunicipality_changelist")
         self.assertIn(f'href="{postal}"', self.group(html, "data"))
         self.assertNotIn(f'href="{postal}"', self.group(html, "system"))
 

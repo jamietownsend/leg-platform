@@ -235,8 +235,10 @@ class SecurityEvent(models.Model):
         TRANSFORMER_SCAN_FAILED = "transformer_scan_failed", _("Transformer station scan failed")
         # A manual start on the data imports page (D-132): the source (address, plant, transformer or all) in the detail.
         IMPORT_REQUESTED = "import_requested", _("Data import requested")
-        # The postal codes of the service area (D-118): the codes only, in the log line; no other text of the input.
-        SERVICE_AREA_CHANGED = "service_area_changed", _("Postal codes of the service area changed")
+        # The municipalities of the service area (D-118): their names only, in the log line; no other text of the input.
+        SERVICE_AREA_CHANGED = "service_area_changed", _("Municipalities of the service area changed")
+        # The command ``remove_transformer_stations`` (D-118): the municipality and the number of rows in the log line.
+        TRANSFORMER_STATIONS_REMOVED = "transformer_stations_removed", _("Transformer stations of a municipality removed")
         LOG_VIEWED = "log_viewed", _("Log file viewed")
         LOG_DOWNLOADED = "log_downloaded", _("Log file downloaded")
         PERSISTENT_SESSION_STARTED = "persistent_session_started", _(

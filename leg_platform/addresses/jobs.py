@@ -58,7 +58,7 @@ SAFE_FAILURES = frozenset({
     "Invalid official catalogue metadata.", "CSV exceeds its resource limit.",
     "Invalid address field length.", "Invalid address field.", "Expected exactly one CSV member.",
     "Unsafe ZIP member.", "Invalid CSV header.", "Missing approved CSV columns.", "Missing EGID column.",
-    "Missing entrance column.", "Missing coordinate column.",
+    "Missing entrance column.", "Missing coordinate column.", "Missing municipality column.",
     "Invalid CSV row count or width.", "Invalid postal label.", "Empty directory.",
     "Invalid official archive format.", "Another import is running.", "The import lease was lost.",
     "The free disk space could not be checked.", "Not enough free disk space for an import.",
@@ -67,7 +67,9 @@ SAFE_FAILURES = frozenset({
     "The official directory could not be imported.", "Unexpected HTTP content type.",
 })
 # The official file lacks a required column: the same file fails again, so the daily run waits a week (``schedule``).
-COLUMN_FAILURES = frozenset({"Missing EGID column.", "Missing entrance column.", "Missing coordinate column."})
+COLUMN_FAILURES = frozenset({
+    "Missing EGID column.", "Missing entrance column.", "Missing coordinate column.", "Missing municipality column.",
+})
 # The fixed texts of the plant register import (``plants``, D-117): stored, logged and shown like SAFE_FAILURES.
 PLANT_FAILURES = frozenset({
     "The plant register file has an unexpected format.", "The plant register file is larger than allowed.",
@@ -82,12 +84,23 @@ MAP_ANSWER = "The map server did not answer as expected."
 MAP_TOO_LONG = "The transformer scan takes too long."
 MAP_TOO_MANY_TILES = "Too many map tiles for one run."
 MAP_UNREADABLE = "The map could not be read."
-SCAN_NO_POSTAL_CODES = "No postal code is set for the transformer scan."
-SCAN_NO_BUILDINGS = "No buildings with coordinates for the postal codes."
+SCAN_NO_MUNICIPALITIES = "No municipality is chosen for the transformer scan."
+SCAN_NO_DIRECTORY = "The address directory has not been imported yet."
+SCAN_NO_BUILDINGS = "No buildings with coordinates for the municipalities."
+SCAN_AREA_MISMATCH = "The buildings of a municipality do not lie inside its boundary. Nothing was changed."
+SCAN_NO_LABEL_FORM = "The labels of a municipality could not be read for certain. Nothing was changed."
+SCAN_NAMES_DROPPED = "The number of buildings with a transformer station dropped too much. Nothing was changed."
+SCAN_NO_MUNICIPALITY_DATA = "The address directory holds no municipalities."
+SCAN_MUNICIPALITY_UNKNOWN = "A chosen municipality is not in the address directory."
+BOUNDARY_UNREACHABLE = "The municipality boundary service could not be reached."
+BOUNDARY_ANSWER = "The municipality boundary service did not answer as expected."
+BOUNDARY_MISSING = "No current boundary was found for a chosen municipality."
 SCAN_READER_MISSING = "The map reader is not installed on this server."
 TRANSFORMER_FAILURES = frozenset({
     MAP_UNREACHABLE, MAP_ANSWER, MAP_TOO_LONG, MAP_TOO_MANY_TILES, MAP_UNREADABLE,
-    SCAN_NO_POSTAL_CODES, SCAN_NO_BUILDINGS, SCAN_READER_MISSING,
+    SCAN_NO_MUNICIPALITIES, SCAN_NO_DIRECTORY, SCAN_NO_BUILDINGS, SCAN_NO_MUNICIPALITY_DATA, SCAN_MUNICIPALITY_UNKNOWN,
+    SCAN_AREA_MISMATCH, SCAN_NO_LABEL_FORM, SCAN_NAMES_DROPPED,
+    BOUNDARY_UNREACHABLE, BOUNDARY_ANSWER, BOUNDARY_MISSING, SCAN_READER_MISSING,
 })
 
 
@@ -408,7 +421,7 @@ def record_success(claimed, count, *, downloaded=None, transformer=None):
     fields.update(source_result(claimed.source, ImportRequest.State.SUCCEEDED, fields["finished_at"]))
     if scan:
         fields.update({
-            "last_transformer_postal_codes": ", ".join(transformer.postal_codes)[:255],
+            "last_transformer_municipalities": ", ".join(transformer.municipalities)[:255],
             "last_transformer_buildings": transformer.buildings,
             "last_transformer_with_name": transformer.with_name,
         })

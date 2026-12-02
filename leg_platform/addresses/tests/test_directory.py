@@ -38,7 +38,9 @@ from leg_platform.addresses import importer, jobs, plants, status, storage
 from leg_platform.addresses.jobs import request_import
 from leg_platform.addresses.keys import fold, key, prefix_range
 from leg_platform.addresses.limits import allow_request
-from leg_platform.addresses.models import Address, Directory, ImportQueueEntry, ImportRequest, PlantRegister
+from leg_platform.addresses.models import (
+    Address, Directory, ImportQueueEntry, ImportRequest, Municipality, PlantRegister,
+)
 from leg_platform.addresses.router import AddressRouter
 from leg_platform.addresses.services import approximate_matches, clean_input, directory_status, lookup
 
@@ -70,10 +72,24 @@ def with_egid(text):
     return "\n".join(lines)
 
 
+def with_municipality(text):
+    """Every test table gets the columns COM_NAME and COM_CANTON it does not have (last), with one fixed municipality
+    in every row: the tables of these tests were written before the importer required them. An empty text stays."""
+    header, separator, rest = text.partition("\n")
+    if not header:
+        return text
+    added = [column for column in ("COM_NAME", "COM_CANTON") if column not in header.split(";")]
+    if not added:
+        return text
+    values = "".join(";" + {"COM_NAME": "Example Municipality", "COM_CANTON": "BE"}[column] for column in added)
+    rows = [row + values if row else row for row in rest.split("\n")]
+    return header + "".join(";" + column for column in added) + separator + "\n".join(rows)
+
+
 def archive_bytes(csv_text=SYNTHETIC_CSV, name=importer.CSV_NAME):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(name, with_egid(csv_text).encode("utf-8-sig"))
+        archive.writestr(name, with_municipality(with_egid(csv_text)).encode("utf-8-sig"))
     return output.getvalue()
 
 
@@ -120,7 +136,44 @@ class ParserTests(SimpleTestCase):
             "street": "Example Street", "house_number": "12a",
             "postal_code": "9999", "locality": "Example Town", "egid": 1001, "entrance_id": 0,
             "easting": Decimal("2600001.500"), "northing": Decimal("1200001.250"),
+            "municipality": ("Discarded municipality", "BE"),
         }])
+
+    def test_the_municipality_and_its_canton_are_read_and_may_both_be_empty(self):
+        head = "BDG_EGID;ADR_EDID;STN_LABEL;ADR_NUMBER;ZIP_LABEL;ADR_EASTING;ADR_NORTHING;COM_NAME;COM_CANTON\n"
+        row = "5;0;Example;1;9999 Town;2600001;1200001;"
+        rows = list(importer.address_rows(io.BytesIO(archive_bytes(
+            head + row + "Oberhofen am Thunersee;BE\n" + row + "La Chaux-de-Fonds;NE\n" + row + ";\n",
+        ))))
+        self.assertEqual(
+            [row["municipality"] for row in rows], [("Oberhofen am Thunersee", "BE"), ("La Chaux-de-Fonds", "NE"), None],
+        )
+        for name, canton, message in (
+            ("Ittigen", "", "Invalid address field."), ("", "BE", "Invalid address field length."),
+            ("Ittigen", "be", "Invalid address field."), ("Ittigen", "BEE", "Invalid address field."),
+            (" Ittigen", "BE", "Invalid address field."), ("x" * 101, "BE", "Invalid address field length."),
+            ("Itti\x07gen", "BE", "Invalid address field."), ("Ittigen\x7f", "BE", "Invalid address field."),
+            ("Ittigen", "B1", "Invalid address field."), ("Ittigen", "B", "Invalid address field."),
+            ("Ittigen", "ÄB", "Invalid address field."),
+        ):
+            with self.subTest(name=name[:10], canton=canton), self.assertRaisesMessage(importer.ImportFailure, message):
+                list(importer.address_rows(io.BytesIO(archive_bytes(head + row + f"{name};{canton}\n"))))
+        longest = list(importer.address_rows(io.BytesIO(archive_bytes(head + row + "x" * 100 + ";BE\n"))))
+        self.assertEqual(longest[0]["municipality"], ("x" * 100, "BE"))
+
+    def test_a_file_without_the_municipality_columns_is_refused_with_a_fixed_sentence(self):
+        head = "BDG_EGID;ADR_EDID;STN_LABEL;ADR_NUMBER;ZIP_LABEL;ADR_EASTING;ADR_NORTHING"
+        row = "5;0;Example;1;9999 Town;2600001;1200001"
+        for csv_text in (head + ";COM_NAME\n" + row + ";Ittigen\n", head + ";COM_CANTON\n" + row + ";BE\n"):
+            with self.subTest(csv_text=csv_text[-30:]):
+                output = io.BytesIO()
+                with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr(importer.CSV_NAME, csv_text.encode("utf-8-sig"))
+                with self.assertRaisesMessage(importer.ImportFailure, "Missing municipality column.") as raised:
+                    list(importer.address_rows(io.BytesIO(output.getvalue())))
+                self.assertIn(str(raised.exception), jobs.SAFE_FAILURES)
+                self.assertIn(str(raised.exception), jobs.COLUMN_FAILURES)
+                self.assertIn(str(raised.exception), status.REASONS)
 
     def test_the_official_names_of_the_building_and_entrance_columns(self):
         # Verified against the published file and the product information of swisstopo (2026-10-19).
@@ -421,11 +474,11 @@ class DirectoryFileSettingsTests(SimpleTestCase):
         # server, reached only through ``jobs.execute`` and the two commands, never by a web request.
         self.assertEqual(
             sorted(name for name, text in sources.items() if re.search(r"^\s*(import|from) requests\b", text, re.M)),
-            ["http_budget.py", "importer.py", "plants.py", "swisstopo.py", "transformers.py"],
+            ["boundaries.py", "http_budget.py", "importer.py", "plants.py", "swisstopo.py", "transformers.py"],
         )
         self.assertEqual(
             sorted(name for name, text in sources.items() if re.search(r"^\s*from \.http_budget import", text, re.M)),
-            ["importer.py", "swisstopo.py", "transformers.py"],
+            ["boundaries.py", "importer.py", "swisstopo.py", "transformers.py"],
         )
         self.assertEqual(
             sorted(name for name, text in sources.items() if re.search(r"^\s*(from \. import .*\bswisstopo\b|from \.swisstopo)", text, re.M)),
@@ -575,6 +628,7 @@ class DirectoryDatabaseTests(TestCase):
         Address.objects.create(
             generation=self.generation, street="Previous Street", house_number="1",
             postal_code="9999", locality="Example Town",
+            municipality=Municipality.objects.create(generation=self.generation, name="Example Municipality", canton="BE"),
         )
 
     def test_the_tables_are_separated_between_the_application_database_and_the_file(self):
@@ -2691,6 +2745,7 @@ class ReadOnlyDefaultTests(TransactionTestCase):
         "addresses/management/commands/scheduled_address_import.py",
         "addresses/management/commands/seed_local_address_directory.py",
         "addresses/management/commands/scan_transformer_stations.py",
+        "addresses/management/commands/remove_transformer_stations.py",
         "addresses/management/commands/housekeeping.py",
         "addresses/management/commands/migrate.py",
         "accounts/management/commands/setup_instance.py",
@@ -2975,10 +3030,11 @@ class MigrateTests(SimpleTestCase):
             self.assertEqual(tables - {"sqlite_sequence", "sqlite_stat1"},
                              {"django_migrations", "addresses_address", "addresses_directory",
                               "addresses_plant", "addresses_plantregister", "addresses_transformerstation",
-                              "addresses_addressplace", "addresses_addressstreet"})
+                              "addresses_addressplace", "addresses_addressstreet", "addresses_municipality"})
             self.assertEqual(address_columns, {
                 "id", "generation", "street", "house_number", "postal_code", "locality",
                 "street_key", "house_number_key", "locality_key", "egid", "entrance_id", "easting", "northing",
+                "municipality_id",
             })
             self.assertEqual(directory_columns, {
                 "id", "generation", "data_date", "imported_at", "checksum", "content_changed_at", "row_count",
@@ -2999,6 +3055,8 @@ class MigrateTests(SimpleTestCase):
                 ],
                 # 0024: is a building in the current generation (the station of a location, D-118).
                 "addr_generation_egid": ["generation", "egid"],
+                # 0025: the addresses of a municipality (the buildings of the transformer scan, D-118).
+                "addr_municipality": ["municipality_id"],
             })
             self.assertEqual({node for node in recorded if node[0] == "addresses"}, {
                 ("addresses", "0001_initial"), ("addresses", "0002_importrequest_last_failed_repair_at"),
@@ -3023,6 +3081,7 @@ class MigrateTests(SimpleTestCase):
                 ("addresses", "0022_import_queue_and_published_figures"),
                 ("addresses", "0023_importrequest_worker_seen_at"),
                 ("addresses", "0024_address_generation_egid_index"),
+                ("addresses", "0025_municipalities"), ("addresses", "0026_service_municipalities"),
                 ("addresses", "0014_housekeepingerror_housekeepingstatus_notify_email_and_more"),
                 ("addresses", "0013_housekeepingstatus"),
             })

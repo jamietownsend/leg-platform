@@ -285,8 +285,8 @@ class InstallTests(TransactionTestCase):
         first = timezone.now() - timedelta(days=2)
         latest = timezone.now() - timedelta(days=1)
         with directory_file(self.upload):
-            TransformerStation.objects.create(egid=1, postal_code="9999", name="Test_TRA 1", match="exact", scanned_at=first)
-            TransformerStation.objects.create(egid=2, postal_code="9998", name="", match="none", scanned_at=latest)
+            TransformerStation.objects.create(egid=1, municipality="Example B", name="Test_TRA 1", match="exact", scanned_at=first)
+            TransformerStation.objects.create(egid=2, municipality="Example A", name="", match="none", scanned_at=latest)
         return latest
 
     def fail_transformer_scan(self):
@@ -304,8 +304,8 @@ class InstallTests(TransactionTestCase):
         self.assertEqual(job.last_transformer_error, "")
         self.assertEqual(job.last_transformer_finished_at, latest)
         self.assertEqual(
-            (job.last_transformer_postal_codes, job.last_transformer_buildings, job.last_transformer_with_name),
-            ("9998, 9999", 2, 1),
+            (job.last_transformer_municipalities, job.last_transformer_buildings, job.last_transformer_with_name),
+            ("Example A, Example B", 2, 1),
         )
 
     def test_the_result_of_the_scan_in_the_file_replaces_an_older_failure(self):

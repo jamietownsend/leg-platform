@@ -1,12 +1,15 @@
-"""Transformer station scan (D-118): the map reading, the limits and politeness, the weekly step, the stored result.
+"""Transformer station scan (D-118): the map reading, the area by municipality, the limits and politeness, the weekly
+step, the stored result.
 
-No test reaches the network or loads an OCR model: the session, the map tiles and the label reader are fakes. The tests
+No test reaches the network or loads an OCR model: the session, the map tiles, the boundary answers and the label
+reader are fakes. The tests
 that read pixels need numpy, scipy and Pillow (``requirements/transformers.txt``) and are skipped without them; the test
 of the reader's own arithmetic also needs OpenCV.
 """
 
 import importlib.util
 import io
+import json
 import re
 import socketserver
 import threading
@@ -21,16 +24,24 @@ from zoneinfo import ZoneInfo
 import requests
 from django.contrib import admin
 from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group
+from django.contrib.contenttypes.models import ContentType
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import DatabaseError, connection
 from django.db.migrations.loader import MigrationLoader
-from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import timezone, translation
 
+from leg_platform.accounts import security_log
 from leg_platform.accounts.models import SecurityEvent
 from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
-from leg_platform.addresses import importer, jobs, schedule, setup, status, transformers
-from leg_platform.addresses.admin import SERVICE_AREA_PERMISSION, ServicePostalCodeAdmin
-from leg_platform.addresses.models import Address, Directory, ImportRequest, ServicePostalCode, TransformerStation
+from leg_platform.addresses import boundaries, importer, jobs, schedule, setup, status, transformers
+from leg_platform.addresses.admin import SERVICE_AREA_PERMISSION, ServiceMunicipalityAdmin
+from leg_platform.addresses.models import (
+    Address, Directory, ImportRequest, Municipality, ServiceMunicipality, TransformerStation,
+)
 from leg_platform.addresses.router import AddressRouter
 
 ZURICH = ZoneInfo("Europe/Zurich")
@@ -53,9 +64,57 @@ def publish(rows, generation=None):
             "checksum": "0" * 64, "row_count": len(rows), "has_egid": True,
         },
     )
+    municipalities = {}
     for row in rows:
-        Address.objects.create(generation=generation, street="Example Street", house_number="1", locality="Town", **row)
+        row = dict(row)
+        name = row.pop("municipality", None)
+        if name is not None and name not in municipalities:
+            municipalities[name] = Municipality.objects.get_or_create(generation=generation, name=name, canton="BE")[0]
+        Address.objects.create(
+            generation=generation, street="Example Street", house_number="1", locality="Town",
+            municipality=municipalities.get(name), **row,
+        )
     return generation
+
+
+def square(name, west, south, size, canton="BE"):
+    """The area of a municipality that is a square."""
+    ring = ((west, south), (west, south + size), (west + size, south + size), (west + size, south), (west, south))
+    return boundaries.Area(name=name, canton=canton, rings=(ring,))
+
+
+def boundary_answer(name, *, canton="BE", west=2599000.0, south=1199000.0, size=2000.0, current=True, extra=()):
+    """The bytes of an answer of the boundary service: an old year and the current year of one square municipality."""
+    def feature(year, is_current, feature_name=name, feature_canton=canton):
+        return {
+            "layerBodId": boundaries.LAYER, "featureId": year,
+            "attributes": {"gemname": feature_name, "kanton": feature_canton, "jahr": year, "is_current_jahr": is_current},
+            "geometry": {
+                "rings": [[[west, south], [west, south + size], [west + size, south + size], [west + size, south],
+                           [west, south]]],
+                "spatialReference": {"wkid": 2056},
+            },
+        }
+    results = [feature(2025, False), feature(2026, current), *(feature(2026, True, *other) for other in extra)]
+    return json.dumps({"results": results}).encode()
+
+
+class MapSession:
+    """A session for a whole scan: boundary answers by municipality name, the same tile for every map request."""
+
+    def __init__(self, png=None, answers=None):
+        self.png = png
+        self.answers = answers or {}
+        self.calls = []
+
+    def mount(self, prefix, adapter):
+        pass
+
+    def get(self, url, **kwargs):
+        self.calls.append({"url": url, **kwargs})
+        if url == boundaries.FIND_URL:
+            return FakeResponse(self.answers[kwargs["params"]["searchText"]], content_type="application/json")
+        return FakeResponse(self.png)
 
 
 def running_scan(token=None):
@@ -83,10 +142,12 @@ class FakeReader:
 
 
 class FakeResponse:
-    def __init__(self, body=b"", status=200, content_type="image/png"):
+    def __init__(self, body=b"", status=200, content_type="image/png", encoding=None):
         self.body = body
         self.status_code = status
         self.headers = {"Content-Type": content_type}
+        if encoding is not None:
+            self.headers["Content-Encoding"] = encoding
 
     def __enter__(self):
         return self
@@ -141,65 +202,138 @@ def tile_png(px, dots=((50, 50),), bars=()):
 class ParsingTests(SimpleTestCase):
     """The names and the matching of dots need no image packages, except where a test says so."""
 
-    def test_the_raw_label_is_split_into_place_and_number(self):
-        self.assertEqual(transformers.normalise_trafo("Ittigen TRA12"), ("Ittigen", "12"))
+    def test_only_a_text_that_is_one_whole_label_is_split_into_place_and_number(self):
         self.assertEqual(transformers.normalise_trafo("Ittigen_TRA12"), ("Ittigen", "12"))
-        self.assertIsNone(transformers.normalise_trafo("Strasse 5"))
+        self.assertEqual(transformers.normalise_trafo("Köniz_TRA123456"), ("Köniz", "123456"))
+        # No place name only when the whole text is "TRA" and the number.
+        self.assertEqual(transformers.normalise_trafo("TRA7"), ("", "7"))
+        for raw in (
+            "Strasse 5", "", "Ittigen TRA12", "Oberhofen1_TRA20841", "e1_TRA20841", "1_TRA7", "_TRA7", "xTRA7",
+            "Ittigen_TRA12 ", " Ittigen_TRA12", "Ittigen_TRA1234567", "Ittigen_TRA", "Ittigen_tra12", "Ittigen_TRA12a",
+            "Ittigen__TRA12", "Ober_hofen_TRA12", "Ittigen_TRA12Ittigen_TRA13", "x" * 41 + "_TRA1",
+        ):
+            with self.subTest(raw=raw):
+                self.assertIsNone(transformers.normalise_trafo(raw))
 
     def test_only_the_clean_form_can_be_stored(self):
         self.assertTrue(transformers.CLEAN_NAME.fullmatch("Ittigen_TRA12"))
-        self.assertTrue(transformers.CLEAN_NAME.fullmatch("TRA7"))
+        self.assertTrue(transformers.CLEAN_NAME.fullmatch("TRA7"))  # rows of earlier scans; a scan stores the place name
         for raw in ("Ittigen TRA12 Strasse", "TRA1234567", "Ittigen_TRA12; https://example.org", "12 TRA"):
             with self.subTest(raw=raw):
                 self.assertFalse(transformers.CLEAN_NAME.fullmatch(raw))
 
-    def test_a_place_name_is_kept_as_read_also_when_other_dots_of_the_number_carry_another_one(self):
-        """Dots of one number in two municipalities keep their own place name (no vote over the run)."""
-        dots = [
-            transformers.Dot(2617066.0, 1175864.0, raw_label="Oberhofen_TRA20841"),
-            transformers.Dot(2616980.0, 1175864.0, raw_label="Hilterfingen_TRA20841"),
-            transformers.Dot(2616960.0, 1175864.0, raw_label="Hilterfingen_TRA20841"),
-            transformers.Dot(2616940.0, 1175864.0, raw_label="Hilterfingen TRA20841"),
-            # Also right next to each other: a place name that was read is never replaced.
-            transformers.Dot(2616945.0, 1175864.0, raw_label="Oberhofen_TRA20841"),
-            transformers.Dot(0, 0, raw_label="Strasse 5"),
-            transformers.Dot(0, 0, raw_label="TRA7"),
+    @needs_packages
+    def test_the_position_decides_the_municipality_and_the_label_is_only_checked(self):
+        area = square("Hilterfingen", 1000.0, 1000.0, 1000.0)
+        own = ["Hilterfingen_TRA20841", "Hilterfingen_TRA20841"] + ["Hilterfingen_TRA1540"] * 6
+        dots = [transformers.Dot(1100.0 + index, 1900.0, raw_label=label) for index, label in enumerate(own)] + [
+            # Inside with the place name of the neighbour: no name, but the dot stays (a building next to it gets none).
+            transformers.Dot(1200.0, 1100.0, raw_label="Oberhofen_TRA20841"),
+            # Inside, a text that is not one whole label (something before the number that is no place name): no name.
+            transformers.Dot(1220.0, 1100.0, raw_label="Oberhofen1_TRA20841"),
+            # Inside, the number alone: the position proves the municipality.
+            transformers.Dot(1240.0, 1100.0, raw_label="TRA7"),
+            # Inside, a garbled place name, no label, no number.
+            transformers.Dot(1260.0, 1100.0, raw_label="Hiterfingen_TRA20841"),
+            transformers.Dot(1280.0, 1100.0, raw_label=""),
+            transformers.Dot(1300.0, 1100.0, raw_label="Strasse 5"),
+            # Outside: left out whatever the label says, also with the form of the chosen municipality.
+            transformers.Dot(2100.0, 1100.0, raw_label="Oberhofen_TRA20841"),
+            transformers.Dot(999.0, 1100.0, raw_label="Hilterfingen_TRA20841"),
         ]
-        transformers.settle_names(dots)
+        with self.assertLogs("leg_platform.addresses.transformers", "INFO") as logs:
+            kept = transformers.settle_names(dots, [area])
+        self.assertEqual(kept, dots[:14])
         self.assertEqual(
-            [dot.name for dot in dots],
-            ["Oberhofen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841",
-             "Oberhofen_TRA20841", "", "TRA7"],
+            [dot.name for dot in kept],
+            ["Hilterfingen_TRA20841", "Hilterfingen_TRA20841"] + ["Hilterfingen_TRA1540"] * 6
+            + ["", "", "Hilterfingen_TRA7", "", "", ""],
+        )
+        self.assertEqual({dot.municipality for dot in kept}, {"Hilterfingen"})
+        self.assertEqual([(dot.name, dot.municipality) for dot in dots[14:]], [("", ""), ("", "")])
+        # The log counts; it never holds a label.
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("2 dots outside the chosen municipalities left out, 2 labels with another place name", logs.output[0])
+        self.assertNotIn("Oberhofen", logs.output[0])
+        self.assertNotIn("TRA", logs.output[0])
+
+    @needs_packages
+    def test_the_form_of_a_municipality_on_the_map_is_learned_from_its_dots(self):
+        """The map prints a short form of some names; the stored name is that form and the number, as the map has it."""
+        first = square("Oberhofen am Thunersee", 1000.0, 1000.0, 1000.0)
+        second = square("Hilterfingen", 2000.0, 1000.0, 1000.0)
+        dots = [transformers.Dot(1100.0 + 10 * index, 1500.0, raw_label="Oberhofen_TRA20841") for index in range(4)]
+        dots += [transformers.Dot(2100.0 + 10 * index, 1500.0, raw_label="Hilterfingen_TRA1540") for index in range(4)]
+        dots.append(transformers.Dot(2500.0, 1500.0, raw_label="Oberhofen_TRA20841"))  # in Hilterfingen: not its form
+        kept = transformers.settle_names(dots, [first, second])
+        self.assertEqual(
+            [(dot.name, dot.municipality) for dot in kept],
+            [("Oberhofen_TRA20841", "Oberhofen am Thunersee")] * 4 + [("Hilterfingen_TRA1540", "Hilterfingen")] * 4
+            + [("", "Hilterfingen")],
         )
 
-    def test_a_missing_or_garbled_place_name_is_repaired_only_by_near_dots_of_the_same_number(self):
-        radius = transformers.PLACE_REPAIR_RADIUS
-        self.assertEqual(radius, 50.0)
-        dots = [
-            transformers.Dot(1000.0, 1000.0, raw_label="Hilterfingen_TRA20841"),
-            transformers.Dot(1020.0, 1000.0, raw_label="Hilterfingen_TRA20841"),
-            transformers.Dot(1010.0, 1005.0, raw_label="e1_TRA20841"),  # the place name was lost: repaired
-            transformers.Dot(1000.0, 1000.0 + radius, raw_label="TRA20841"),  # at the radius: repaired
-            transformers.Dot(1000.0, 1000.5 + radius, raw_label="TRA20841"),  # just outside of every named dot
-            transformers.Dot(1015.0, 1000.0, raw_label="ilterfingen_TRA20841"),  # no capital: not a place name
-            transformers.Dot(1010.0, 1000.0, raw_label="TRA1540"),  # another number: its neighbours do not count
-            transformers.Dot(5000.0, 5000.0, raw_label="ttigen_TRA12"),  # nothing near: stays as read
-        ]
-        transformers.settle_names(dots)
+    @needs_packages
+    def test_readable_labels_without_a_clear_majority_refuse_the_scan(self):
+        """No name is stored when the labels of a municipality do not agree on its form (a changed map, a failing reader)."""
+        area = square("Ittigen", 1000.0, 1000.0, 1000.0)
+        self.assertEqual(transformers.LABEL_FORM_SHARE, 0.8)
+        for labels in (
+            ["Ittigen_TRA1"] * 3 + ["Bolligen_TRA2"],  # 75 %: below the share
+            ["TRA1", "TRA2"],  # numbers only: no form to store them with
+            ["Ittigen_TRA1", "Xy_TRA2", ""],
+        ):
+            with self.subTest(labels=labels):
+                dots = [transformers.Dot(1100.0 + 10 * i, 1500.0, raw_label=label) for i, label in enumerate(labels)]
+                with self.assertRaises(transformers.ScanFailure) as raised:
+                    transformers.settle_names(dots, [area])
+                self.assertEqual(str(raised.exception), jobs.SCAN_NO_LABEL_FORM)
+        labels = ["Ittigen_TRA1"] * 3 + ["Bolligen_TRA2", "Ittigen_TRA3"]  # 80 %
+        dots = [transformers.Dot(1100.0 + 10 * i, 1500.0, raw_label=label) for i, label in enumerate(labels)]
         self.assertEqual(
-            [dot.name for dot in dots],
-            ["Hilterfingen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841", "Hilterfingen_TRA20841",
-             "TRA20841", "Hilterfingen_TRA20841", "TRA1540", "ttigen_TRA12"],
+            [dot.name for dot in transformers.settle_names(dots, [area])], ["Ittigen_TRA1"] * 3 + ["", "Ittigen_TRA3"],
         )
+        # No dot, or no dot with a readable label, is not this failure (the drop against the stored rows is: ``store``).
+        self.assertEqual(transformers.settle_names([], [area]), [])
+        unread = [transformers.Dot(1100.0, 1500.0, raw_label=""), transformers.Dot(1110.0, 1500.0, raw_label="Strasse 5")]
+        self.assertEqual([dot.name for dot in transformers.settle_names(unread, [area])], ["", ""])
 
-    def test_a_missing_place_name_between_two_place_names_is_not_guessed(self):
-        dots = [
-            transformers.Dot(1000.0, 1000.0, raw_label="Oberhofen_TRA20841"),
-            transformers.Dot(1020.0, 1000.0, raw_label="Hilterfingen_TRA20841"),
-            transformers.Dot(1010.0, 1000.0, raw_label="TRA20841"),
+    @needs_packages
+    def test_the_dot_of_a_building_at_the_border_belongs_to_the_municipality_of_that_building(self):
+        ittigen = square("Ittigen", 1000.0, 1000.0, 1000.0)
+        bolligen = square("Bolligen", 2000.0, 1000.0, 1000.0)
+        radius = transformers.EXACT_RADIUS
+        buildings = [
+            transformers.Building(1, "Ittigen", 1001.0, 1500.0),
+            transformers.Building(2, "Ittigen", 1999.0, 1600.0),
+            transformers.Building(3, "Bolligen", 2001.0, 1700.0),
         ]
-        transformers.settle_names(dots)
-        self.assertEqual([dot.name for dot in dots], ["Oberhofen_TRA20841", "Hilterfingen_TRA20841", "TRA20841"])
+        inside = [transformers.Dot(1500.0 + i, 1500.0, raw_label="Ittigen_TRA1") for i in range(8)]
+        inside += [transformers.Dot(2500.0 + i, 1500.0, raw_label="Bolligen_TRA2") for i in range(8)]
+        dots = inside + [
+            transformers.Dot(1001.0 - (radius - 0.1), 1500.0, raw_label="Ittigen_TRA5"),  # outside every area, at building 1
+            transformers.Dot(1001.0 - (radius + 0.1), 1500.0, raw_label="Ittigen_TRA6"),  # too far from it: left out
+            transformers.Dot(2000.5, 1600.0, raw_label="Ittigen_TRA7"),  # in the area of Bolligen, at building 2 of Ittigen
+            transformers.Dot(1999.5, 1700.0, raw_label="Bolligen_TRA8"),  # in the area of Ittigen, at building 3 of Bolligen
+            transformers.Dot(2000.5, 1800.0, raw_label="Ittigen_TRA9"),  # in Bolligen, no building near: not its form
+        ]
+        kept = transformers.settle_names(dots, [bolligen, ittigen], buildings)
+        self.assertEqual(
+            [(dot.name, dot.municipality) for dot in dots[16:]],
+            [("Ittigen_TRA5", "Ittigen"), ("", ""), ("Ittigen_TRA7", "Ittigen"), ("Bolligen_TRA8", "Bolligen"),
+             ("", "Bolligen")],
+        )
+        self.assertNotIn(dots[17], kept)
+        self.assertEqual(len(kept), len(dots) - 1)
+        # Buildings of two chosen municipalities within the radius of one dot: the area decides, not the nearer one.
+        both = [transformers.Building(4, "Ittigen", 1999.9, 1500.0), transformers.Building(5, "Bolligen", 2002.0, 1500.0)]
+        contested = transformers.Dot(2000.2, 1500.0, raw_label="Bolligen_TRA2")
+        transformers.settle_names(dots[:16] + [contested], [bolligen, ittigen], both)
+        self.assertEqual((contested.municipality, contested.name), ("Bolligen", "Bolligen_TRA2"))
+        transformers.settle_names(dots[:16] + [contested], [bolligen, ittigen], both[:1])
+        self.assertEqual((contested.municipality, contested.name), ("Ittigen", ""))
+        # Without the buildings the area alone decides.
+        transformers.settle_names(dots, [bolligen, ittigen])
+        self.assertEqual([dot.municipality for dot in dots[16:]], ["", "", "Bolligen", "Ittigen", "Bolligen"])
 
     @needs_packages
     def test_a_dot_takes_its_nearest_line_within_the_distance_and_a_line_serves_one_dot(self):
@@ -227,14 +361,36 @@ class ParsingTests(SimpleTestCase):
             transformers.Building(3, "3063", 2600500.0, 1200000.0),
         ]
         dots = [
-            transformers.Dot(2600001.0, 1200000.0, name="Ittigen_TRA12"),
-            transformers.Dot(2600040.0, 1200000.0, name=""),
+            transformers.Dot(2600001.0, 1200000.0, name="Ittigen_TRA12", municipality="3063"),
+            transformers.Dot(2600040.0, 1200000.0, name="", municipality="3063"),
         ]
         stations = transformers.match_stations(buildings, dots)
         self.assertEqual(
             [(s.egid, s.match, s.name) for s in stations],
             # Building 2 is 9 m from the first dot and 30 m from the second: the nearest dot within 50 m is its match.
             [(1, "exact", "Ittigen_TRA12"), (2, "fallback", "Ittigen_TRA12"), (3, "none", "")],
+        )
+        self.assertEqual(
+            [(s.egid, s.match) for s in transformers.match_stations(buildings, [])], [(1, "none"), (2, "none"), (3, "none")],
+        )
+        self.assertEqual(transformers.match_stations([], dots), [])
+
+    @needs_packages
+    def test_a_building_is_matched_only_with_the_dots_of_its_own_municipality(self):
+        buildings = [
+            transformers.Building(1, "Ittigen", 2600000.0, 1200000.0),
+            transformers.Building(2, "Bolligen", 2600004.0, 1200000.0),
+            transformers.Building(3, "Zollikofen", 2600002.0, 1200000.0),
+        ]
+        dots = [
+            transformers.Dot(2600003.0, 1200000.0, name="Bolligen_TRA7", municipality="Bolligen"),
+            transformers.Dot(2600030.0, 1200000.0, name="Ittigen_TRA12", municipality="Ittigen"),
+        ]
+        self.assertEqual(
+            [(s.egid, s.municipality, s.match, s.name) for s in transformers.match_stations(buildings, dots)],
+            # The dot of Bolligen is 3 m from the building of Ittigen and still not its dot.
+            [(1, "Ittigen", "fallback", "Ittigen_TRA12"), (2, "Bolligen", "exact", "Bolligen_TRA7"),
+             (3, "Zollikofen", "none", "")],
         )
 
 
@@ -306,14 +462,29 @@ class MapReadingTests(SimpleTestCase):
         self.assertTrue((first[margin_y:-margin_y, margin_x:-margin_x] == 60).all())
         self.assertTrue((first[:margin_y] == 255).all() and (first[:, :margin_x] == 255).all())
         self.assertTrue((canvas == before).all())  # the tile itself is not changed
-        transformers.settle_names(dots)
-        self.assertEqual(sorted(dot.name for dot in dots if dot.name), ["Ittigen_TRA12", "Ittigen_TRA3", "Ittigen_TRA5"])
 
     def test_of_two_labels_in_one_line_the_dot_takes_the_one_at_its_end(self):
         self.assertEqual(transformers._own_label("Ittigen_TRA5Ittigen_TRA6", "left"), "Ittigen_TRA5")
         self.assertEqual(transformers._own_label("Ittigen_TRA5Ittigen_TRA6", "right"), "Ittigen_TRA6")
         self.assertEqual(transformers._own_label("Ittigen_TRA5", "right"), "Ittigen_TRA5")
         self.assertEqual(transformers._own_label("Strasse", "left"), "Strasse")
+        self.assertEqual(transformers._own_label("TRA5Ittigen_TRA6", "left"), "TRA5")
+        # A line that is not labels from end to end is given back whole, and is then no label.
+        for text in ("x1_TRA5Ittigen_TRA6", "Ittigen_TRA5 Ittigen_TRA6", "Ittigen_TRA5Ittigen_TRA6x"):
+            with self.subTest(text=text):
+                self.assertEqual(transformers._own_label(text, "left"), text)
+                self.assertIsNone(transformers.normalise_trafo(transformers._own_label(text, "right")))
+
+    def test_a_line_wider_than_a_label_can_be_is_not_read(self):
+        width = transformers.MAX_LINE_WIDTH
+        self.assertEqual(width, 400)
+        for bar, asked in ((width, 1), (width + 1, 0)):
+            with self.subTest(bar=bar):
+                _png, canvas = tile_png(600, dots=((50, 50),), bars=((61, 44, bar, 12),))
+                dots = [transformers.Dot(0, 0, col=col, row=row) for col, row in transformers.find_dots(canvas)]
+                reader = FakeReader(["Ittigen_TRA12"])
+                transformers.read_labels(canvas, dots, reader)
+                self.assertEqual((len(reader.crops), dots[0].raw_label), (asked, "Ittigen_TRA12" if asked else ""))
 
     def test_a_tile_without_a_label_line_does_not_ask_the_reader(self):
         _png, canvas = tile_png(300, dots=((50, 50),))
@@ -352,7 +523,26 @@ class MapReadingTests(SimpleTestCase):
         wide = np.full((16, 160), 255, dtype=np.uint8)
         narrow = np.zeros((16, 80), dtype=np.uint8)
         # The narrower line comes first in the batch; the texts come back in the order of the crops.
-        self.assertEqual(reader.read_lines([wide, narrow]), ["1_b", "AAb1_"])
+        (first_text, first_score, first_digits), (second_text, second_score, _digits) = reader.read_scored(
+            [wide, narrow],
+        )
+        self.assertEqual((first_text, first_digits), ("1_b", 1.0))  # no "TRA" in the text: no digit score
+        self.assertAlmostEqual(first_score, 0.9, places=5)
+        # The score of a line is the mean score of its characters, among the characters a label can hold.
+        self.assertEqual(second_text, "AAb1_")
+        self.assertAlmostEqual(second_score, (0.9 * 4 + 0.05) / 5, places=5)
+        # A line the model is not sure of gives no text: the second line is below the floor, the first is above it.
+        self.assertEqual(transformers.MIN_CONFIDENCE, 0.8)
+        seen.clear()
+        self.assertEqual(reader.read_lines([wide, narrow]), ["1_b", ""])
+        with patch.object(transformers, "MIN_CONFIDENCE", 0.95):
+            seen.clear()
+            self.assertEqual(reader.read_lines([wide, narrow]), ["", ""])
+        with patch.object(transformers, "MIN_CONFIDENCE", 0.7):
+            seen.clear()
+            self.assertEqual(reader.read_lines([wide, narrow]), ["1_b", "AAb1_"])
+        seen.clear()
+        reader.read_lines([wide, narrow])
         outputs, name, pixels = seen[0]
         height = transformers.RECOGNITION_HEIGHT
         self.assertEqual((outputs, name, pixels.shape, str(pixels.dtype)), (None, "x", (2, 3, height, 480), "float32"))
@@ -367,7 +557,7 @@ class MapReadingTests(SimpleTestCase):
         self.assertEqual([entry[2].shape[0] for entry in seen[1:]], [transformers.RECOGNITION_BATCH, 1])
 
     def test_a_dot_with_a_cut_label_takes_the_reading_of_the_same_dot_in_the_neighbouring_tile(self):
-        px = transformers.TILE_PX + 102
+        px = transformers.FETCH_PX
         metres = transformers.TILE_SIZE + 2 * transformers.TILE_OVERLAP
         buildings = [
             transformers.Building(1, "3063", 2600000.0, 1200000.0),
@@ -389,21 +579,119 @@ class MapReadingTests(SimpleTestCase):
                 buildings, session=session, reader=reader, sleep=lambda seconds: None, clock=lambda: 0.0,
             )
             self.assertEqual((tiles, len(session.calls)), (2, 2))
-            return [dot.name for dot in dots], len(reader.crops)
+            return [dot.raw_label for dot in dots], len(reader.crops)
 
         # The cut label is never given to the reader; the dot counts once, in the tile of its core.
         self.assertEqual(scan([first, second], ["Ittigen_TRA12"]), (["Ittigen_TRA12"], 1))
         # Without the neighbouring reading the dot has no name, rather than a wrong one.
         self.assertEqual(scan([empty, second], []), ([""], 0))
 
+    def test_a_dot_at_a_core_border_is_counted_once_and_a_dot_of_a_cell_that_is_not_requested_is_kept(self):
+        px = transformers.FETCH_PX
+        metres = transformers.TILE_SIZE + 2 * transformers.TILE_OVERLAP
+        buildings = [
+            transformers.Building(1, "3063", 2600000.0, 1200000.0),
+            transformers.Building(2, "3063", 2600300.0, 1200000.0),
+        ]
+        origin = transformers.grid_origin(buildings)
+
+        def col(east, tile):
+            return round((east - (origin[0] + tile * transformers.TILE_SIZE - transformers.TILE_OVERLAP)) * px / metres - 0.5)
+
+        def row(north):
+            return round((origin[1] + transformers.TILE_SIZE + transformers.TILE_OVERLAP - north) * px / metres - 0.5)
+
+        border = origin[0] + transformers.TILE_SIZE
+        # A dot on the border of the two cores: found one pixel (0.1 m) further west in the second tile than in the
+        # first, so the first tile has it east of the border and the second tile west of it.
+        first, _canvas = tile_png(px, dots=((col(border + 0.05, 0), row(origin[1] + 100.0)),))
+        second, _canvas = tile_png(px, dots=(
+            (col(border + 0.05, 1) - 1, row(origin[1] + 100.0)),
+            # In the overlap north of the second tile: the cell above is not requested (no building near it).
+            (col(border + 100.0, 1), row(origin[1] + transformers.TILE_SIZE + 10.0)),
+        ))
+        session = FakeSession(responses=[FakeResponse(first), FakeResponse(second)])
+        dots, tiles = transformers.scan_tiles(
+            buildings, session=session, reader=None, sleep=lambda seconds: None, clock=lambda: 0.0,
+        )
+        self.assertEqual(tiles, 2)
+        self.assertEqual(
+            sorted((round(dot.east - origin[0]), round(dot.north - origin[1])) for dot in dots), [(200, 100), (300, 210)],
+        )
+
+    def test_the_same_dot_seen_twice_is_kept_once_with_its_readable_label(self):
+        limit = transformers.SAME_DOT_METRES
+        dots = [
+            transformers.Dot(1000.0, 1000.0, raw_label=""),
+            transformers.Dot(1000.0 + limit - 0.1, 1000.0, raw_label="Ittigen_TRA12"),
+            transformers.Dot(1000.0 + limit + 0.6, 1000.0, raw_label="Ittigen_TRA13"),
+            transformers.Dot(2000.0, 2000.0, raw_label=""),
+            transformers.Dot(2000.1, 2000.0, raw_label=""),
+        ]
+        self.assertEqual(
+            [(dot.east, dot.raw_label) for dot in transformers._without_doubles(dots)],
+            [(1000.0 + limit - 0.1, "Ittigen_TRA12"), (1000.0 + limit + 0.6, "Ittigen_TRA13"), (2000.0, "")],
+        )
+        self.assertEqual(transformers._without_doubles(dots[:1]), dots[:1])
+        self.assertEqual(transformers._without_doubles([]), [])
+
     def test_the_reading_of_another_dot_is_never_borrowed(self):
         dots = [transformers.Dot(1000.0, 1000.0), transformers.Dot(2000.0, 2000.0, raw_label="Ittigen_TRA3")]
         limit = transformers.SAME_DOT_METRES
         transformers._borrow_from_neighbours(dots, [(1000.0 + limit + 0.1, 1000.0, "Ittigen_TRA12")])
         self.assertEqual([dot.raw_label for dot in dots], ["", "Ittigen_TRA3"])
-        transformers._borrow_from_neighbours(dots, [(1000.0 + limit - 0.1, 1000.0, "Ittigen_TRA12"),
-                                                    (2000.0, 2000.0, "Ittigen_TRA99")])
+        disputed = transformers._borrow_from_neighbours(dots, [(1000.0 + limit - 0.1, 1000.0, "Ittigen_TRA12"),
+                                                               (2000.0, 2000.0, "Ittigen_TRA3")])
         self.assertEqual([dot.raw_label for dot in dots], ["Ittigen_TRA12", "Ittigen_TRA3"])
+        self.assertEqual(disputed, 0)
+        self.assertEqual(transformers._borrow_from_neighbours(dots, []), 0)
+        self.assertEqual(transformers._borrow_from_neighbours([], [(0.0, 0.0, "Ittigen_TRA1")]), 0)
+
+    def test_a_dot_that_two_tiles_read_differently_gets_no_label(self):
+        """Two readable views of one dot that disagree: nobody knows which is right, so the dot has no name."""
+        limit = transformers.SAME_DOT_METRES
+        dots = [
+            transformers.Dot(1000.0, 1000.0, raw_label="Ittigen_TRA12"),  # another tile reads TRA13
+            transformers.Dot(2000.0, 2000.0, raw_label=""),  # two other tiles read it, and differently
+            transformers.Dot(3000.0, 3000.0, raw_label=""),  # two other tiles read the same
+            transformers.Dot(4000.0, 4000.0, raw_label="Ittigen_TRA7"),  # the other reading is of a dot further away
+        ]
+        spare = [
+            (1000.0, 1000.0, "Ittigen_TRA12"), (1000.1, 1000.0, "Ittigen_TRA13"),
+            (2000.1, 2000.0, "Ittigen_TRA20"), (2000.0, 2000.1, "Ittigen_TRA29"),
+            (3000.1, 3000.0, "Ittigen_TRA30"), (3000.0, 3000.1, "Ittigen_TRA30"),
+            (4000.0, 4000.0, "Ittigen_TRA7"), (4000.0 + limit + 0.1, 4000.0, "Ittigen_TRA8"),
+        ]
+        self.assertEqual(transformers._borrow_from_neighbours(dots, spare), 2)
+        self.assertEqual([dot.raw_label for dot in dots], ["", "", "Ittigen_TRA30", "Ittigen_TRA7"])
+
+    def test_a_scan_logs_how_many_dots_two_tiles_read_differently(self):
+        px = transformers.FETCH_PX
+        metres = transformers.TILE_SIZE + 2 * transformers.TILE_OVERLAP
+        buildings = [
+            transformers.Building(1, "3063", 2600000.0, 1200000.0),
+            transformers.Building(2, "3063", 2600300.0, 1200000.0),
+        ]
+        # One dot 10 m inside the second core; both tiles show it with a whole label, and the reader reads two numbers.
+        row = round((transformers.TILE_SIZE + transformers.TILE_OVERLAP - 100.0) * px / metres - 0.5)
+        col_first = round((transformers.TILE_SIZE + 10.0 + transformers.TILE_OVERLAP) * px / metres - 0.5)
+        col_second = round((10.0 + transformers.TILE_OVERLAP) * px / metres - 0.5)
+        first, _canvas = tile_png(px, dots=((col_first, row),), bars=((col_first - 141, row - 6, 130, 12),))
+        second, _canvas = tile_png(px, dots=((col_second, row),), bars=((col_second + 11, row - 6, 130, 12),))
+
+        def scan(texts):
+            session = FakeSession(responses=[FakeResponse(first), FakeResponse(second)])
+            return transformers.scan_tiles(
+                buildings, session=session, reader=FakeReader(texts), sleep=lambda seconds: None, clock=lambda: 0.0,
+            )[0]
+
+        with self.assertLogs("leg_platform.addresses.transformers", "INFO") as logs:
+            dots = scan(["Ittigen_TRA12", "Ittigen_TRA72"])
+        self.assertEqual([dot.raw_label for dot in dots], [""])
+        self.assertIn("1 sightings of dots that two tiles read differently", logs.output[0])
+        self.assertNotIn("TRA", logs.output[0])
+        with self.assertNoLogs("leg_platform.addresses.transformers", "INFO"):
+            self.assertEqual([dot.raw_label for dot in scan(["Ittigen_TRA12", "Ittigen_TRA12"])], ["Ittigen_TRA12"])
 
 
 class ReaderLoadingTests(SimpleTestCase):
@@ -442,13 +730,17 @@ class TileLimitTests(SimpleTestCase):
         self.assertEqual(transformers.REQUEST_TIMEOUT, (10, 60))
         self.assertEqual(transformers.REQUEST_SECONDS, 60)
         self.assertEqual(transformers.MAX_TILE_BYTES, 16 * 1024 * 1024)
+        # The overlap that keeps every label whole, at the unchanged scale of 10.24 pixels per metre.
+        self.assertEqual((transformers.TILE_SIZE, transformers.TILE_PX, transformers.TILE_OVERLAP), (200.0, 2048, 25.0))
+        self.assertEqual(transformers.FETCH_PX, 2560)
+        self.assertEqual(transformers.FETCH_PX / (transformers.TILE_SIZE + 2 * transformers.TILE_OVERLAP), 10.24)
 
 
 class TileBodyTests(SimpleTestCase):
     """What the answer of one tile may be (D-118): a PNG of the requested size, at most ``MAX_TILE_BYTES``."""
 
     def fetch(self, session):
-        return transformers.fetch_tile(session, (0, 0, 1, 1), transformers.TILE_PX + 102, (10, 60))
+        return transformers.fetch_tile(session, (0, 0, 1, 1), transformers.FETCH_PX, (10, 60))
 
     def test_a_tile_larger_than_the_limit_is_refused(self):
         session = FakeSession(responses=[FakeResponse(b"\x89PNG" + bytes(2048))])
@@ -464,6 +756,14 @@ class TileBodyTests(SimpleTestCase):
             self.assertEqual(str(raised.exception), jobs.MAP_ANSWER)
 
     @needs_packages
+    def test_a_compressed_answer_is_refused(self):
+        png, _canvas = tile_png(transformers.FETCH_PX)
+        for encoding in ("gzip", "br", "deflate"):
+            with self.subTest(encoding=encoding), self.assertRaises(transformers.ScanFailure) as raised:
+                self.fetch(FakeSession(responses=[FakeResponse(png, encoding=encoding)]))
+            self.assertEqual(str(raised.exception), jobs.MAP_ANSWER)
+        self.fetch(FakeSession(responses=[FakeResponse(png, encoding="identity")]))
+
     def test_a_png_of_another_size_is_refused(self):
         png, _canvas = tile_png(64)
         with self.assertRaises(transformers.ScanFailure) as raised:
@@ -477,9 +777,11 @@ class _TrickleServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, content_type="image/png", drip=b"\x89"):
         self.closed = threading.Event()  # the client side went away
         self.connected = threading.Event()
+        self.content_type = content_type
+        self.drip = drip
         super().__init__(("127.0.0.1", 0), _TrickleHandler)
 
     @property
@@ -503,9 +805,9 @@ class _TrickleHandler(socketserver.BaseRequestHandler):
             request += chunk
         ended = time.monotonic() + self.LIFETIME
         try:
-            self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n")
+            self.request.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: {server.content_type}\r\n\r\n".encode())
             while time.monotonic() < ended:
-                self.request.sendall(b"\x89")
+                self.request.sendall(server.drip)
                 time.sleep(self.DRIP)
         except OSError:
             pass
@@ -529,7 +831,7 @@ class TileDeadlineTests(SimpleTestCase):
             started = time.monotonic()
             with self.assertRaises(transformers.ScanFailure) as raised:
                 transformers.fetch_tile(
-                    transformers.make_session(), (0, 0, 1, 1), transformers.TILE_PX + 102, (10, 60), seconds=1.0,
+                    transformers.make_session(), (0, 0, 1, 1), transformers.FETCH_PX, (10, 60), seconds=1.0,
                 )
             elapsed = time.monotonic() - started
         self.assertEqual(str(raised.exception), jobs.MAP_TOO_LONG)
@@ -573,7 +875,7 @@ class PolitenessTests(SimpleTestCase):
         ]
 
     def test_one_request_at_a_time_with_a_pause_of_at_least_a_second_and_no_redirects(self):
-        png, _canvas = tile_png(transformers.TILE_PX + 102)
+        png, _canvas = tile_png(transformers.FETCH_PX)
         clock_value = [1000.0]
         starts = []
         sleeps = []
@@ -605,7 +907,7 @@ class PolitenessTests(SimpleTestCase):
             self.assertEqual(call["timeout"], transformers.REQUEST_TIMEOUT)
 
     def test_the_time_limit_stops_the_scan_and_no_request_follows_it(self):
-        png, _canvas = tile_png(transformers.TILE_PX + 102)
+        png, _canvas = tile_png(transformers.FETCH_PX)
         clock_value = [0.0]
         calls = []
 
@@ -631,7 +933,7 @@ class PolitenessTests(SimpleTestCase):
         )
         for session, reason in cases:
             with self.subTest(reason=reason), self.assertRaises(transformers.ScanFailure) as raised:
-                transformers.fetch_tile(session, (0, 0, 1, 1), transformers.TILE_PX + 102, (10, 60))
+                transformers.fetch_tile(session, (0, 0, 1, 1), transformers.FETCH_PX, (10, 60))
             self.assertEqual(str(raised.exception), reason)
 
     def test_the_session_has_no_proxy_or_netrc_and_names_the_purpose(self):
@@ -643,7 +945,7 @@ class PolitenessTests(SimpleTestCase):
     def test_only_the_approved_map_address_is_requested(self):
         with patch.object(transformers, "WMS_URL", "https://example.org/ogc/"):
             with self.assertRaises(transformers.ScanFailure):
-                transformers.fetch_tile(FakeSession(png=b""), (0, 0, 1, 1), transformers.TILE_PX + 102, (10, 60))
+                transformers.fetch_tile(FakeSession(png=b""), (0, 0, 1, 1), transformers.FETCH_PX, (10, 60))
 
     def test_the_allowlist_of_the_import_code_holds_only_the_map_host(self):
         self.assertEqual(importer.APPROVED_WMS_URLS, frozenset({"https://qgisserver-extern.bkw.ch/ogc/"}))
@@ -654,93 +956,647 @@ class StoreTests(TestCase):
 
     def setUp(self):
         publish([
-            {"egid": 1001, "postal_code": "3063", "easting": 2600001, "northing": 1200001},
-            {"egid": 1002, "postal_code": "3063", "easting": 2600002, "northing": 1200002},
-            {"egid": 2001, "postal_code": "3048", "easting": 2600003, "northing": 1200003},
+            {"egid": 1001, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600001, "northing": 1200001},
+            {"egid": 1002, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600002, "northing": 1200002},
+            {"egid": 2001, "postal_code": "3065", "municipality": "Bolligen", "easting": 2600003, "northing": 1200003},
         ])
-        ServicePostalCode.objects.create(postal_code="3063")
-        ServicePostalCode.objects.create(postal_code="3048")
+        ServiceMunicipality.objects.create(name="Ittigen", canton="BE")
+        ServiceMunicipality.objects.create(name="Bolligen", canton="BE")
         self.claim = running_scan()
 
-    def store(self, stations, codes):
+    def store(self, stations, municipalities):
         result = transformers.Result(
-            postal_codes=tuple(codes), buildings=len(stations), with_name=0, tiles=1,
+            municipalities=tuple(municipalities), buildings=len(stations), with_name=0, tiles=1,
             stations=tuple(transformers.Station(*row) for row in stations),
         )
         transformers.store(result, self.claim.token, timezone.now())
         return result
 
-    def rows(self, code):
-        return sorted(TransformerStation.objects.filter(postal_code=code).values_list("egid", "name", "match"))
+    def rows(self, municipality):
+        return sorted(TransformerStation.objects.filter(municipality=municipality).values_list("egid", "name", "match"))
 
-    def test_a_scan_replaces_only_the_rows_of_the_postal_codes_it_scanned(self):
-        self.store([(1001, "3063", "Ittigen_TRA12", "exact"), (1002, "3063", "", "none"),
-                    (2001, "3048", "TRA3", "fallback")], ("3048", "3063"))
-        self.store([(1001, "3063", "Ittigen_TRA5", "exact")], ("3063",))
-        self.assertEqual(self.rows("3063"), [(1001, "Ittigen_TRA5", "exact")])
-        self.assertEqual(self.rows("3048"), [(2001, "TRA3", "fallback")])
+    def test_a_scan_replaces_only_the_rows_of_the_municipalities_it_scanned(self):
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact"), (1002, "Ittigen", "", "none"),
+                    (2001, "Bolligen", "Bolligen_TRA3", "fallback")], ("Bolligen", "Ittigen"))
+        self.store([(1001, "Ittigen", "Ittigen_TRA5", "exact")], ("Ittigen",))
+        self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA5", "exact")])
+        self.assertEqual(self.rows("Bolligen"), [(2001, "Bolligen_TRA3", "fallback")])
+
+    def test_the_rows_of_a_scan_by_postal_code_go_with_the_first_complete_scan(self):
+        """Rows from before the municipalities (an empty municipality) are removed: nobody knows their area."""
+        TransformerStation.objects.create(egid=7001, municipality="", name="TRA1", match="exact", scanned_at=timezone.now())
+        TransformerStation.objects.create(egid=1001, municipality="", name="TRA2", match="exact", scanned_at=timezone.now())
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        self.assertEqual(list(TransformerStation.objects.values_list("egid", "municipality", "name")),
+                         [(1001, "Ittigen", "Ittigen_TRA12")])
 
     def test_a_row_whose_egid_left_the_generation_is_not_shown_by_a_lookup(self):
-        self.store([(1001, "3063", "Ittigen_TRA12", "exact"), (9999, "3063", "TRA9", "exact")], ("3063",))
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact"), (9999, "Ittigen", "Ittigen_TRA9", "exact")], ("Ittigen",))
         self.assertEqual(transformers.station_of(1001), {"name": "Ittigen_TRA12", "match": "exact"})
         self.assertIsNone(transformers.station_of(9999))
 
-    def test_a_building_moved_to_another_postal_code_keeps_one_row(self):
-        self.store([(1001, "3063", "Ittigen_TRA12", "exact")], ("3063",))
-        self.store([(1001, "3048", "TRA4", "exact")], ("3048",))
+    def test_a_building_moved_to_another_municipality_keeps_one_row(self):
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        self.store([(1001, "Bolligen", "Bolligen_TRA4", "exact")], ("Bolligen",))
         self.assertEqual(TransformerStation.objects.filter(egid=1001).count(), 1)
 
     def test_a_failed_scan_changes_nothing_and_its_reason_stays_visible(self):
-        self.store([(1001, "3063", "Ittigen_TRA12", "exact")], ("3063",))
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
         jobs.record_failure(running_scan(self.claim.token), transformers.ScanFailure(jobs.MAP_UNREACHABLE))
-        self.assertEqual(self.rows("3063"), [(1001, "Ittigen_TRA12", "exact")])
+        self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA12", "exact")])
         job = ImportRequest.objects.get(pk=1)
         self.assertEqual((job.last_transformer_state, job.last_transformer_error), ("failed", jobs.MAP_UNREACHABLE))
         self.assertEqual(status.build()["sources"][2]["error"], str(status.REASONS[jobs.MAP_UNREACHABLE]))
+
+    def test_every_fixed_reason_of_the_scan_has_a_sentence_for_the_page(self):
+        for reason in sorted(jobs.TRANSFORMER_FAILURES):
+            with self.subTest(reason=reason):
+                self.assertIn(reason, status.REASONS)
+                jobs.record_failure(running_scan(self.claim.token), transformers.ScanFailure(reason))
+                self.assertEqual(ImportRequest.objects.get(pk=1).last_transformer_error, reason)
 
     def test_a_later_success_replaces_the_failure_and_sets_the_statistic(self):
         jobs.record_failure(running_scan(self.claim.token), transformers.ScanFailure(jobs.MAP_UNREACHABLE))
         claimed = running_scan(self.claim.token)
         result = transformers.Result(
-            postal_codes=("3048", "3063"), buildings=2, with_name=1, tiles=2,
-            stations=(transformers.Station(1001, "3063", "Ittigen_TRA12", "exact"),
-                      transformers.Station(1002, "3063", "", "none")),
+            municipalities=("Bolligen", "Ittigen"), buildings=2, with_name=1, tiles=2,
+            stations=(transformers.Station(1001, "Ittigen", "Ittigen_TRA12", "exact"),
+                      transformers.Station(1002, "Ittigen", "", "none")),
         )
         transformers.store(result, claimed.token, timezone.now())
         jobs.record_success(claimed, 2, transformer=result)
         job = ImportRequest.objects.get(pk=1)
         self.assertEqual((job.last_transformer_state, job.last_transformer_error), ("succeeded", ""))
         self.assertEqual((job.last_transformer_buildings, job.last_transformer_with_name), (2, 1))
+        self.assertEqual(job.last_transformer_municipalities, "Bolligen, Ittigen")
 
-    def test_a_server_without_the_reader_gets_a_fixed_reason_and_requests_no_tile(self):
+    def test_a_server_without_the_reader_gets_a_fixed_reason_and_requests_nothing(self):
         session = FakeSession()
         with patch.object(transformers, "LabelReader", side_effect=ImportError("not installed")):
             with self.assertRaises(transformers.ScanFailure) as raised:
                 transformers.run_scan(self.claim.token, session=session)
         self.assertEqual(str(raised.exception), jobs.SCAN_READER_MISSING)
         self.assertEqual(session.calls, [])
-        self.assertEqual(self.rows("3063"), [])
+        self.assertEqual(self.rows("Ittigen"), [])
 
     def test_a_lost_claim_writes_nothing(self):
         ImportRequest.objects.filter(pk=1).update(claim_token=uuid.uuid4())
         with self.assertRaises(importer.ImportFailure):
-            self.store([(1001, "3063", "TRA1", "exact")], ("3063",))
-        self.assertEqual(self.rows("3063"), [])
+            self.store([(1001, "Ittigen", "Ittigen_TRA1", "exact")], ("Ittigen",))
+        self.assertEqual(self.rows("Ittigen"), [])
 
-    def test_the_buildings_are_those_of_the_postal_codes_with_an_egid_and_a_position(self):
+    def test_the_buildings_are_those_of_the_municipalities_with_an_egid_and_a_position(self):
         Address.objects.all().delete()
+        Municipality.objects.all().delete()
         publish([
-            {"egid": 1001, "postal_code": "3063", "easting": 2600001, "northing": 1200001},
-            {"egid": None, "postal_code": "3063", "easting": 2600002, "northing": 1200002},
-            {"egid": 1003, "postal_code": "3063", "easting": None, "northing": None},
-            {"egid": 1004, "postal_code": "9999", "easting": 2600004, "northing": 1200004},
+            {"egid": 1001, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600001, "northing": 1200001},
+            {"egid": 1001, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600009, "northing": 1200009},
+            {"egid": None, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600002, "northing": 1200002},
+            {"egid": 1003, "postal_code": "3063", "municipality": "Ittigen", "easting": None, "northing": None},
+            # The postal code of Ittigen in another municipality, and another postal code in Ittigen.
+            {"egid": 1004, "postal_code": "3063", "municipality": "Bolligen", "easting": 2600004, "northing": 1200004},
+            {"egid": 1005, "postal_code": "3065", "municipality": "Ittigen", "easting": 2600005, "northing": 1200005},
+            {"egid": 1006, "postal_code": "3063", "easting": 2600006, "northing": 1200006},
         ], generation=Directory.objects.get(pk=1).generation)
-        self.assertEqual([(b.egid, b.postal_code) for b in transformers.load_buildings(["3063"])], [(1001, "3063")])
+        generation = transformers.published_generation()
+        self.assertEqual(
+            [(b.egid, b.municipality, b.east) for b in transformers.load_buildings([("Ittigen", "BE")], generation)],
+            [(1001, "Ittigen", 2600001.0), (1005, "Ittigen", 2600005.0)],
+        )
+        self.assertEqual(transformers.load_buildings([], generation), [])
+        self.assertEqual(transformers.load_buildings([("Ittigen", "BE")], None), [])
+
+    def test_a_municipality_is_selected_by_its_name_and_its_canton(self):
+        """The same name in another canton is another municipality: never selected in its place (D-118)."""
+        generation = transformers.published_generation()
+        other = Municipality.objects.create(generation=generation, name="Wald", canton="ZH")
+        Address.objects.create(
+            generation=generation, street="Example Street", house_number="1", postal_code="8636", locality="Town",
+            egid=3001, easting=2700001, northing=1240001, municipality=other,
+        )
+        self.assertEqual([b.egid for b in transformers.load_buildings([("Wald", "ZH")], generation)], [3001])
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            transformers.load_buildings([("Wald", "BE")], generation)
+        self.assertEqual(str(raised.exception), jobs.SCAN_MUNICIPALITY_UNKNOWN)
+        with self.assertRaises(transformers.ScanFailure):
+            transformers.load_buildings([("Ittigen", "BE"), ("Ittigen", "ZH")], generation)
+        ServiceMunicipality.objects.all().delete()
+        ServiceMunicipality.objects.create(name="Wald", canton="BE")
+        self.assertEqual(transformers.service_municipalities(), [("Wald", "BE")])
+        session = FakeSession()
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_MUNICIPALITY_UNKNOWN)
+        self.assertEqual(session.calls, [])
+
+    def test_the_buildings_of_another_generation_are_not_selected(self):
+        old = uuid.uuid4()
+        municipality = Municipality.objects.create(generation=old, name="Ittigen", canton="BE")
+        Address.objects.create(
+            generation=old, street="Old", house_number="1", postal_code="3063", locality="Town", egid=5,
+            easting=2600001, northing=1200001, municipality=municipality,
+        )
+        self.assertEqual(
+            sorted(b.egid for b in transformers.load_buildings([("Ittigen", "BE")], transformers.published_generation())),
+            [1001, 1002],
+        )
+
+    def scan_failure(self, **kwargs):
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            transformers.run_scan(self.claim.token, reader=FakeReader(), sleep=lambda seconds: None, **kwargs)
+        return str(raised.exception)
+
+    def test_without_a_chosen_municipality_nothing_is_requested(self):
+        ServiceMunicipality.objects.all().delete()
+        session = FakeSession()
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_NO_MUNICIPALITIES)
+        self.assertEqual(session.calls, [])
+
+    def test_a_directory_without_municipalities_or_without_a_chosen_one_is_a_fixed_reason(self):
+        session = FakeSession()
+        ServiceMunicipality.objects.create(name="Nowhere", canton="BE")
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_MUNICIPALITY_UNKNOWN)
+        Municipality.objects.all().delete()
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_NO_MUNICIPALITY_DATA)
+        self.assertEqual(session.calls, [])
+        self.assertEqual(TransformerStation.objects.count(), 0)
+
+    def test_without_a_published_address_directory_the_scan_says_so_and_stores_nothing(self):
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        session = FakeSession(error=AssertionError("no request is made"))
+        Directory.objects.filter(pk=1).update(row_count=0)
+        # The row the import creates before its first publication (no addresses) is no directory.
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_NO_DIRECTORY)
+        Directory.objects.all().delete()
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_NO_DIRECTORY)
+        # The municipalities are named first, also without a directory.
+        ServiceMunicipality.objects.all().delete()
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_NO_MUNICIPALITIES)
+        self.assertEqual(session.calls, [])
+        self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA12", "exact")])
+        jobs.record_failure(self.claim, transformers.ScanFailure(jobs.SCAN_NO_DIRECTORY))
+        with translation.override("de-ch"):
+            row = status.build()["sources"][2]
+        self.assertEqual(row["error"], (
+            "Das Adressverzeichnis wurde noch nicht importiert. Importieren Sie es zuerst und starten Sie dann die "
+            "Auswertung der Trafostationen erneut."
+        ))
+
+    def test_a_read_error_of_the_directory_is_not_reported_as_not_imported(self):
+        # A broken or locked file must stay an unexpected failure, not send the operator to import it again.
+        session = FakeSession(error=AssertionError("no request is made"))
+        with patch.object(transformers, "published_generation", side_effect=DatabaseError("x")):
+            with self.assertRaises(DatabaseError) as raised:
+                transformers.run_scan(self.claim.token, session=session, reader=FakeReader(), sleep=lambda seconds: None)
+        self.assertEqual(session.calls, [])
+        jobs.record_failure(self.claim, raised.exception)
+        job = ImportRequest.objects.get(pk=1)
+        self.assertEqual((job.last_transformer_state, job.last_transformer_error), ("failed", jobs.UNEXPECTED_FAILURE))
+
+    @needs_packages
+    def test_buildings_outside_their_fetched_boundary_refuse_the_scan_before_the_first_tile(self):
+        """The address directory and the boundary must describe the same municipality (D-118)."""
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        # The buildings are at about 2600002 / 1200002; this boundary of Ittigen lies 50 km away.
+        session = MapSession(None, {
+            "Bolligen": boundary_answer("Bolligen"), "Ittigen": boundary_answer("Ittigen", west=2650000.0),
+        })
+        self.assertEqual(self.scan_failure(session=session), jobs.SCAN_AREA_MISMATCH)
+        self.assertEqual([call["url"] for call in session.calls], [boundaries.FIND_URL, boundaries.FIND_URL])
+        self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA12", "exact")])
+        # 99 of 100 buildings inside pass, 98 of 100 do not.
+        area = square("Ittigen", 0.0, 0.0, 1000.0)
+        inside = [transformers.Building(index, "Ittigen", 10.0 + index, 10.0) for index in range(98)]
+        out = [transformers.Building(900 + index, "Ittigen", 5000.0, 10.0 + index) for index in range(2)]
+        self.assertEqual(transformers.AREA_BUILDING_SHARE, 0.99)
+        transformers.require_buildings_inside(inside + [transformers.Building(98, "Ittigen", 500.0, 500.0), out[0]], [area])
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            transformers.require_buildings_inside(inside + out, [area])
+        self.assertEqual(str(raised.exception), jobs.SCAN_AREA_MISMATCH)
+
+    def test_a_result_that_names_far_fewer_buildings_than_the_stored_rows_is_refused(self):
+        """A map that changed must not empty the stations (and with them the derived circuits)."""
+        named = [(egid, "Ittigen", "Ittigen_TRA12", "exact") for egid in range(1, 11)]
+        self.store(named, ("Ittigen",))
+        self.assertEqual(transformers.NAMED_SHARE_KEPT, 0.5)
+        fewer = [(egid, "Ittigen", "Ittigen_TRA12" if egid <= 4 else "", "exact" if egid <= 4 else "none") for egid in range(1, 11)]
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            self.store(fewer, ("Ittigen",))
+        self.assertEqual(str(raised.exception), jobs.SCAN_NAMES_DROPPED)
+        self.assertEqual(len(self.rows("Ittigen")), 10)
+        self.assertEqual(TransformerStation.objects.exclude(name="").count(), 10)
+        with self.assertRaises(transformers.ScanFailure):
+            self.store([], ("Ittigen",))
+        # Half of them is accepted; another municipality is judged by its own rows; more names are never refused.
+        half = [(egid, "Ittigen", "Ittigen_TRA12" if egid <= 5 else "", "exact") for egid in range(1, 11)]
+        self.store(half + [(2001, "Bolligen", "", "none")], ("Bolligen", "Ittigen"))
+        self.assertEqual(TransformerStation.objects.exclude(name="").count(), 5)
+        self.store(named, ("Ittigen",))
+
+    def test_the_first_scan_after_the_update_is_judged_against_the_rows_of_scans_by_postal_code(self):
+        """Rows with an empty municipality name the same buildings: a first scan without names must not empty them."""
+        for egid in range(1, 11):
+            TransformerStation.objects.create(
+                egid=egid, municipality="", name="TRA12", match="exact", scanned_at=timezone.now(),
+            )
+        # Rows of buildings outside the result do not count, whatever their number.
+        for egid in range(101, 131):
+            TransformerStation.objects.create(
+                egid=egid, municipality="", name="TRA99", match="exact", scanned_at=timezone.now(),
+            )
+        self.assertEqual(transformers.named_before("Ittigen", range(1, 11)), 10)
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            self.store([(egid, "Ittigen", "", "none") for egid in range(1, 11)], ("Ittigen",))
+        self.assertEqual(str(raised.exception), jobs.SCAN_NAMES_DROPPED)
+        self.assertEqual(TransformerStation.objects.filter(municipality="").exclude(name="").count(), 40)
+        # A first scan that names them is stored, and the rows of the earlier scans go.
+        with self.assertLogs("leg_platform.addresses.transformers", "WARNING") as logs:
+            with self.assertRaises(transformers.ScanFailure):
+                self.store([(egid, "Ittigen", "Ittigen_TRA12" if egid < 5 else "", "exact") for egid in range(1, 11)], ("Ittigen",))
+        self.assertIn("4 buildings of Ittigen got a name, the stored rows name 10", logs.output[0])
+        self.store([(egid, "Ittigen", "Ittigen_TRA12", "exact") for egid in range(1, 11)], ("Ittigen",))
+        self.assertEqual(TransformerStation.objects.filter(municipality="").count(), 0)
+        self.assertEqual(len(self.rows("Ittigen")), 10)
+
+    @needs_packages
+    def test_dots_without_one_readable_label_refuse_the_scan_while_stored_rows_name_the_buildings(self):
+        buildings = [transformers.Building(1001, "Ittigen", 2600001.0, 1200001.0)]
+        area = square("Ittigen", 2599000.0, 1199000.0, 2000.0)
+        unread = [transformers.Dot(2600002.0, 1200001.0, raw_label=""), transformers.Dot(2600009.0, 1200001.0, raw_label="x")]
+        dots = transformers.settle_names(unread, [area], buildings)
+        transformers.require_labels_read(buildings, dots)  # nothing stored yet: a first scan of an empty map is stored
+        TransformerStation.objects.create(egid=1001, municipality="", name="TRA12", match="exact", scanned_at=timezone.now())
+        with self.assertLogs("leg_platform.addresses.transformers", "WARNING") as logs:
+            with self.assertRaises(transformers.ScanFailure) as raised:
+                transformers.require_labels_read(buildings, dots)
+        self.assertEqual(str(raised.exception), jobs.SCAN_NO_LABEL_FORM)
+        self.assertIn("no label of Ittigen could be read", logs.output[0])
+        # No dot at all is left to ``require_names_kept``; a named dot passes.
+        transformers.require_labels_read(buildings, [])
+        named = transformers.settle_names(
+            [transformers.Dot(2600002.0, 1200001.0, raw_label="Ittigen_TRA1")], [area], buildings,
+        )
+        transformers.require_labels_read(buildings, named)
+
+    @needs_packages
+    def test_a_whole_scan_without_a_readable_label_is_refused_and_keeps_the_rows_of_the_earlier_scans(self):
+        px = transformers.FETCH_PX
+        for egid in (1001, 1002):
+            TransformerStation.objects.create(egid=egid, municipality="", name="TRA12", match="exact", scanned_at=timezone.now())
+        ServiceMunicipality.objects.filter(name="Bolligen").delete()
+        png, _canvas = tile_png(px, dots=((300, 300), (300, 500)))  # dots, no label
+        session = MapSession(png, {"Ittigen": boundary_answer("Ittigen")})
+        self.assertEqual(self.scan_failure(session=session, clock=lambda: 0.0), jobs.SCAN_NO_LABEL_FORM)
+        # And without any dot (an empty map): refused by the drop against the stored rows.
+        empty, _canvas = tile_png(px, dots=())
+        session = MapSession(empty, {"Ittigen": boundary_answer("Ittigen")})
+        self.assertEqual(self.scan_failure(session=session, clock=lambda: 0.0), jobs.SCAN_NAMES_DROPPED)
+        self.assertEqual(TransformerStation.objects.filter(municipality="", name="TRA12").count(), 2)
+
+    @needs_packages
+    def test_labels_without_a_clear_form_refuse_the_scan_and_store_nothing(self):
+        px = transformers.FETCH_PX
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        png, _canvas = tile_png(px, dots=((300, 300), (300, 500)), bars=((311, 294, 130, 12), (311, 494, 130, 12)))
+        session = MapSession(png, {
+            "Bolligen": boundary_answer("Bolligen", west=2610000.0), "Ittigen": boundary_answer("Ittigen"),
+        })
+        ServiceMunicipality.objects.filter(name="Bolligen").delete()
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            transformers.run_scan(
+                self.claim.token, session=session, reader=FakeReader(["Ittigen_TRA1", "Bolligen_TRA2"]),
+                sleep=lambda seconds: None, clock=lambda: 0.0,
+            )
+        self.assertEqual(str(raised.exception), jobs.SCAN_NO_LABEL_FORM)
+        self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA12", "exact")])
+
+    @needs_packages
+    def test_a_tile_with_more_dots_than_a_map_can_show_ends_the_scan(self):
+        px = transformers.FETCH_PX
+        png, _canvas = tile_png(px, dots=((300, 300), (300, 500), (300, 700)))
+        buildings = [transformers.Building(1, "Ittigen", 2600000.0, 1200000.0)]
+        self.assertEqual(transformers.MAX_DOTS_PER_TILE, 2000)
+        with patch.object(transformers, "MAX_DOTS_PER_TILE", 2):
+            with self.assertRaises(transformers.ScanFailure) as raised:
+                transformers.scan_tiles(
+                    buildings, session=FakeSession(png), reader=FakeReader(), sleep=lambda seconds: None, clock=lambda: 0.0,
+                )
+        self.assertEqual(str(raised.exception), jobs.MAP_ANSWER)
+
+    @needs_packages
+    def test_the_time_limit_also_ends_the_scan_while_the_labels_of_a_tile_are_read(self):
+        px = transformers.FETCH_PX
+        png, _canvas = tile_png(px, dots=((300, 300),), bars=((311, 294, 130, 12),))
+        buildings = [transformers.Building(1, "Ittigen", 2600000.0, 1200000.0)]
+        now = [0.0]
+
+        class SlowReader:
+            def read_lines(self, crops):
+                now[0] += transformers.MAX_SCAN_SECONDS + 1  # the reading took longer than the whole run may
+                return ["Ittigen_TRA1"] * len(crops)
+
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            transformers.scan_tiles(
+                buildings, session=FakeSession(png), reader=SlowReader(), sleep=lambda seconds: None, clock=lambda: now[0],
+            )
+        self.assertEqual(str(raised.exception), jobs.MAP_TOO_LONG)
+
+    @needs_packages
+    def test_a_failed_boundary_ends_the_scan_before_the_first_tile_and_keeps_the_rows(self):
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        cases = (
+            (FakeResponse(b"{}", content_type="application/json"), jobs.BOUNDARY_ANSWER),
+            (FakeResponse(boundary_answer("Bolligen", current=False), content_type="application/json"), jobs.BOUNDARY_MISSING),
+            (FakeResponse(b"", status=302, content_type="application/json"), jobs.BOUNDARY_ANSWER),
+        )
+        for response, reason in cases:
+            with self.subTest(reason=reason):
+                session = FakeSession(responses=[response])
+                self.assertEqual(self.scan_failure(session=session), reason)
+                # One request, to the boundary service; "Bolligen" is the first name. No map tile.
+                self.assertEqual([call["url"] for call in session.calls], [boundaries.FIND_URL])
+                self.assertEqual(session.calls[0]["params"]["searchText"], "Bolligen")
+        session = FakeSession(error=requests.ConnectionError("down"))
+        self.assertEqual(self.scan_failure(session=session), jobs.BOUNDARY_UNREACHABLE)
+        self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA12", "exact")])
+
+    @needs_packages
+    def test_a_scan_asks_for_the_boundaries_first_then_the_tiles_and_stores_the_names_by_area(self):
+        """The whole run with fakes: two municipalities, one tile; the area decides which dot names which building."""
+        px = transformers.FETCH_PX
+        metres = transformers.TILE_SIZE + 2 * transformers.TILE_OVERLAP
+        Address.objects.all().delete()
+        Municipality.objects.all().delete()
+        publish([
+            # Ittigen is west of easting 2600100, Bolligen east of it.
+            {"egid": 1, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600050, "northing": 1200050},
+            {"egid": 2, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600095, "northing": 1200050},
+            {"egid": 3, "postal_code": "3065", "municipality": "Bolligen", "easting": 2600150, "northing": 1200050},
+        ], generation=Directory.objects.get(pk=1).generation)
+        origin = (2600050 - transformers.CELL_MARGIN, 1200050 - transformers.CELL_MARGIN)
+
+        def pixel(east, north):
+            col = (east - (origin[0] - transformers.TILE_OVERLAP)) * px / metres - 0.5
+            row = ((origin[1] + transformers.TILE_SIZE + transformers.TILE_OVERLAP) - north) * px / metres - 0.5
+            return round(col), round(row)
+
+        # A dot of Ittigen at building 1; a dot of Bolligen 3 m east of the border, 8 m from building 2 of Ittigen.
+        dots_at = [pixel(2600051, 1200050), pixel(2600103, 1200050), pixel(2600151, 1200050)]
+        bars = [(col + 11, row - 6, 130, 12) for col, row in dots_at]
+        png, _canvas = tile_png(px, dots=dots_at, bars=bars)
+        session = MapSession(png, {
+            "Bolligen": boundary_answer("Bolligen", west=2600100.0, south=1199000.0, size=2000.0),
+            "Ittigen": boundary_answer("Ittigen", west=2598100.0, south=1199000.0, size=2000.0),
+        })
+        reader = FakeReader(["Ittigen_TRA12", "Bolligen_TRA7", "Bolligen_TRA7"])
+        pauses = []
+        result = transformers.run_scan(
+            self.claim.token, session=session, reader=reader, sleep=pauses.append, clock=lambda: 0.0,
+        )
+        self.assertEqual(
+            [call["url"] for call in session.calls], [boundaries.FIND_URL, boundaries.FIND_URL, transformers.WMS_URL],
+        )
+        for call in session.calls:
+            self.assertIs(call["allow_redirects"], False)
+            self.assertIs(call["verify"], True)
+        self.assertEqual(pauses, [transformers.TILE_PAUSE_SECONDS])  # between the two boundary requests
+        self.assertEqual((result.municipalities, result.tiles, result.buildings, result.with_name), (("Bolligen", "Ittigen"), 1, 3, 3))
+        self.assertEqual(
+            sorted(TransformerStation.objects.values_list("egid", "municipality", "name", "match")),
+            # Building 2 takes the dot of Ittigen 44 m away, not the dot of Bolligen 8 m away.
+            [(1, "Ittigen", "Ittigen_TRA12", "exact"), (2, "Ittigen", "Ittigen_TRA12", "fallback"),
+             (3, "Bolligen", "Bolligen_TRA7", "exact")],
+        )
 
 
-class PostalCodePermissionTests(TestCase):
+@needs_packages
+class BoundaryTests(SimpleTestCase):
+    """The area of a municipality from the answer of the boundary service (``boundaries``, D-118)."""
+
+    def test_the_current_year_of_the_named_municipality_is_the_area(self):
+        area = boundaries.parse(boundary_answer("Ittigen"), "Ittigen", "BE")
+        self.assertEqual((area.name, area.canton, len(area.rings), len(area.rings[0])), ("Ittigen", "BE", 1, 5))
+        self.assertEqual(
+            area.inside([2599001.0, 2598999.0, 2600999.0, 2601001.0], [1199001.0, 1199001.0, 1200999.0, 1200999.0]).tolist(),
+            [True, False, True, False],
+        )
+
+    def test_an_answer_without_one_current_boundary_of_that_name_and_canton_is_refused(self):
+        cases = (
+            (boundary_answer("Ittigen", current=False), jobs.BOUNDARY_MISSING),
+            (boundary_answer("Ittigen", canton="ZH"), jobs.BOUNDARY_MISSING),
+            (boundary_answer("Ittigen bei Bern"), jobs.BOUNDARY_MISSING),
+            (json.dumps({"results": []}).encode(), jobs.BOUNDARY_MISSING),
+            (boundary_answer("Ittigen", extra=[("Ittigen", "BE")]), jobs.BOUNDARY_ANSWER),
+            (b"not json", jobs.BOUNDARY_ANSWER),
+            (b"[]", jobs.BOUNDARY_ANSWER),
+            (json.dumps({"results": [{"attributes": {}}]}).encode(), jobs.BOUNDARY_ANSWER),
+            (b"[" * 100000, jobs.BOUNDARY_ANSWER),
+            (boundary_answer("Ittigen").replace(b"2599000.0, 1199000.0", b"NaN, 1199000.0"), jobs.BOUNDARY_ANSWER),
+            (boundary_answer("Ittigen").replace(b"2599000.0, 1199000.0", b"Infinity, 1199000.0"), jobs.BOUNDARY_ANSWER),
+            (boundary_answer("Ittigen").replace(b"2599000.0, 1199000.0", b"2599000.0, -Infinity"), jobs.BOUNDARY_ANSWER),
+        )
+        for body, reason in cases:
+            with self.subTest(reason=reason, body=body[:30]):
+                with self.assertRaises(boundaries.BoundaryFailure) as raised:
+                    boundaries.parse(body, "Ittigen", "BE")
+                self.assertEqual(str(raised.exception), reason)
+                self.assertIn(reason, jobs.TRANSFORMER_FAILURES)
+
+    def test_the_same_name_in_another_canton_is_left_aside(self):
+        area = boundaries.parse(boundary_answer("Wald", extra=[("Wald", "ZH")]), "Wald", "BE")
+        self.assertEqual(area.canton, "BE")
+
+    def test_a_full_answer_without_the_current_year_says_nothing_about_the_municipality(self):
+        feature = json.loads(boundary_answer("Ittigen", current=False))["results"][0]
+        body = json.dumps({"results": [feature] * boundaries.MAX_FEATURES}).encode()
+        with self.assertRaises(boundaries.BoundaryFailure) as raised:
+            boundaries.parse(body, "Ittigen", "BE")
+        self.assertEqual(str(raised.exception), jobs.BOUNDARY_ANSWER)
+        with self.assertRaises(boundaries.BoundaryFailure):
+            boundaries.parse(json.dumps({"results": [feature] * (boundaries.MAX_FEATURES + 1)}).encode(), "Ittigen", "BE")
+
+    def test_a_geometry_that_is_not_lv95_rings_is_refused(self):
+        def body(change):
+            answer = json.loads(boundary_answer("Ittigen"))
+            change(answer["results"][1]["geometry"])
+            return json.dumps(answer).encode()
+
+        changes = (
+            lambda g: g.update(rings=[]),
+            lambda g: g.update(rings="x"),
+            lambda g: g.update(rings=[[[2600000, 1200000], [2600001, 1200000], [2600000, 1200001]]]),  # three points
+            lambda g: g["rings"][0].__setitem__(0, [7.4, 46.9]),  # degrees, not LV95
+            lambda g: g["rings"][0].__setitem__(0, [2600000, 1200000, 5]),
+            lambda g: g["rings"][0].__setitem__(0, ["2600000", 1200000]),
+            lambda g: g["rings"][0].__setitem__(0, [True, 1200000]),
+            lambda g: g.update(spatialReference={"wkid": 21781}),
+            lambda g: g.pop("spatialReference"),
+            lambda g: g.update(rings=g["rings"] * (boundaries.MAX_RINGS + 1)),
+            # One point more than the limit, over two rings.
+            lambda g: g.update(rings=[[[2600000, 1200000]] * (boundaries.MAX_POINTS // 2 + 1)] * 2),
+        )
+        for index, change in enumerate(changes):
+            with self.subTest(change=index):
+                with self.assertRaises(boundaries.BoundaryFailure) as raised:
+                    boundaries.parse(body(change), "Ittigen", "BE")
+                self.assertEqual(str(raised.exception), jobs.BOUNDARY_ANSWER)
+
+    def test_an_area_of_two_parts_with_a_hole_holds_the_right_points(self):
+        def ring(west, south, size):
+            return ((west, south), (west, south + size), (west + size, south + size), (west + size, south), (west, south))
+
+        # A square of 100 m with a hole of 20 m in its middle, and a second part 300 m to the east.
+        area = boundaries.Area("Example", "BE", (ring(0.0, 0.0, 100.0), ring(40.0, 40.0, 20.0), ring(300.0, 0.0, 50.0)))
+        east = [10.0, 50.0, 41.0, 99.9, 100.1, 150.0, 310.0, 351.0, 50.0, 50.0]
+        north = [10.0, 50.0, 59.0, 0.1, 50.0, 50.0, 10.0, 10.0, -0.1, 39.0]
+        self.assertEqual(
+            area.inside(east, north).tolist(), [True, False, False, True, False, False, True, False, False, True],
+        )
+        # The direction of a ring does not matter, and many points are answered in steps.
+        reverse_area = boundaries.Area("Example", "BE", tuple(tuple(reversed(r)) for r in area.rings))
+        self.assertEqual(reverse_area.inside(east, north).tolist(), area.inside(east, north).tolist())
+        many = [index % 150 + 0.5 for index in range(boundaries.INSIDE_CHUNK * 2 + 3)]
+        self.assertEqual(int(area.inside(many, [10.0] * len(many)).sum()), sum(1 for value in many if value < 100))
+        self.assertEqual(area.inside([], []).tolist(), [])
+
+    def test_a_boundary_at_the_point_limit_is_accepted_and_answered_within_the_memory_bound(self):
+        import numpy as np
+
+        self.assertEqual((boundaries.MAX_POINTS, boundaries.INSIDE_CELLS), (200_000, 2_000_000))
+        # A square of 1 km whose west side is drawn with as many points as the limit allows.
+        side = [[2600000.0, 1200000.0 + 1000.0 * index / (boundaries.MAX_POINTS - 4)] for index in range(boundaries.MAX_POINTS - 3)]
+        ring = side + [[2601000.0, 1201000.0], [2601000.0, 1200000.0], [2600000.0, 1200000.0]]
+        answer = json.loads(boundary_answer("Ittigen"))
+        answer["results"][1]["geometry"]["rings"] = [ring]
+        area = boundaries.parse(json.dumps(answer).encode(), "Ittigen", "BE")
+        self.assertEqual(len(area.rings[0]), boundaries.MAX_POINTS)
+        sizes = []
+        original = np.roll
+
+        def watching(values, shift):
+            sizes.append(values.size)
+            return original(values, shift)
+
+        east = [2600500.0, 2599999.0, 2600001.0, 2601001.0] * 5
+        north = [1200500.0, 1200500.0, 1200999.0, 1200500.0] * 5
+        with patch.object(np, "roll", watching):
+            held = area.inside(east, north)
+        self.assertEqual(held.tolist(), [True, False, True, False] * 5)
+        # One step holds at most INSIDE_CELLS point-edge pairs: 10 points for a ring of 200,000 edges.
+        self.assertEqual(boundaries.INSIDE_CELLS // sizes[0], 10)
+
+    def test_one_get_to_the_fixed_address_without_redirects_and_with_limits(self):
+        session = FakeSession(responses=[FakeResponse(boundary_answer("Ittigen"), content_type="application/json; charset=utf-8")])
+        area = boundaries.fetch(session, "Ittigen", "BE")
+        self.assertEqual(area.name, "Ittigen")
+        (call,) = session.calls
+        self.assertEqual(call["url"], "https://api3.geo.admin.ch/rest/services/api/MapServer/find")
+        self.assertEqual(call["params"], {
+            "layer": "ch.swisstopo.swissboundaries3d-gemeinde-flaeche.fill", "searchField": "gemname",
+            "searchText": "Ittigen", "contains": "false", "returnGeometry": "true", "sr": "2056",
+        })
+        self.assertEqual(
+            (call["allow_redirects"], call["verify"], call["stream"], call["timeout"]), (False, True, True, (10, 30)),
+        )
+        self.assertEqual(boundaries.MAX_RESPONSE_BYTES, 16 * 1024 * 1024)
+
+    def test_a_redirect_another_type_a_large_or_a_missing_answer_gives_a_fixed_reason(self):
+        ok = boundary_answer("Ittigen")
+        cases = (
+            (FakeSession(responses=[FakeResponse(ok, status=301, content_type="application/json")]), jobs.BOUNDARY_ANSWER),
+            (FakeSession(responses=[FakeResponse(ok, status=500, content_type="application/json")]), jobs.BOUNDARY_ANSWER),
+            (FakeSession(responses=[FakeResponse(ok, content_type="text/html")]), jobs.BOUNDARY_ANSWER),
+            (FakeSession(responses=[FakeResponse(ok, content_type="application/json", encoding="gzip")]), jobs.BOUNDARY_ANSWER),
+            (FakeSession(error=requests.Timeout("slow")), jobs.BOUNDARY_UNREACHABLE),
+        )
+        for session, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaises(boundaries.BoundaryFailure) as raised:
+                    boundaries.fetch(session, "Ittigen", "BE")
+                self.assertEqual(str(raised.exception), reason)
+        with patch.object(boundaries, "MAX_RESPONSE_BYTES", len(ok) - 1):
+            with self.assertRaises(boundaries.BoundaryFailure) as raised:
+                boundaries.fetch(FakeSession(responses=[FakeResponse(ok, content_type="application/json")]), "Ittigen", "BE")
+        self.assertEqual(str(raised.exception), jobs.BOUNDARY_ANSWER)
+
+    def test_an_answer_that_trickles_is_cut_off_at_the_deadline(self):
+        class Hanging:
+            def mount(self, prefix, adapter):
+                pass
+
+            def get(self, url, **kwargs):
+                time.sleep(5)
+                raise requests.ConnectionError("closed")
+
+        started = time.monotonic()
+        with self.assertRaises(boundaries.BoundaryFailure) as raised:
+            boundaries.fetch(Hanging(), "Ittigen", "BE", seconds=0.2)
+        self.assertEqual(str(raised.exception), jobs.BOUNDARY_UNREACHABLE)
+        self.assertLess(time.monotonic() - started, 3)
+
+
+class BoundaryDeadlineTests(SimpleTestCase):
+    """The hard total deadline of the boundary request, against a real socket that trickles (as ``TileDeadlineTests``)."""
+
+    def test_a_boundary_answer_that_trickles_is_cut_off_at_the_deadline_and_its_socket_is_closed(self):
+        server = _TrickleServer(content_type="application/json", drip=b" ")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        with patch.object(boundaries, "FIND_URL", server.url):
+            started = time.monotonic()
+            with self.assertRaises(boundaries.BoundaryFailure) as raised:
+                boundaries.fetch(transformers.make_session(), "Ittigen", "BE", seconds=1.0)
+            elapsed = time.monotonic() - started
+        self.assertEqual(str(raised.exception), jobs.BOUNDARY_UNREACHABLE)
+        self.assertTrue(server.connected.is_set())
+        self.assertGreaterEqual(elapsed, 0.9)
+        self.assertLess(elapsed, 4.0, f"the boundary request was held for {elapsed:.1f} s")
+        self.assertTrue(server.closed.wait(5), "the connection was not closed")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and any(t.name == "municipality-boundary" for t in threading.enumerate()):
+            time.sleep(0.05)
+        self.assertFalse(any(t.name == "municipality-boundary" for t in threading.enumerate()))
+
+
+@needs_packages
+class CellTests(SimpleTestCase):
+    """Which tiles are requested (D-118): the cells with a building and the cells next to a building at a cell edge."""
+
+    def cells(self, buildings, areas=None):
+        return transformers.occupied_cells(buildings, transformers.grid_origin(buildings), areas)
+
+    def test_a_cell_with_a_building_and_a_cell_within_the_margin_of_a_building_are_requested(self):
+        margin, size = transformers.CELL_MARGIN, transformers.TILE_SIZE
+        self.assertEqual(margin, 25.0)
+        first = transformers.Building(1, "Ittigen", 2600000.0, 1200000.0)
+        self.assertEqual(transformers.grid_origin([first]), (2600000.0 - margin, 1200000.0 - margin))
+        # The outermost building needs no tile for its margin.
+        self.assertEqual(self.cells([first]), [(0, 0)])
+        # 5 m west of the next cell: that cell is requested too; 5 m more than the margin west of it: not.
+        near = transformers.Building(2, "Ittigen", 2600000.0 - margin + size - 5.0, 1200000.0)
+        far = transformers.Building(3, "Ittigen", 2600000.0 - margin + size - (margin + 5.0), 1200000.0)
+        self.assertEqual(self.cells([first, far]), [(0, 0)])
+        self.assertEqual(self.cells([first, near]), [(0, 0), (1, 0)])
+
+    def test_a_cell_without_a_building_is_requested_only_when_it_shows_a_chosen_municipality(self):
+        margin, size = transformers.CELL_MARGIN, transformers.TILE_SIZE
+        first = transformers.Building(1, "Ittigen", 2600000.0, 1200000.0)
+        near = transformers.Building(2, "Ittigen", 2600000.0 - margin + size - 5.0, 1200000.0)
+        border = 2600000.0 - margin + size
+        inside_only = square("Ittigen", border - 1001.0, 1199000.0, 1000.0)  # ends 1 m before the cell edge
+        beyond = square("Ittigen", border - 1000.0, 1199000.0, 1030.0)  # reaches 30 m into the next cell
+        sliver = square("Ittigen", border + 3.0, 1200001.0, 4.0)  # a small part between the sample points
+        self.assertEqual(self.cells([first, near], [inside_only]), [(0, 0)])
+        self.assertEqual(self.cells([first, near], [beyond]), [(0, 0), (1, 0)])
+        self.assertEqual(self.cells([first, near], [inside_only, sliver]), [(0, 0), (1, 0)])
+        # A cell with a building is requested whatever the area says.
+        other = transformers.Building(3, "Ittigen", border + 50.0, 1200000.0)
+        self.assertEqual(self.cells([first, other], [inside_only]), [(0, 0), (1, 0)])
+
+
+class ServiceAreaPermissionTests(TestCase):
     def setUp(self):
-        self.admin = ServicePostalCodeAdmin(ServicePostalCode, admin.site)
+        self.admin = ServiceMunicipalityAdmin(ServiceMunicipality, admin.site)
 
     def request_for(self, *, allowed):
         user = create_active_user(email=f"service-{uuid.uuid4().hex[:8]}@example.org")
@@ -750,7 +1606,7 @@ class PostalCodePermissionTests(TestCase):
         request.user = type(user).objects.get(pk=user.pk)
         return request
 
-    def test_only_the_service_area_right_gives_access_to_the_postal_codes(self):
+    def test_only_the_service_area_right_gives_access_to_the_municipalities(self):
         self.assertEqual(SERVICE_AREA_PERMISSION, "addresses.manage_service_areas")
         denied = self.request_for(allowed=False)
         self.assertFalse(self.admin.has_module_permission(denied))
@@ -765,10 +1621,9 @@ class PostalCodePermissionTests(TestCase):
         self.assertTrue(self.admin.has_change_permission(allowed))
         self.assertTrue(self.admin.has_delete_permission(allowed))
 
-    def test_the_right_is_declared_on_the_model(self):
-        self.assertTrue(Permission.objects.filter(
-            codename="manage_service_areas", content_type__app_label="addresses",
-        ).exists())
+    def test_the_right_is_declared_once_on_the_model_of_the_municipalities(self):
+        permission = Permission.objects.get(codename="manage_service_areas", content_type__app_label="addresses")
+        self.assertEqual(permission.content_type.model, "servicemunicipality")
 
 
 class WeeklyStepTests(TestCase):
@@ -848,12 +1703,12 @@ class StatusPageTests(TestCase):
 
     def test_the_block_shows_no_map_address_and_no_map_text(self):
         publish([])
-        ServicePostalCode.objects.create(postal_code="3063")
+        ServiceMunicipality.objects.create(name="Ittigen", canton="BE")
         claimed = running_scan()
         result = transformers.Result(
-            postal_codes=("3063",), buildings=2, with_name=1, tiles=1,
-            stations=(transformers.Station(1001, "3063", "Ittigen_TRA12", "exact"),
-                      transformers.Station(1002, "3063", "", "none")),
+            municipalities=("Ittigen",), buildings=2, with_name=1, tiles=1,
+            stations=(transformers.Station(1001, "Ittigen", "Ittigen_TRA12", "exact"),
+                      transformers.Station(1002, "Ittigen", "", "none")),
         )
         jobs.record_success(claimed, 2, transformer=result)
         row = status.build()["sources"][2]
@@ -861,7 +1716,7 @@ class StatusPageTests(TestCase):
         for forbidden in ("http", "qgisserver", "bkw.ch", "TRA12", "/ogc/"):
             self.assertNotIn(forbidden, text)
         figures = {figure["key"]: figure["published"] for figure in row["figures"]}
-        self.assertEqual((figures["rows"], figures["with_name"], figures["postal_codes"]), ("2", "1", "3063"))
+        self.assertEqual((figures["rows"], figures["with_name"], figures["municipalities"]), ("2", "1", "Ittigen"))
 
 
 class MigrationAndRoutingTests(SimpleTestCase):
@@ -871,7 +1726,16 @@ class MigrationAndRoutingTests(SimpleTestCase):
 
     def test_the_station_table_lives_in_the_directory_file_and_the_right_list_in_the_application_database(self):
         self.assertEqual(AddressRouter().db_for_write(TransformerStation), "addresses")
-        self.assertIsNone(AddressRouter().db_for_write(ServicePostalCode))
+        self.assertIsNone(AddressRouter().db_for_write(ServiceMunicipality))
+        self.assertEqual(AddressRouter().db_for_write(Municipality), "addresses")
+
+    def test_the_municipality_migration_keeps_the_addresses_and_the_setting_migration_leaves_the_file_alone(self):
+        loader = MigrationLoader(None, ignore_no_migrations=True)
+        directory = loader.get_migration("addresses", "0025_municipalities")
+        self.assertTrue(setup._changes_directory(directory))
+        self.assertIs(directory.in_place, True)  # applied to the existing file: no rebuild, no lost stations
+        self.assertFalse(setup._changes_directory(loader.get_migration("addresses", "0026_service_municipalities")))
+        self.assertIn(Municipality, setup.DIRECTORY_MODEL_CLASSES)
 
 
 class NoWebStartTests(TestCase):
@@ -886,13 +1750,16 @@ class NoWebStartTests(TestCase):
             person.user_permissions.add(Permission.objects.get(codename=codename))
         self.client = VerifiedClient()
         self.client.force_login(person)
-        publish([])
-        ServicePostalCode.objects.create(postal_code="3063")
+        publish([
+            {"egid": 1, "postal_code": "3063", "municipality": name, "easting": 2600001, "northing": 1200001}
+            for name in ("Ittigen", "Bolligen", "Zollikofen")
+        ])
+        ServiceMunicipality.objects.create(name="Ittigen", canton="BE")
 
     def test_the_pages_and_actions_of_the_administration_never_start_a_scan(self):
         directory = reverse("admin:addresses_importrequest_changelist")
-        postal = reverse("admin:addresses_servicepostalcode_changelist")
-        code = ServicePostalCode.objects.get(postal_code="3063")
+        postal = reverse("admin:addresses_servicemunicipality_changelist")
+        code = ServiceMunicipality.objects.get(name="Ittigen")
         with patch.object(transformers, "run_scan") as scan, \
                 patch.object(schedule, "run_transformer_weekly") as weekly, \
                 patch.object(schedule, "run_transformer_now") as now, \
@@ -906,9 +1773,13 @@ class NoWebStartTests(TestCase):
             self.assertEqual(self.client.get(start_address).status_code, 405)
             self.assertEqual(self.client.post(start_address).status_code, 302)
             self.assertEqual(self.client.get(postal).status_code, 200)
-            self.client.post(reverse("admin:addresses_servicepostalcode_add"), {"postal_code": "3048"})
+            self.client.post(reverse("admin:addresses_servicemunicipality_add"), {"canton": "BE", "name": "Bolligen"})
             self.client.post(
-                reverse("admin:addresses_servicepostalcode_change", args=[code.pk]), {"postal_code": "3049"},
+                reverse("admin:addresses_servicemunicipality_change", args=[code.pk]),
+                {"canton": "BE", "name": "Zollikofen"},
+            )
+            self.assertEqual(
+                sorted(ServiceMunicipality.objects.values_list("name", flat=True)), ["Bolligen", "Zollikofen"],
             )
             self.client.post(postal, {"action": "delete_selected", "_selected_action": [code.pk], "post": "yes"})
         # Since D-132 the transformer row has its own start button; only that explicit POST queues a scan, and it runs
@@ -946,8 +1817,11 @@ class NoWebStartTests(TestCase):
         ])
 
 
+
+
 class ServiceAreaEventTests(TestCase):
-    """Every change of the postal codes of the service area is a security event; the log line names the codes only."""
+    """The municipalities of the service area are chosen from the address directory, never typed; every change is a
+    security event whose log line names the municipalities only."""
 
     databases = {"default", "addresses"}
 
@@ -958,6 +1832,14 @@ class ServiceAreaEventTests(TestCase):
         self.person = person
         self.client = VerifiedClient()
         self.client.force_login(person)
+        generation = publish([
+            {"egid": 1, "postal_code": "3063", "municipality": name, "easting": 2600001, "northing": 1200001}
+            for name in ("Ittigen", "Bolligen", "Oberhofen am Thunersee")
+        ])
+        Municipality.objects.create(generation=generation, name="Wald (ZH)", canton="ZH")
+        # A municipality of an older generation is not offered.
+        Municipality.objects.create(generation=uuid.uuid4(), name="Gone", canton="BE")
+        self.add = reverse("admin:addresses_servicemunicipality_add")
 
     def events(self):
         return SecurityEvent.objects.filter(event=SecurityEvent.Event.SERVICE_AREA_CHANGED).count()
@@ -968,29 +1850,251 @@ class ServiceAreaEventTests(TestCase):
                 action()
         return logs.output
 
-    def test_add_change_and_delete_are_each_one_event_and_the_log_names_the_codes_only(self):
-        add = reverse("admin:addresses_servicepostalcode_add")
-        output = self.logged(lambda: self.client.post(add, {"postal_code": "3063"}))
+    def test_the_form_offers_the_cantons_and_the_municipalities_of_the_published_directory(self):
+        html = self.client.get(self.add).content.decode()
+        self.assertIn('<select name="canton"', html)
+        self.assertIn('<select name="name"', html)
+        self.assertNotIn('<input type="text" name="name"', html)
+        for expected in (
+            '<option value="BE">BE</option>', '<option value="ZH">ZH</option>', '<optgroup label="BE">',
+            '<option value="Oberhofen am Thunersee">Oberhofen am Thunersee</option>',
+            '<option value="Wald (ZH)">Wald (ZH)</option>',
+        ):
+            self.assertIn(expected, html)
+        self.assertNotIn("Gone", html)
+        self.assertIn("js/service-municipality.js", html)
+
+    def test_add_change_and_delete_are_each_one_event_and_the_log_names_the_municipalities_only(self):
+        output = self.logged(lambda: self.client.post(self.add, {"canton": "BE", "name": "Ittigen"}))
         self.assertEqual(self.events(), 1)
         self.assertEqual(output, [
-            "WARNING:leg_platform.security:The postal codes of the service area were changed "
-            f"(actor {self.person.pk}, postal codes: 3063)."
+            "WARNING:leg_platform.security:The municipalities of the service area were changed "
+            f"(actor {self.person.pk}, municipalities: Ittigen)."
         ])
-        code = ServicePostalCode.objects.get(postal_code="3063")
-        change = reverse("admin:addresses_servicepostalcode_change", args=[code.pk])
-        output = self.logged(lambda: self.client.post(change, {"postal_code": "3048"}))
+        chosen = ServiceMunicipality.objects.get(name="Ittigen")
+        self.assertEqual((chosen.canton, str(chosen)), ("BE", "Ittigen (BE)"))
+        change = reverse("admin:addresses_servicemunicipality_change", args=[chosen.pk])
+        output = self.logged(lambda: self.client.post(change, {"canton": "BE", "name": "Oberhofen am Thunersee"}))
         self.assertEqual(self.events(), 2)
-        self.assertIn("postal codes: 3048)", output[0])
+        self.assertIn("municipalities: Oberhofen am Thunersee)", output[0])
+        output = self.logged(lambda: self.client.post(self.add, {"canton": "BE", "name": "Bolligen"}))
+        self.assertIn("municipalities: Bolligen, Oberhofen am Thunersee)", output[0])
         output = self.logged(
             lambda: self.client.post(
-                reverse("admin:addresses_servicepostalcode_changelist"),
-                {"action": "delete_selected", "_selected_action": [code.pk], "post": "yes"},
+                reverse("admin:addresses_servicemunicipality_changelist"),
+                {"action": "delete_selected", "post": "yes",
+                 "_selected_action": list(ServiceMunicipality.objects.values_list("pk", flat=True))},
             )
         )
-        self.assertEqual(self.events(), 3)
-        self.assertIn("postal codes: none)", output[0])
+        self.assertEqual(self.events(), 4)
+        self.assertIn("municipalities: none)", output[0])
 
-    def test_a_refused_input_changes_nothing_and_records_nothing(self):
-        self.client.post(reverse("admin:addresses_servicepostalcode_add"), {"postal_code": "0000"})
-        self.assertFalse(ServicePostalCode.objects.exists())
+    def test_a_typed_name_a_wrong_canton_or_a_double_entry_changes_nothing_and_records_nothing(self):
+        for data in (
+            {"canton": "BE", "name": "Anywhere"},  # not in the directory
+            {"canton": "BE", "name": "Gone"},  # of an older generation
+            {"canton": "ZH", "name": "Ittigen"},  # not of that canton
+            {"canton": "BE", "name": "Wald (ZH)"},
+            {"canton": "XX", "name": "Ittigen"},
+            {"canton": "", "name": "Ittigen"},
+            {"canton": "BE", "name": ""},
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(self.client.post(self.add, data).status_code, 200)
+                self.assertFalse(ServiceMunicipality.objects.exists())
         self.assertEqual(self.events(), 0)
+        self.client.post(self.add, {"canton": "BE", "name": "Ittigen"})
+        self.assertEqual(self.client.post(self.add, {"canton": "BE", "name": "Ittigen"}).status_code, 200)
+        self.assertEqual(ServiceMunicipality.objects.count(), 1)
+        self.assertEqual(self.events(), 1)
+
+    def test_staff_without_the_right_get_403_on_every_address_of_the_list(self):
+        chosen = ServiceMunicipality.objects.create(name="Ittigen", canton="BE")
+        other = create_active_user(f"plain-{uuid.uuid4().hex[:8]}@example.org")
+        other.set_privileges(is_staff=True, is_superuser=False)
+        other.user_permissions.add(Permission.objects.get(codename="request_directory_import"))
+        client = VerifiedClient()
+        client.force_login(other)
+        change = reverse("admin:addresses_servicemunicipality_change", args=[chosen.pk])
+        delete = reverse("admin:addresses_servicemunicipality_delete", args=[chosen.pk])
+        listing = reverse("admin:addresses_servicemunicipality_changelist")
+        for method, url, data in (
+            ("get", listing, None), ("get", self.add, None), ("get", change, None), ("get", delete, None),
+            ("post", self.add, {"canton": "BE", "name": "Bolligen"}),
+            ("post", change, {"canton": "BE", "name": "Bolligen"}),
+            ("post", delete, {"post": "yes"}),
+            ("post", listing, {"action": "delete_selected", "_selected_action": [chosen.pk], "post": "yes"}),
+        ):
+            with self.subTest(method=method, url=url):
+                self.assertEqual(getattr(client, method)(url, data).status_code, 403)
+        self.assertEqual(list(ServiceMunicipality.objects.values_list("name", flat=True)), ["Ittigen"])
+        self.assertEqual(self.events(), 0)
+
+    def test_without_municipalities_in_the_directory_the_form_says_so_and_nothing_can_be_chosen(self):
+        Municipality.objects.all().delete()
+        response = self.client.get(self.add)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("<optgroup", response.content.decode())
+        self.assertTrue(str(response.context["adminform"].form.fields["name"].help_text))
+        self.client.post(self.add, {"canton": "BE", "name": "Ittigen"})
+        self.assertFalse(ServiceMunicipality.objects.exists())
+
+
+class ServiceAreaMigrationTests(TransactionTestCase):
+    """Migration 0026 on the application database, from the state of 0025 with postal codes and holders of the right
+    (D-118): the postal codes go, the holders keep the right, nobody gains one."""
+
+    databases = {"default", "addresses"}
+
+    def migrate(self, target=None):
+        arguments = ["addresses"] if target is None else ["addresses", target]
+        call_command("migrate", *arguments, database="default", interactive=False, verbosity=0)
+
+    def setUp(self):
+        self.addCleanup(self.migrate)  # whatever happens, the schema is the current one again
+        self.addCleanup(ContentType.objects.clear_cache)
+
+    def test_the_postal_codes_go_and_the_holders_of_the_right_keep_it(self):
+        # Written with the current schema; the way back to 0025 renames the column and keeps the value.
+        ImportRequest.objects.update_or_create(pk=1, defaults={"last_transformer_municipalities": "3063, 3065"})
+        self.migrate("0025_municipalities")
+        ContentType.objects.clear_cache()
+        with connection.cursor() as cursor:
+            tables = connection.introspection.table_names(cursor)
+            self.assertIn("addresses_servicepostalcode", tables)
+            self.assertNotIn("addresses_servicemunicipality", tables)
+            cursor.executemany("INSERT INTO addresses_servicepostalcode (postal_code) VALUES (%s)", [["3063"], ["3065"]])
+        permission = Permission.objects.get(codename="manage_service_areas", content_type__app_label="addresses")
+        self.assertEqual(permission.content_type.model, "servicepostalcode")
+        Permission.objects.filter(pk=permission.pk).update(name="Can manage the postal codes of the service area")
+        group = Group.objects.create(name=f"area-{uuid.uuid4().hex[:8]}")
+        group.permissions.add(permission)
+        holder = create_active_user(f"holder-{uuid.uuid4().hex[:8]}@example.org")
+        holder.set_privileges(is_staff=True, is_superuser=False)
+        holder.user_permissions.add(permission)
+        member = create_active_user(f"member-{uuid.uuid4().hex[:8]}@example.org")
+        member.set_privileges(is_staff=True, is_superuser=False)
+        member.groups.add(group)
+        plain = create_active_user(f"plain-{uuid.uuid4().hex[:8]}@example.org")
+        plain.set_privileges(is_staff=True, is_superuser=False)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT last_transformer_postal_codes FROM addresses_importrequest WHERE id = 1")
+            self.assertEqual(cursor.fetchall(), (("3063, 3065",),))
+        user_rights = sorted(type(holder).user_permissions.through.objects.values_list("user_id", "permission_id"))
+        group_rights = sorted(Group.permissions.through.objects.values_list("group_id", "permission_id"))
+        permissions = Permission.objects.count()
+
+        self.migrate()
+        ContentType.objects.clear_cache()
+
+        self.assertEqual(ServiceMunicipality.objects.count(), 0)
+        with connection.cursor() as cursor:
+            self.assertNotIn("addresses_servicepostalcode", connection.introspection.table_names(cursor))
+        self.assertEqual(ImportRequest.objects.get(pk=1).last_transformer_municipalities, "")
+        # One right, the same row, on the renamed model, with the new text.
+        after = Permission.objects.get(codename="manage_service_areas", content_type__app_label="addresses")
+        self.assertEqual((after.pk, after.content_type.model), (permission.pk, "servicemunicipality"))
+        self.assertEqual(after.name, "Can manage the municipalities of the service area")
+        self.assertFalse(ContentType.objects.filter(app_label="addresses", model="servicepostalcode").exists())
+        self.assertEqual(Permission.objects.count(), permissions)
+        # The same holders as before, no more and no fewer.
+        self.assertEqual(
+            sorted(type(holder).user_permissions.through.objects.values_list("user_id", "permission_id")), user_rights,
+        )
+        self.assertEqual(sorted(Group.permissions.through.objects.values_list("group_id", "permission_id")), group_rights)
+        fresh = type(holder).objects
+        self.assertTrue(fresh.get(pk=holder.pk).has_perm(SERVICE_AREA_PERMISSION))
+        self.assertTrue(fresh.get(pk=member.pk).has_perm(SERVICE_AREA_PERMISSION))
+        self.assertFalse(fresh.get(pk=plain.pk).has_perm(SERVICE_AREA_PERMISSION))
+
+
+class RemoveStationsCommandTests(TestCase):
+    """``remove_transformer_stations`` (D-118): the stored rows of one municipality, under the lock of the claim."""
+
+    databases = {"default", "addresses"}
+
+    def setUp(self):
+        now = timezone.now()
+        # Buildings 1, 2 and 5 are in Ittigen, 3 and 6 in Bolligen; 7 is in no municipality of the directory.
+        publish([
+            {"egid": egid, "postal_code": "3063", "municipality": name, "easting": 2600001, "northing": 1200001}
+            for egid, name in ((1, "Ittigen"), (2, "Ittigen"), (5, "Ittigen"), (3, "Bolligen"), (6, "Bolligen"))
+        ])
+        # Rows of scans by postal code (no municipality): 5 in Ittigen, 6 in Bolligen, 7 elsewhere, 4 unknown.
+        for egid, municipality in ((1, "Ittigen"), (2, "Ittigen"), (3, "Bolligen"), (4, ""), (5, ""), (6, ""), (7, "")):
+            TransformerStation.objects.create(
+                egid=egid, municipality=municipality, name="Ittigen_TRA1", match="exact", scanned_at=now,
+            )
+
+    def run_command(self, name):
+        out = io.StringIO()
+        with self.assertLogs("leg_platform.security", "WARNING") as logs:
+            with self.captureOnCommitCallbacks(execute=True):
+                call_command("remove_transformer_stations", name, stdout=out)
+        return out.getvalue(), logs.output
+
+    def test_the_rows_of_the_named_municipality_go_and_one_event_is_recorded(self):
+        output, logged = self.run_command(" Ittigen ")
+        self.assertEqual(
+            output,
+            "Removed the stored transformer stations of the municipality: 2 rows, and 1 rows of earlier scans of its "
+            "buildings.\n",
+        )
+        # The rows of Ittigen and the row of an earlier scan of its building 5; nothing of Bolligen or of others.
+        self.assertEqual(sorted(TransformerStation.objects.values_list("egid", flat=True)), [3, 4, 6, 7])
+        self.assertEqual(
+            SecurityEvent.objects.filter(event=SecurityEvent.Event.TRANSFORMER_STATIONS_REMOVED).count(), 1,
+        )
+        self.assertEqual(logged, [
+            "WARNING:leg_platform.security:The stored transformer stations of a municipality were removed "
+            "(municipality: Ittigen, rows: 2, rows of earlier scans: 1)."
+        ])
+
+    def test_a_municipality_with_rows_of_earlier_scans_only_can_be_cleared(self):
+        """The way out for the first scan after the update: the rows that hold it back have no municipality."""
+        TransformerStation.objects.exclude(municipality="").delete()
+        self.assertEqual(transformers.named_before("Bolligen", [3, 6]), 1)
+        output, logged = self.run_command("Bolligen")
+        self.assertIn("0 rows, and 1 rows of earlier scans", output)
+        self.assertIn("(municipality: Bolligen, rows: 0, rows of earlier scans: 1).", logged[0])
+        self.assertEqual(sorted(TransformerStation.objects.values_list("egid", flat=True)), [4, 5, 7])
+        self.assertEqual(transformers.named_before("Bolligen", [3, 6]), 0)
+
+    def test_the_rows_stay_when_the_event_cannot_be_recorded(self):
+        with patch.object(security_log, "record", side_effect=DatabaseError("no event")):
+            with self.assertRaises(DatabaseError):
+                call_command("remove_transformer_stations", "Ittigen", stdout=io.StringIO())
+        self.assertEqual(TransformerStation.objects.count(), 7)
+        self.assertFalse(SecurityEvent.objects.filter(event=SecurityEvent.Event.TRANSFORMER_STATIONS_REMOVED).exists())
+
+    def test_an_unknown_or_empty_name_removes_nothing(self):
+        for name in ("Nowhere", "  ", "ittigen"):
+            with self.subTest(name=name), self.assertRaises(CommandError):
+                call_command("remove_transformer_stations", name, stdout=io.StringIO())
+        self.assertEqual(TransformerStation.objects.count(), 7)
+        self.assertFalse(SecurityEvent.objects.filter(event=SecurityEvent.Event.TRANSFORMER_STATIONS_REMOVED).exists())
+
+    def test_nothing_is_removed_while_a_scan_or_an_import_runs(self):
+        running_scan()
+        with self.assertRaises(CommandError) as raised:
+            call_command("remove_transformer_stations", "Ittigen", stdout=io.StringIO())
+        self.assertIn("Nothing was removed", str(raised.exception))
+        self.assertEqual(TransformerStation.objects.count(), 7)
+
+    def test_after_the_removal_a_scan_of_the_municipality_is_stored_again(self):
+        """The way out of a lasting "dropped too much": without the stored rows nothing holds the scan back."""
+        TransformerStation.objects.all().delete()
+        now = timezone.now()
+        for egid in range(1, 11):
+            TransformerStation.objects.create(egid=egid, municipality="Ittigen", name="Ittigen_TRA1", match="exact", scanned_at=now)
+        claim = running_scan()
+        result = transformers.Result(
+            municipalities=("Ittigen",), buildings=10, with_name=1, tiles=1,
+            stations=tuple(transformers.Station(egid, "Ittigen", "Ittigen_TRA1" if egid == 1 else "", "exact") for egid in range(1, 11)),
+        )
+        with self.assertRaises(transformers.ScanFailure):
+            transformers.store(result, claim.token, now)
+        ImportRequest.objects.filter(pk=1).update(state=ImportRequest.State.FAILED, heartbeat_at=None)
+        call_command("remove_transformer_stations", "Ittigen", stdout=io.StringIO())
+        transformers.store(result, running_scan().token, now)
+        self.assertEqual(TransformerStation.objects.exclude(name="").count(), 1)

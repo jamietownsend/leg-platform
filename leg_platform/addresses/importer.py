@@ -33,7 +33,7 @@ from django.utils import timezone
 
 from .http_budget import Adapter, Budget
 from .models import (
-    DIRECTORY_ALIAS, Address, AddressPlace, AddressStreet, Directory, ImportRequest, fill_place_centres,
+    DIRECTORY_ALIAS, Address, AddressPlace, AddressStreet, Directory, ImportRequest, Municipality, fill_place_centres,
 )
 from .progress import count_rows
 
@@ -65,6 +65,13 @@ ENTRANCE_COLUMN = "ADR_EDID"
 # Coordinates of every row (LV95, EPSG:2056; D-049 amendment of 2026-10-25), stored as easting and northing.
 EASTING_COLUMN = "ADR_EASTING"
 NORTHING_COLUMN = "ADR_NORTHING"
+# The political municipality of every row and its canton (product information table 1: COM_NAME, COM_CANTON; header of
+# the published file checked 2026-12-01; D-049 amendment of 2026-12-02). Kept once per generation (``Municipality``).
+MUNICIPALITY_COLUMN = "COM_NAME"
+CANTON_COLUMN = "COM_CANTON"
+MAX_MUNICIPALITY_LENGTH = 100
+# More municipalities than Switzerland can have: the file is refused (the table stays small whatever the file holds).
+MAX_MUNICIPALITIES = 5000
 # LV95 bounds of Switzerland, the same as the plant register (D-117).
 EASTING_RANGE = (Decimal(2480000), Decimal(2840000))
 NORTHING_RANGE = (Decimal(1070000), Decimal(1300000))
@@ -297,6 +304,15 @@ def _entrance(value):
     return int(value)
 
 
+def _municipality(name, canton):
+    """(name, canton) of a row, or None if the file gives the row no municipality (both columns empty)."""
+    if not name and not canton:
+        return None
+    if not re.fullmatch(r"[A-Z]{2}", canton):
+        raise ImportFailure("Invalid address field.")
+    return _text(name, MAX_MUNICIPALITY_LENGTH), canton
+
+
 def declared_entry_count(archive):
     """The number of entries the end record of a ZIP file declares, read before ``zipfile`` parses the archive (M1).
 
@@ -342,7 +358,8 @@ def declared_entry_count(archive):
 
 
 def _address_rows(archive):
-    """Yield only the approved source columns: the locality, the building and entrance identifiers and the coordinates."""
+    """Yield only the approved source columns: the locality, the building and entrance identifiers, the coordinates
+    and the municipality with its canton."""
     entries = declared_entry_count(archive)
     if entries is None:
         raise ImportFailure("Invalid official archive format.")
@@ -379,16 +396,21 @@ def _address_rows(archive):
                 raise ImportFailure("Missing entrance column.")
             if EASTING_COLUMN not in header or NORTHING_COLUMN not in header:
                 raise ImportFailure("Missing coordinate column.")
+            if MUNICIPALITY_COLUMN not in header or CANTON_COLUMN not in header:
+                raise ImportFailure("Missing municipality column.")
             indexes = [
                 header.index(column)
-                for column in (*required, EGID_COLUMN, ENTRANCE_COLUMN, EASTING_COLUMN, NORTHING_COLUMN)
+                for column in (
+                    *required, EGID_COLUMN, ENTRANCE_COLUMN, EASTING_COLUMN, NORTHING_COLUMN,
+                    MUNICIPALITY_COLUMN, CANTON_COLUMN,
+                )
             ]
             count = 0
             for row in reader:
                 count += 1
                 if count > MAX_ROWS or len(row) != len(header):
                     raise ImportFailure("Invalid CSV row count or width.")
-                street, house_number, zip_label, egid, entrance, easting, northing = (
+                street, house_number, zip_label, egid, entrance, easting, northing, municipality, canton = (
                     row[index] for index in indexes
                 )
                 postal_code, separator, locality = zip_label.partition(" ")
@@ -403,6 +425,7 @@ def _address_rows(archive):
                     "entrance_id": _entrance(entrance),
                     "easting": _coordinate(easting, EASTING_RANGE),
                     "northing": _coordinate(northing, NORTHING_RANGE),
+                    "municipality": _municipality(municipality, canton),
                 }
             if count == 0:
                 raise ImportFailure("Empty directory.")
@@ -427,6 +450,7 @@ def _delete_generation(generation):
     # The lookup tables of the generation (a few hundred thousand small rows, one statement each).
     AddressStreet.objects.filter(generation=generation).delete()
     AddressPlace.objects.filter(generation=generation).delete()
+    Municipality.objects.filter(generation=generation).delete()
     return deleted
 
 
@@ -440,6 +464,7 @@ def prune_old_generations(keep):
     # What a crashed import left in the lookup tables.
     AddressStreet.objects.exclude(generation__in=keep).delete()
     AddressPlace.objects.exclude(generation__in=keep).delete()
+    Municipality.objects.exclude(generation__in=keep).delete()
     return deleted
 
 
@@ -469,6 +494,25 @@ def _release_lease(token):
         logger.warning("The address directory import lease could not be released.")
 
 
+class _Municipalities:
+    """The municipalities of the generation being loaded: the key of each (name, canton)."""
+
+    def __init__(self, generation):
+        self.generation = generation
+        self.keys = {}  # (name, canton) -> primary key
+
+    def key(self, pair):
+        """The primary key of the municipality; its row is created at first sight (about 2,100 short writes per
+        import; the rows belong to the invisible generation and are deleted with it)."""
+        found = self.keys.get(pair)
+        if found is None:
+            if len(self.keys) >= MAX_MUNICIPALITIES:
+                raise ImportFailure("Invalid address field.")
+            found = Municipality.objects.create(generation=self.generation, name=pair[0], canton=pair[1]).pk
+            self.keys[pair] = found
+        return found
+
+
 def _insert_chunk(rows, token):
     """Insert one chunk in one short transaction and renew the lease."""
     with transaction.atomic(using=DIRECTORY_ALIAS):
@@ -484,10 +528,14 @@ def _load_generation(archive, generation, token, progress=None):
     """Insert every row of the archive as the (still invisible) generation; return the count."""
     chunk = []
     count = 0
+    municipalities = _Municipalities(generation)
     if progress is not None:
         progress.set_rows_total(count_rows(archive, CSV_NAME, MAX_ROWS))
     for values in address_rows(archive):
-        chunk.append(Address(generation=generation, **values))
+        pair = values.pop("municipality")
+        chunk.append(Address(
+            generation=generation, municipality_id=None if pair is None else municipalities.key(pair), **values,
+        ))
         count += 1
         if len(chunk) >= CHUNK_ROWS:
             _insert_chunk(chunk, token)
@@ -552,6 +600,7 @@ def _is_published(directory, checksum, *, repair):
         # A generation without building identifiers is replaced even if it is the current official file.
         or not directory.has_egid
         # A generation whose lookup tables are empty or missing is not usable (self-healing: it is imported again).
+        # The same for a generation without municipalities (imported before they were kept, D-049 of 2026-12-02).
         or not _has_lookup_rows(directory)
     ):
         return False
@@ -559,11 +608,12 @@ def _is_published(directory, checksum, *, repair):
 
 
 def _has_lookup_rows(directory):
-    """Whether ``AddressPlace`` and ``AddressStreet`` have rows for the published generation."""
+    """Whether ``AddressPlace``, ``AddressStreet`` and ``Municipality`` have rows for the published generation."""
     try:
         return (
             AddressPlace.objects.filter(generation=directory.generation).exists()
             and AddressStreet.objects.filter(generation=directory.generation).exists()
+            and Municipality.objects.filter(generation=directory.generation).exists()
         )
     except DatabaseError:
         return False

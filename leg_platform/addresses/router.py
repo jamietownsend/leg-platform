@@ -3,8 +3,9 @@
 from .storage import DIRECTORY_ALIAS
 
 DIRECTORY_MODELS = {
-    "address", "addressplace", "addressstreet", "directory", "plant", "plantregister", "transformerstation",
-}  # plant: D-117, stations: D-118
+    "address", "addressplace", "addressstreet", "directory", "municipality", "plant", "plantregister",
+    "transformerstation",
+}  # plant: D-117, stations: D-118, municipality: D-049 (2026-12-02)
 
 
 def _is_directory_model(model):

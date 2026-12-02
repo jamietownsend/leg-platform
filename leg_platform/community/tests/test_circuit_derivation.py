@@ -47,7 +47,7 @@ class CircuitDerivationTests(TestCase):
             checksum="0" * 64, row_count=len(rows), has_egid=True,
         )
         TransformerStation.objects.create(
-            egid=WITH_STATION, postal_code="3063", name="Ittigen_TRA1", match=TransformerStation.Match.EXACT,
+            egid=WITH_STATION, municipality="Ittigen", name="Ittigen_TRA1", match=TransformerStation.Match.EXACT,
             scanned_at=timezone.now(),
         )
 
@@ -96,7 +96,7 @@ class CircuitDerivationTests(TestCase):
 
     def test_a_station_whose_building_left_the_directory_is_no_source(self):
         TransformerStation.objects.create(
-            egid=999, postal_code="3063", name="Ittigen_TRA2", match=TransformerStation.Match.EXACT,
+            egid=999, municipality="Ittigen", name="Ittigen_TRA2", match=TransformerStation.Match.EXACT,
             scanned_at=timezone.now(),
         )
 

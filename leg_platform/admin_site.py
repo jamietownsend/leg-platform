@@ -25,7 +25,7 @@ ADMIN_GROUPS = (
         _("Management data"),
         (
             "Location", "MeteringPoint", "Leg", "TransformerCircuit", "PersonRecord", "PersonAssignment",
-            "LegAssignment", "ShareChange", "HistoryEntry", "ManagementSettings", "ServicePostalCode",
+            "LegAssignment", "ShareChange", "HistoryEntry", "ManagementSettings", "ServiceMunicipality",
         ),
     ),
     (
