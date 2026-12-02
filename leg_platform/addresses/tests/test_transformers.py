@@ -102,9 +102,10 @@ def boundary_answer(name, *, canton="BE", west=2599000.0, south=1199000.0, size=
 class MapSession:
     """A session for a whole scan: boundary answers by municipality name, the same tile for every map request."""
 
-    def __init__(self, png=None, answers=None):
+    def __init__(self, png=None, answers=None, zoomed=()):
         self.png = png
         self.answers = answers or {}
+        self.zoomed = list(zoomed)  # the answers to the requests for single dots, in order
         self.calls = []
 
     def mount(self, prefix, adapter):
@@ -114,6 +115,11 @@ class MapSession:
         self.calls.append({"url": url, **kwargs})
         if url == boundaries.FIND_URL:
             return FakeResponse(self.answers[kwargs["params"]["searchText"]], content_type="application/json")
+        if kwargs["params"]["WIDTH"] == transformers.ZOOM_PX:
+            answer = self.zoomed.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer if isinstance(answer, FakeResponse) else FakeResponse(answer)
         return FakeResponse(self.png)
 
 
@@ -1269,6 +1275,75 @@ class StoreTests(TestCase):
         self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA12", "exact")])
 
     @needs_packages
+    def test_a_scan_asks_again_for_a_dot_without_a_label_after_the_tiles_and_before_the_guards(self):
+        px = transformers.FETCH_PX
+        ServiceMunicipality.objects.filter(name="Bolligen").delete()
+        # Two buildings that the stored rows name; the tile alone reads one label, the picture of the dot the other.
+        Address.objects.all().delete()
+        Municipality.objects.all().delete()
+        publish([
+            {"egid": 1, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600050, "northing": 1200050},
+            {"egid": 2, "postal_code": "3063", "municipality": "Ittigen", "easting": 2600150, "northing": 1200050},
+        ], generation=Directory.objects.get(pk=1).generation)
+        for egid in (1, 2):
+            TransformerStation.objects.create(egid=egid, municipality="Ittigen", name="Ittigen_TRA1", match="exact", scanned_at=timezone.now())
+        metres = transformers.TILE_SIZE + 2 * transformers.TILE_OVERLAP
+        origin = (2600050 - transformers.CELL_MARGIN, 1200050 - transformers.CELL_MARGIN)
+
+        def pixel(east, north):
+            col = (east - (origin[0] - transformers.TILE_OVERLAP)) * px / metres - 0.5
+            row = ((origin[1] + transformers.TILE_SIZE + transformers.TILE_OVERLAP) - north) * px / metres - 0.5
+            return round(col), round(row)
+
+        first, second = pixel(2600051, 1200050), pixel(2600151, 1200050)
+        # The first dot has a label in the tile, the second has none (as in a tight row).
+        png, _canvas = tile_png(px, dots=(first, second), bars=((first[0] + 11, first[1] - 6, 130, 12),))
+        centre = transformers.ZOOM_PX // 2
+        zoomed, _canvas = tile_png(transformers.ZOOM_PX, dots=((centre, centre),), bars=((centre + 11, centre - 6, 130, 12),))
+        session = MapSession(png, {"Ittigen": boundary_answer("Ittigen")}, zoomed=[zoomed])
+        pauses = []
+        result = transformers.run_scan(
+            self.claim.token, session=session, reader=FakeReader(["Ittigen_TRA12", "Ittigen_TRA13"]),
+            sleep=pauses.append, clock=lambda: 0.0,
+        )
+        self.assertEqual(
+            [(call["url"], call.get("params", {}).get("WIDTH")) for call in session.calls],
+            [(boundaries.FIND_URL, None), (transformers.WMS_URL, px), (transformers.WMS_URL, transformers.ZOOM_PX)],
+        )
+        self.assertEqual(pauses, [transformers.TILE_PAUSE_SECONDS])  # before the picture of the dot
+        self.assertEqual((result.tiles, result.with_name), (1, 2))
+        self.assertEqual(self.rows("Ittigen"), [(1, "Ittigen_TRA12", "exact"), (2, "Ittigen_TRA13", "exact")])
+
+    @needs_packages
+    def test_a_failing_picture_of_a_dot_fails_the_whole_scan_and_keeps_the_stored_rows(self):
+        px = transformers.FETCH_PX
+        ServiceMunicipality.objects.filter(name="Bolligen").delete()
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact"), (1002, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        # Two dots in the tile, one with a label; the picture asked for the other one is answered with an error.
+        png, _canvas = tile_png(px, dots=((300, 300), (300, 500)), bars=((311, 294, 130, 12),))
+        for answer, reason in (
+            (FakeResponse(b"refused", status=400, content_type="text/xml"), jobs.MAP_ANSWER),
+            (requests.ConnectionError("down"), jobs.MAP_UNREACHABLE),
+        ):
+            with self.subTest(reason=reason):
+                session = MapSession(png, {"Ittigen": boundary_answer("Ittigen")}, zoomed=[answer])
+                with self.assertRaises(transformers.ScanFailure) as raised:
+                    transformers.run_scan(
+                        self.claim.token, session=session, reader=FakeReader(["Ittigen_TRA5"]),
+                        sleep=lambda seconds: None, clock=lambda: 0.0,
+                    )
+                self.assertEqual(str(raised.exception), reason)
+                self.assertEqual(
+                    [call.get("params", {}).get("WIDTH") for call in session.calls], [None, px, transformers.ZOOM_PX],
+                )
+                self.assertEqual(
+                    self.rows("Ittigen"), [(1001, "Ittigen_TRA12", "exact"), (1002, "Ittigen_TRA12", "exact")],
+                )
+                jobs.record_failure(running_scan(self.claim.token), raised.exception)
+                job = ImportRequest.objects.get(pk=1)
+                self.assertEqual((job.last_transformer_state, job.last_transformer_error), ("failed", reason))
+
+    @needs_packages
     def test_a_tile_with_more_dots_than_a_map_can_show_ends_the_scan(self):
         px = transformers.FETCH_PX
         png, _canvas = tile_png(px, dots=((300, 300), (300, 500), (300, 700)))
@@ -1365,6 +1440,392 @@ class StoreTests(TestCase):
             [(1, "Ittigen", "Ittigen_TRA12", "exact"), (2, "Ittigen", "Ittigen_TRA12", "fallback"),
              (3, "Bolligen", "Bolligen_TRA7", "exact")],
         )
+
+
+@needs_packages
+class ZoomTests(SimpleTestCase):
+    """A dot without an accepted label is asked for again in closer and closer pictures of its own (``read_zoomed``)."""
+
+    CENTRE = transformers.ZOOM_PX // 2  # a dot drawn here is found within a pixel of the middle of the picture
+    BOXES = (
+        "2600090.000,1200090.000,2600110.000,1200110.000", "2600097.500,1200097.500,2600102.500,1200102.500",
+        "2600099.375,1200099.375,2600100.625,1200100.625", "2600099.844,1200099.844,2600100.156,1200100.156",
+    )
+
+    def picture(self, dots=None, bars=None):
+        centre = self.CENTRE
+        dots = ((centre, centre),) if dots is None else dots
+        bars = ((centre + 11, centre - 6, 130, 12),) if bars is None else bars
+        return tile_png(transformers.ZOOM_PX, dots=dots, bars=bars)[0]
+
+    def empty(self):
+        return self.picture((), ())
+
+    def crowded(self):
+        """Two dots within the tolerance of the centre."""
+        return self.picture(((self.CENTRE - 5, self.CENTRE), (self.CENTRE + 6, self.CENTRE)))
+
+    def in_a_row(self, label=True):
+        """The dot at the centre (with or without its label) and a neighbour of its row, 4 m away, with a label."""
+        centre = self.CENTRE
+        bars = [(centre + 216, centre - 6, 130, 12)]
+        if label:
+            bars.insert(0, (centre + 11, centre - 6, 130, 12))
+        return self.picture(((centre, centre), (centre + 205, centre)), bars)
+
+    def dots(self, unnamed=1):
+        named = [
+            transformers.Dot(2600000.0 + index, 1200000.0, raw_label="Ittigen_TRA1", name="Ittigen_TRA1", municipality="Ittigen")
+            for index in range(3)
+        ]
+        return named + [
+            transformers.Dot(2600100.0 + 30 * index, 1200100.0, raw_label="", municipality="Ittigen")
+            for index in range(unnamed)
+        ]
+
+    def zoom(self, dots, pictures, texts, clock=lambda: 0.0, deadline=1000.0):
+        session = MapSession(zoomed=pictures)
+        reader = FakeReader(texts)
+        pauses = []
+        requests_made = transformers.read_zoomed(
+            dots, session=session, reader=reader, sleep=pauses.append, clock=clock, deadline=deadline,
+        )
+        return requests_made, session, pauses, reader
+
+    def test_the_values_are_the_decided_ones(self):
+        self.assertEqual((transformers.ZOOM_STEPS, transformers.ZOOM_PX), ((20.0, 5.0, 1.25, 0.3125), 1024))
+        self.assertEqual(transformers.ZOOM_PX / transformers.ZOOM_STEPS[0], 5 * 10.24)  # five times the normal scale
+        for wide, close in zip(transformers.ZOOM_STEPS, transformers.ZOOM_STEPS[1:]):
+            self.assertEqual(wide / close, 4)  # each step four times closer; four steps are the safety stop
+        self.assertEqual(transformers.ZOOM_CENTRE_METRES, 0.25)
+        self.assertEqual(transformers.MAX_ZOOM_REQUESTS, 60)
+        # The whole label of the dot at the centre fits at every step, also to the left of the dot or below it: the
+        # longest label that can be stored needs 256 pixels, the widest line the reader takes 400.
+        self.assertGreater(transformers.ZOOM_PX / 2, transformers.MAX_LINE_WIDTH + transformers.LABEL_TOUCH)
+
+    def test_the_first_picture_of_a_dot_names_it_with_one_polite_checked_request(self):
+        dots = self.dots()
+        with self.assertLogs("leg_platform.addresses.transformers", "INFO") as logs:
+            requests_made, session, pauses, reader = self.zoom(dots, [self.in_a_row()], ["Ittigen_TRA26175", "Ittigen_TRA8"])
+        self.assertEqual(requests_made, 1)
+        self.assertEqual((dots[3].name, dots[3].raw_label, dots[3].municipality), ("Ittigen_TRA26175", "Ittigen_TRA26175", "Ittigen"))
+        (call,) = session.calls  # the first accepted label ends the ladder
+        self.assertEqual(call["url"], transformers.WMS_URL)
+        self.assertEqual((call["params"]["WIDTH"], call["params"]["HEIGHT"]), (1024, 1024))
+        self.assertEqual(call["params"]["BBOX"], self.BOXES[0])
+        self.assertEqual((call["params"]["LAYERS"], call["params"]["CRS"]), (transformers.WMS_LAYER, transformers.CRS))
+        self.assertEqual((call["allow_redirects"], call["verify"]), (False, True))
+        self.assertEqual(pauses, [transformers.TILE_PAUSE_SECONDS])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(
+            "1 dots without a readable label, 1 asked for again at a larger scale with 1 requests, 1 named by it, "
+            "0 groups of dots at one place read together, 0 not asked",
+            logs.output[0],
+        )
+        self.assertNotIn("TRA", logs.output[0])
+
+    def test_the_ladder_goes_closer_while_the_dot_is_not_alone_and_ends_at_the_first_accepted_label(self):
+        cases = (
+            # (pictures, texts the reader returns, requests, name)
+            ([self.crowded(), self.picture()], ["Ittigen_TRA7"], 2, "Ittigen_TRA7"),  # two dots at the centre: closer
+            ([self.in_a_row(label=False), self.picture()], ["Ittigen_TRA8", "Ittigen_TRA7"], 2, "Ittigen_TRA7"),
+            ([self.in_a_row(), self.picture()], ["", "Ittigen_TRA8", "Ittigen_TRA7"], 2, "Ittigen_TRA7"),  # rejected label
+            # A whole label with another place name is not accepted; the closer picture is, and nothing is compared.
+            ([self.in_a_row(), self.picture()], ["Bolligen_TRA5", "Ittigen_TRA8", "Ittigen_TRA7"], 2, "Ittigen_TRA7"),
+            ([self.crowded(), self.crowded(), self.picture()], ["TRA7"], 3, "Ittigen_TRA7"),  # the number alone
+            ([self.crowded(), self.in_a_row(label=False), self.crowded(), self.picture()], ["Ittigen_TRA8", "Ittigen_TRA7"], 4, "Ittigen_TRA7"),
+        )
+        for pictures, texts, expected, name in cases:
+            with self.subTest(pictures=len(pictures), texts=texts):
+                dots = self.dots()
+                requests_made, session, pauses, _reader = self.zoom(dots, pictures, texts)
+                self.assertEqual((requests_made, dots[3].name), (expected, name))
+                self.assertEqual([call["params"]["BBOX"] for call in session.calls], list(self.BOXES[:expected]))
+                self.assertEqual({call["params"]["WIDTH"] for call in session.calls}, {1024})
+                self.assertEqual(pauses, [transformers.TILE_PAUSE_SECONDS] * expected)
+
+    def test_the_ladder_ends_without_a_name_when_a_closer_picture_cannot_help(self):
+        cases = (
+            # The dot is alone in the picture and its label is not accepted: nothing more to see.
+            ([self.picture(bars=())], [], 1),  # no label drawn
+            ([self.picture()], [""], 1),  # read below the confidence floor
+            ([self.picture()], ["Ittigen1_TRA7"], 1),  # not a whole label
+            ([self.picture()], ["Bolligen_TRA7"], 1),  # the place name of the neighbour
+            ([self.crowded(), self.picture()], ["Bolligen_TRA7"], 2),
+            # A valid picture without a dot at its centre: the map does not show the dot there.
+            ([self.empty()], [], 1),
+            ([self.picture(((self.CENTRE + 300, self.CENTRE),), ())], [], 1),  # only a dot far from the centre
+            ([self.crowded(), self.empty()], [], 2),
+            # The safety stop: four steps, then no more (the last picture still shows two dots; its one label line is
+            # rejected by the reader, so the dots at one place get no name either).
+            ([self.crowded()] * 4, [""], 4),
+        )
+        for pictures, texts, expected in cases:
+            with self.subTest(pictures=len(pictures), texts=texts):
+                dots = self.dots()
+                requests_made, session, _pauses, _reader = self.zoom(dots, pictures, texts)
+                self.assertEqual((requests_made, len(session.calls)), (expected, expected))
+                self.assertEqual((dots[3].name, dots[3].raw_label, session.zoomed), ("", "", []))
+
+    def together(self, labels=1):
+        """The last step (0.3125 m across) still shows two dots, 0.1 m apart: the one asked for at the centre and a
+        partner 328 pixels to the right, with one label (of the first) or one label each."""
+        centre = self.CENTRE
+        bars = [(centre + 11, centre - 6, 130, 12), (centre + 339, centre - 6, 130, 12)][:labels]
+        return self.picture(((centre, centre), (centre + 328, centre)), bars)
+
+    def pair(self):
+        """Three named dots and two unnamed ones 0.1 m apart (as the tiles would leave them if they were not merged)."""
+        dots = self.dots()
+        dots.append(transformers.Dot(dots[3].east + 0.1, dots[3].north, raw_label="", municipality="Ittigen"))
+        return dots
+
+    def test_dots_still_together_at_the_last_step_take_the_one_label_of_their_place(self):
+        """Dots that the closest picture cannot part are connections at one address, in one transformer circuit."""
+        self.assertEqual(transformers.ZOOM_STEPS[-1], 0.3125)
+        cases = (
+            # (labels drawn at the last step, texts the reader returns, names of the two dots)
+            (1, ["Ittigen_TRA7"], ["Ittigen_TRA7", "Ittigen_TRA7"]),  # one label for both
+            (2, ["Ittigen_TRA7", "Ittigen_TRA7"], ["Ittigen_TRA7", "Ittigen_TRA7"]),  # two labels that agree
+            (2, ["Ittigen_TRA7", "TRA7"], ["Ittigen_TRA7", "Ittigen_TRA7"]),
+            (2, ["Ittigen_TRA7", ""], ["Ittigen_TRA7", "Ittigen_TRA7"]),  # the second line rejected by the reader
+            (2, ["Ittigen_TRA7", "Ittigen_TRA8"], ["", ""]),  # two different labels: nobody knows
+            (1, ["Bolligen_TRA7"], ["", ""]),  # the place name of the neighbour
+            (2, ["Ittigen_TRA7", "Bolligen_TRA7"], ["", ""]),  # a whole label of another place among them
+            (1, [""], ["", ""]),  # nothing accepted
+            (1, ["Ittigen1_TRA7"], ["", ""]),
+        )
+        for labels, texts, names in cases:
+            with self.subTest(labels=labels, texts=texts):
+                dots = self.pair()
+                with self.assertLogs("leg_platform.addresses.transformers", "INFO") as logs:
+                    requests_made, session, _pauses, _reader = self.zoom(
+                        dots, [self.crowded()] * 3 + [self.together(labels)], texts,
+                    )
+                # Four requests for the first dot; the partner is in its last picture and is not asked for again.
+                self.assertEqual((requests_made, len(session.calls)), (4, 4))
+                self.assertEqual([call["params"]["BBOX"] for call in session.calls], list(self.BOXES))
+                self.assertEqual([dot.name for dot in dots[3:]], names)
+                self.assertIn(
+                    f"2 dots without a readable label, 1 asked for again at a larger scale with 4 requests, "
+                    f"{sum(1 for name in names if name)} named by it, 1 groups of dots at one place read together, 0 not asked",
+                    logs.output[0],
+                )
+                self.assertNotIn("TRA", logs.output[0])
+
+    def test_only_the_last_step_names_dots_together_and_a_disputed_dot_keeps_its_own_rule(self):
+        # At an earlier step two dots at the centre only send the ladder closer: the label of that picture names nobody.
+        dots = self.pair()
+        requests_made, _session, _pauses, reader = self.zoom(
+            dots, [self.crowded(), self.picture(bars=()), self.picture(bars=())], [],
+        )
+        # Two requests for the first dot (two dots at the centre, then alone without a label), one for the partner.
+        self.assertEqual((requests_made, [dot.name for dot in dots[3:]], reader.crops), (3, ["", ""], []))
+        # A kept dot of another municipality, or one that is not in the picture, is not named with the group.
+        dots = self.pair()
+        dots[4].municipality = "Bolligen"
+        far = transformers.Dot(dots[3].east + 5.0, dots[3].north, raw_label="", municipality="Ittigen")
+        dots.append(far)
+        self.zoom(dots, [self.crowded()] * 3 + [self.together(), self.picture(bars=())], ["Ittigen_TRA7"])
+        self.assertEqual([dot.name for dot in dots[3:]], ["Ittigen_TRA7", "", ""])
+        # Only dots inside the last picture are partners. Kept dots just outside it (0.6 m away: within the same-dot
+        # distance of a dot of the picture, but not in the picture), a dot with a whole label of another place name
+        # and a dot that already has a name are left exactly as they are.
+        dots = self.dots()
+        asked = dots[3]
+        outside = transformers.Dot(asked.east + 0.6, asked.north, raw_label="", municipality="Ittigen")
+        other_place = transformers.Dot(asked.east + 0.05, asked.north + 0.05, raw_label="Bolligen_TRA5", municipality="Ittigen")
+        named = transformers.Dot(
+            asked.east - 0.05, asked.north, raw_label="Ittigen_TRA3", name="Ittigen_TRA3", municipality="Ittigen",
+        )
+        dots += [other_place, named, outside]
+        with self.assertLogs("leg_platform.addresses.transformers", "INFO") as logs:
+            requests_made, _session, _pauses, _reader = self.zoom(
+                dots, [self.crowded()] * 3 + [self.together(), self.picture(bars=())], ["Ittigen_TRA7"],
+            )
+        self.assertEqual(
+            [(dot.name, dot.raw_label) for dot in (asked, other_place, named, outside)],
+            [("Ittigen_TRA7", "Ittigen_TRA7"), ("", "Bolligen_TRA5"), ("Ittigen_TRA3", "Ittigen_TRA3"), ("", "")],
+        )
+        # The dot outside the picture was asked for in its own ladder (one more request), not dealt with in the group.
+        self.assertEqual(requests_made, 5)
+        self.assertIn(
+            "2 dots without a readable label, 2 asked for again at a larger scale with 5 requests, 1 named by it, "
+            "1 groups of dots at one place read together, 0 not asked",
+            logs.output[0],
+        )
+        # The number of dots not asked for is exact when the request limit ends the ladder of the first dot.
+        dots = self.pair() + [transformers.Dot(2600500.0, 1200100.0, raw_label="", municipality="Ittigen")]
+        with patch.object(transformers, "MAX_ZOOM_REQUESTS", 4):
+            with self.assertLogs("leg_platform.addresses.transformers", "INFO") as logs:
+                self.zoom(dots, [self.crowded()] * 3 + [self.together()], ["Ittigen_TRA7"])
+        self.assertEqual([dot.name for dot in dots[3:]], ["Ittigen_TRA7", "Ittigen_TRA7", ""])
+        self.assertIn("3 dots without a readable label, 1 asked for again", logs.output[0])
+        self.assertIn("1 groups of dots at one place read together, 1 not asked", logs.output[0])
+        # A dot that two tiles read differently takes the common label only when it is one of its two readings.
+        dots = self.pair()
+        dots[3].disputed = ("Ittigen_TRA7", "Ittigen_TRA9")
+        dots[4].disputed = ("Ittigen_TRA1", "Ittigen_TRA2")
+        self.zoom(dots, [self.crowded()] * 3 + [self.together()], ["Ittigen_TRA7"])
+        self.assertEqual([dot.name for dot in dots[3:]], ["Ittigen_TRA7", ""])
+
+    def test_a_line_next_to_another_dot_is_not_taken_as_the_label_of_the_dot_at_the_centre(self):
+        """The dot at the centre has no label of its own; the label of its neighbour, moved to the left of the
+        neighbour, ends 6 pixels right of it. That line must not name the dot with the neighbour's station."""
+        centre = self.CENTRE
+        self.assertEqual(transformers.ZOOM_LINE_CLEARANCE, 2 * transformers.LABEL_TOUCH)
+        # The neighbour 150 pixels to the right; its label lies between the two dots: from 6 pixels right of the
+        # centre dot to 11 pixels left of the neighbour.
+        moved = self.picture(((centre, centre), (centre + 150, centre)), ((centre + 6, centre - 6, 133, 12),))
+        dots = self.dots()
+        requests_made, _session, _pauses, reader = self.zoom(dots, [moved, self.picture(bars=())], ["Ittigen_TRA8"])
+        # The line was read (it is the nearest line of the centre dot), but it gives no label at that step; the other
+        # dot being visible, the next step follows, where the dot is alone and has no label.
+        self.assertEqual((requests_made, dots[3].name, dots[3].raw_label, len(reader.crops)), (2, "", "", 1))
+        # The same picture without the neighbour: the line is the label of the dot.
+        alone = self.picture(((centre, centre),), ((centre + 6, centre - 6, 133, 12),))
+        dots = self.dots()
+        self.assertEqual(self.zoom(dots, [alone], ["Ittigen_TRA8"])[0], 1)
+        self.assertEqual(dots[3].name, "Ittigen_TRA8")
+        # A neighbour further from the line than the clearance does not matter.
+        clearance = transformers.ZOOM_LINE_CLEARANCE
+        far = self.picture(((centre, centre), (centre + 139 + clearance + 6, centre)), ((centre + 6, centre - 6, 133, 12),))
+        dots = self.dots()
+        self.assertEqual(self.zoom(dots, [far], ["Ittigen_TRA8"])[0], 1)
+        self.assertEqual(dots[3].name, "Ittigen_TRA8")
+
+    def test_a_label_cut_at_the_edge_of_the_picture_or_too_many_dots_give_no_name(self):
+        centre, px = self.CENTRE, transformers.ZOOM_PX
+        # The label of the dot at the centre runs to the right edge of the picture: cut, never read.
+        cut = self.picture(((centre, centre), (centre - 300, centre)), ((centre + 11, centre - 6, px - centre - 11, 12),))
+        dots = self.dots()
+        requests_made, _session, _pauses, reader = self.zoom(dots, [cut, self.picture(bars=())], [])
+        self.assertEqual((requests_made, dots[3].name, reader.crops), (2, "", []))
+        # More dots than a map can show: the answer is not the expected map, the scan ends.
+        dots = self.dots()
+        with patch.object(transformers, "MAX_DOTS_PER_TILE", 1):
+            with self.assertRaises(transformers.ScanFailure) as raised:
+                self.zoom(dots, [self.in_a_row()], [])
+        self.assertEqual(str(raised.exception), jobs.MAP_ANSWER)
+
+    def test_the_dot_of_a_picture_is_the_one_dot_within_the_tolerance_of_its_centre(self):
+        centre = self.CENTRE
+        steps = transformers.ZOOM_STEPS
+        self.assertEqual(
+            [transformers.ZOOM_CENTRE_METRES * transformers.ZOOM_PX / side for side in steps], [12.8, 51.2, 204.8, 819.2],
+        )
+        # The nearest dot 20 pixels from the centre, a neighbour further away: outside the tolerance at the first step
+        # (no dot at the centre: the ladder ends), inside it at the second step (the same 0.25 m are 51.2 pixels).
+        off = self.picture(((centre + 20, centre), (centre + 300, centre)), ((centre + 31, centre - 6, 130, 12),))
+        dots = self.dots()
+        self.assertEqual(self.zoom(dots, [off], [])[0], 1)
+        self.assertEqual(dots[3].name, "")
+        dots = self.dots()
+        requests_made, _session, _pauses, reader = self.zoom(dots, [self.crowded(), off], ["Ittigen_TRA9"])
+        self.assertEqual((requests_made, dots[3].name, len(reader.crops)), (2, "Ittigen_TRA9", 1))
+
+    def test_a_dot_that_two_tiles_read_differently_is_decided_by_its_own_picture(self):
+        dot = transformers.Dot(2600100.0, 1200100.0, raw_label="Ittigen_TRA12", municipality="Ittigen")
+        dots = self.dots(unnamed=0) + [dot]
+        spare = [(2600100.0, 1200100.0, "Ittigen_TRA12"), (2600100.1, 1200100.0, "Ittigen_TRA72")]
+        self.assertEqual(transformers._borrow_from_neighbours(dots, spare), 1)
+        self.assertEqual((dot.raw_label, dot.disputed), ("", ("Ittigen_TRA12", "Ittigen_TRA72")))
+        self.assertEqual([other.disputed for other in dots[:3]], [(), (), ()])
+        requests_made, _session, _pauses, _reader = self.zoom(dots, [self.picture()], ["Ittigen_TRA72"])
+        self.assertEqual((requests_made, dot.name), (1, "Ittigen_TRA72"))
+        # The number alone that is one of the two readings is accepted too.
+        dot.raw_label, dot.name = "", ""
+        self.zoom(dots, [self.picture()], ["TRA12"])
+        self.assertEqual(dot.name, "Ittigen_TRA12")
+        # A third number: three views, three readings. The dot stays without a name, and no closer picture is asked
+        # for, although the dot is not alone in the picture.
+        dot.raw_label, dot.name = "", ""
+        requests_made, session, _pauses, _reader = self.zoom(dots, [self.in_a_row()], ["Ittigen_TRA42", "Ittigen_TRA8"])
+        self.assertEqual((requests_made, len(session.calls), dot.name, dot.raw_label), (1, 1, "", ""))
+        # Without an accepted label in its picture it stays without a name.
+        dot.raw_label, dot.name = "", ""
+        self.zoom(dots, [self.picture(bars=())], [])
+        self.assertEqual(dot.name, "")
+
+    def test_only_dots_without_a_whole_label_of_a_municipality_with_a_form_are_asked_for(self):
+        dots = self.dots(unnamed=0) + [
+            # A readable label with another place name: read, not unreadable; it stays as it is.
+            transformers.Dot(2600200.0, 1200000.0, raw_label="Bolligen_TRA5", municipality="Ittigen"),
+            # No label, in a municipality without any named dot: no form to check a reading against.
+            transformers.Dot(2600300.0, 1200000.0, raw_label="", municipality="Bolligen"),
+        ]
+        requests_made, session, pauses, _reader = self.zoom(dots, [], [])
+        self.assertEqual((requests_made, session.calls, pauses), (0, [], []))
+        self.assertEqual([dot.name for dot in dots[3:]], ["", ""])
+        # Without a reader (a scan that reads no labels) nothing is asked for either.
+        self.assertEqual(transformers.read_zoomed(
+            self.dots(), session=MapSession(), reader=None, sleep=lambda seconds: None, clock=lambda: 0.0, deadline=10.0,
+        ), 0)
+
+    def test_every_request_counts_against_the_limit_and_the_other_dots_stay_without_a_name(self):
+        dots = self.dots(unnamed=4)
+        # The first dot needs two steps, the second is named at the first: three requests, the limit.
+        with patch.object(transformers, "MAX_ZOOM_REQUESTS", 3):
+            with self.assertLogs("leg_platform.addresses.transformers", "INFO") as logs:
+                requests_made, session, pauses, _reader = self.zoom(
+                    dots, [self.crowded(), self.picture(), self.picture()], ["Ittigen_TRA7", "Ittigen_TRA8"],
+                )
+        self.assertEqual((requests_made, len(session.calls), len(pauses)), (3, 3, 3))
+        self.assertEqual([dot.name for dot in dots[3:]], ["Ittigen_TRA7", "Ittigen_TRA8", "", ""])
+        self.assertIn(
+            "4 dots without a readable label, 2 asked for again at a larger scale with 3 requests, 2 named by it, "
+            "0 groups of dots at one place read together, 2 not asked",
+            logs.output[0],
+        )
+        # The limit reached between two steps of one dot: its next step is not asked for.
+        dots = self.dots(unnamed=2)
+        with patch.object(transformers, "MAX_ZOOM_REQUESTS", 1):
+            requests_made, session, _pauses, _reader = self.zoom(dots, [self.crowded()], [])
+        self.assertEqual((requests_made, len(session.calls), [dot.name for dot in dots[3:]]), (1, 1, ["", ""]))
+
+    def test_the_time_limit_of_the_run_ends_the_scan_before_and_after_a_picture(self):
+        dots = self.dots(unnamed=2)
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            self.zoom(dots, [self.picture()], ["Ittigen_TRA7"], clock=lambda: 50.0, deadline=50.0)
+        self.assertEqual(str(raised.exception), jobs.MAP_TOO_LONG)
+        now = [0.0]
+
+        class SlowReader(FakeReader):
+            def read_lines(self, crops):
+                now[0] += 100.0
+                return super().read_lines(crops)
+
+        session = MapSession(zoomed=[self.in_a_row(), self.picture()])
+        with self.assertRaises(transformers.ScanFailure) as raised:
+            transformers.read_zoomed(
+                dots, session=session, reader=SlowReader(["", "Ittigen_TRA8", "Ittigen_TRA7"]),
+                sleep=lambda seconds: None, clock=lambda: now[0], deadline=50.0,
+            )
+        self.assertEqual(str(raised.exception), jobs.MAP_TOO_LONG)
+        self.assertEqual(len(session.calls), 1)  # no request follows the time limit, also not the next step
+
+    def test_a_failing_request_at_any_step_fails_the_scan_like_a_failing_tile(self):
+        cases = (
+            (requests.ConnectionError("down"), jobs.MAP_UNREACHABLE),
+            (FakeResponse(b"", status=302), jobs.MAP_ANSWER),
+            (FakeResponse(b"refused", status=400, content_type="text/xml"), jobs.MAP_ANSWER),  # a scale the server refuses
+            (FakeResponse(self.picture(), content_type="text/html"), jobs.MAP_ANSWER),
+            (FakeResponse(self.picture(), encoding="gzip"), jobs.MAP_ANSWER),
+            (tile_png(64)[0], jobs.MAP_ANSWER),  # a picture of another size
+        )
+        for answer, reason in cases:
+            for step in (0, 1, 3):
+                with self.subTest(reason=reason, answer=type(answer).__name__, step=step):
+                    dots = self.dots(unnamed=2)
+                    session = MapSession(zoomed=[self.crowded()] * step + [answer, self.picture()])
+                    with self.assertRaises(transformers.ScanFailure) as raised:
+                        transformers.read_zoomed(
+                            dots, session=session, reader=FakeReader(["Ittigen_TRA7"]), sleep=lambda seconds: None,
+                            clock=lambda: 0.0, deadline=10.0,
+                        )
+                    self.assertEqual(str(raised.exception), reason)
+                    self.assertEqual(len(session.calls), step + 1)
+                    self.assertEqual([dot.name for dot in dots[3:]], ["", ""])
 
 
 @needs_packages

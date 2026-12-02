@@ -12,7 +12,8 @@ Reading the labels (D-118, method of 2026-12-01): the text lines of a tile are l
 a label that would collide, so it is not always right of the dot), and only the small crop of that line is given to the
 text recognition model (``LabelReader``). No text detection runs on the whole tile: that step needed several GiB. A
 label that is cut at the tile edge gives no name (``read_labels``); the same dot seen whole in the overlap of the
-neighbouring tile lends its reading (``_borrow_from_neighbours``).
+neighbouring tile lends its reading (``_borrow_from_neighbours``). A dot that still has no readable label is asked for
+again in small pictures of its own at a larger scale (``read_zoomed``).
 
 Which municipality a dot belongs to is decided by its position (D-118 of 2026-12-02): the boundary of every chosen
 municipality is fetched from swisstopo at the start of a scan (``boundaries``) and discarded afterwards. A dot outside
@@ -22,7 +23,8 @@ map; a dot with another place name gets no name (``settle_names``).
 
 Politeness and limits (D-118): one request at a time; at least ``TILE_PAUSE_SECONDS`` between two requests; a total time
 limit ``MAX_SCAN_SECONDS`` per run; a hard total time limit ``REQUEST_SECONDS`` per tile request (``http_budget``, as in
-the downloads of ``importer``); at most ``MAX_TILES_PER_RUN`` tiles per run (a larger area is refused, never cut); a
+the downloads of ``importer``); at most ``MAX_TILES_PER_RUN`` tiles per run (a larger area is refused, never cut) and
+at most ``MAX_ZOOM_REQUESTS`` pictures of single dots; a
 user agent that names LEG-Platform and the purpose; HTTPS only; no redirects; certificate verification on; no proxy
 variables and no ``.netrc``; no credentials.
 
@@ -76,13 +78,35 @@ FETCH_PX = TILE_PX + int(round(2 * TILE_OVERLAP / (TILE_SIZE / TILE_PX)))
 # dot of a building at the edge of its cell can lie in the next cell (owner decision 2026-12-02: 25 m). Measured on two
 # municipalities: 64 and 108 tiles instead of 56 and 96, and 5 of the 6 reference dots that no tile showed before.
 CELL_MARGIN = 25.0
+# A dot whose label could not be read at the normal scale is asked for again in a small picture of its own at five
+# times the scale (D-118, 2026-12-02): in tight rows of dots the map server leaves a label out or prints labels over
+# each other, and draws them at the larger scale. Dots and labels keep their size in pixels, so the reader works as it
+# is. Measured: 0 of 1,237 and 7 of 1,864 dots of two municipalities needed it, and all 7 were then read correctly.
+# The pictures of one dot, in order: the side in metres of a picture centred on the dot, each step four times closer
+# (owner decision 2026-12-02), four steps at most (the safety stop). 20 m is the measured step (51.2 pixels per metre);
+# then 204.8, 819.2 and 3,276.8 pixels per metre. The ladder ends earlier: at the first accepted label, or when the
+# dot is alone in the picture and still has no accepted label (a closer picture cannot show more). At 5 m the next dot
+# of the tightest measured row (4.4 m away) is already outside the picture. At every step the whole label of the dot
+# fits, wherever the map server puts it: dots and labels keep their size in pixels, a label reaches at most 146 pixels
+# sideways and 22 pixels up or down from its dot (256 pixels for the longest label that can be stored), and the dot is
+# 512 pixels from every edge.
+ZOOM_STEPS = (20.0, 5.0, 1.25, 0.3125)
+ZOOM_PX = 1024
+# The dot of a picture is the one at its centre: exactly one dot within this distance (metres). Half the distance
+# within which two sightings are the same dot (``SAME_DOT_METRES``); in the 7 measured pictures the dot lay 1 to 4
+# pixels (at most 0.08 m) from the centre. More than one dot there: a closer picture is asked for. None: no name.
+ZOOM_CENTRE_METRES = 0.25
 # Politeness (D-118). The pause is measured from the end of one request to the start of the next.
 TILE_PAUSE_SECONDS = 1.0
 # At most this many tiles per run. A tile is one request; 300 requests with the pause take about 5 minutes of pauses
 # plus the rendering of the server. A municipality of the service area needs well under this; a larger area is refused
 # and the owner decides (D-118).
 MAX_TILES_PER_RUN = 300
-# The whole run, from the first request to the last tile: at most one hour.
+# At most this many requests for single dots per run (every step of every dot is one), a fifth of the tile limit:
+# eight times the largest measured need (7 dots, one request each), at most 60 more requests and about two more
+# minutes. The dots beyond it stay without a name.
+MAX_ZOOM_REQUESTS = MAX_TILES_PER_RUN // 5
+# The whole run, from the first tile request to the last picture of a single dot: at most one hour.
 MAX_SCAN_SECONDS = 3600
 # Per request: connect and read (seconds); each one is also cut at the rest of the run's time.
 REQUEST_TIMEOUT = (10, 60)
@@ -110,6 +134,11 @@ MAX_LINE_WIDTH = 400
 # not the expected map, the scan ends (bounds the work of one tile).
 MAX_DOTS_PER_TILE = 2000
 LABEL_TOUCH = 16  # a dot's label line is at most this far from the dot centre
+# In a picture of one dot (``read_zoomed``), the label line of the dot at the centre counts only when no other dot of
+# the picture lies within this many pixels of the line: the label of a neighbour, moved by the map server to the left
+# of the neighbour or below it, can end next to a dot whose own label is not drawn, and would name it with the
+# neighbour's station.
+ZOOM_LINE_CLEARANCE = 2 * LABEL_TOUCH
 # White margin of the crop given to the recognition. The vertical one matters: with 2 pixels every place name of the
 # measured tiles was read correctly, with 5 or 6 pixels the model dropped letters ("Hiterfingen").
 CROP_MARGIN = (4, 2)  # (columns, rows)
@@ -176,6 +205,10 @@ class Dot:
     name: str = ""
     # The chosen municipality whose area holds the dot (its name in the directory). Set by ``settle_names``.
     municipality: str = ""
+    # The rectangle (left, top, right, bottom) of the label line that was read for the dot; () when none was read.
+    label_box: tuple = ()
+    # The raw labels of a dot that two tiles read differently (in memory only, like ``raw_label``); () otherwise.
+    disputed: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -574,6 +607,7 @@ def read_labels(img, dots, reader):
         if bottom - top > MAX_LINE_HEIGHT or right - left > MAX_LINE_WIDTH:
             continue
         crops.append(grey[max(top - margin_y, 0):bottom + margin_y, max(left - margin_x, 0):right + margin_x])
+        dots[index].label_box = (left, top, right, bottom)
         readers.append((dots[index], side))
     if not crops:
         return
@@ -764,9 +798,10 @@ def _borrow_from_neighbours(dots, spare):
     ``spare`` holds (east, north, raw label) of every readable sighting of a dot, in the core or the overlap of a
     tile. The map server places the labels anew for every tile, so a label that is unreadable in one tile is often
     whole in the next one: a dot without a readable label takes the reading of the same dot (within
-    ``SAME_DOT_METRES``) in another tile. When two tiles read the same dot differently, nobody knows which is right:
-    the dot loses its label (no name is better than a guessed one). Still the label of the dot itself, never the label
-    of another dot.
+    ``SAME_DOT_METRES``) in another tile. When two tiles read the same dot differently, one of them is a reading
+    mistake and nobody knows which: the dot loses its label here and is asked for again in a picture of its own
+    (``read_zoomed``), which decides; without an accepted label there it stays without a name. Still the label of the
+    dot itself, never the label of another dot.
     """
     import numpy as np
     from scipy.spatial import cKDTree
@@ -784,6 +819,7 @@ def _borrow_from_neighbours(dots, spare):
                 dot.raw_label = readings.pop()
         elif len(readings) > 1:
             dot.raw_label = ""
+            dot.disputed = tuple(sorted(readings))
             disputed += 1
     return disputed
 
@@ -807,7 +843,184 @@ def _without_doubles(dots):
     return [dots[index] for index in sorted(kept)]
 
 
-def scan_tiles(buildings, *, session, reader, sleep, clock, progress=None, areas=None):
+def _zoomed_picture(dot, side, *, session, reader, sleep, clock, deadline):
+    """One picture of ``side`` metres centred on the dot. Returns (text, dots at the centre, dots in the picture,
+    sightings): the text of the label of the dot at the centre when exactly one dot lies within
+    ``ZOOM_CENTRE_METRES`` of it, else ""; ``sightings`` is (east, north, raw label) of every dot of the picture when
+    it is the last step and shows more than one dot (``_name_together``), else ().
+    One request, with the pause before it and the time limit of the run around it; a failing request (transport,
+    status, type, size, not a picture of the asked size) is a ``ScanFailure`` like for a tile."""
+    sleep(TILE_PAUSE_SECONDS)
+    remaining = deadline - clock()
+    if remaining <= 0:
+        raise ScanFailure(jobs.MAP_TOO_LONG)
+    half = side / 2
+    box = (dot.east - half, dot.north - half, dot.east + half, dot.north + half)
+    timeout = (min(REQUEST_TIMEOUT[0], remaining), min(REQUEST_TIMEOUT[1], remaining))
+    img = fetch_tile(session, box, ZOOM_PX, timeout, seconds=min(REQUEST_SECONDS, remaining))
+    positions = find_dots(img)
+    if len(positions) > MAX_DOTS_PER_TILE:
+        raise ScanFailure(jobs.MAP_ANSWER)
+    found = [Dot(east=0.0, north=0.0, col=col, row=row) for col, row in positions]
+    centre = ZOOM_PX / 2 - 0.5  # the pixel position of the middle of the picture (``_pixel_to_lv95``)
+    reach = ZOOM_CENTRE_METRES * ZOOM_PX / side
+    central = [seen for seen in found if (seen.col - centre) ** 2 + (seen.row - centre) ** 2 <= reach ** 2]
+    text = ""
+    if len(central) == 1:
+        # All dots of the picture take part, so that the dot at the centre gets its own label, not a neighbour's.
+        read_labels(img, found, reader)
+        text = central[0].raw_label
+        if text and _line_is_shared(central[0], found):
+            text = ""  # the line may be the label of the other dot: no label here, the next step shows the dot alone
+    sightings = ()
+    if side == ZOOM_STEPS[-1] and len(found) > 1:
+        if len(central) != 1:
+            read_labels(img, found, reader)
+        sightings = tuple((*_pixel_to_lv95(seen.col, seen.row, box, ZOOM_PX), seen.raw_label) for seen in found)
+    del img
+    if clock() > deadline:
+        raise ScanFailure(jobs.MAP_TOO_LONG)
+    return text, len(central), len(found), sightings
+
+
+def _line_is_shared(dot, found):
+    """Whether another dot of the picture lies within ``ZOOM_LINE_CLEARANCE`` pixels of the label line read for ``dot``.
+
+    ``assign_lines`` gives a line to the nearest dot within ``LABEL_TOUCH``. In a picture of one dot the dot at the
+    centre may have no label of its own while the label of a neighbour (moved by the map server to the left of the
+    neighbour, or below it) ends next to it: that line would name the dot with the neighbour's station.
+    """
+    left, top, right, bottom = dot.label_box
+    for other in found:
+        if other is dot:
+            continue
+        dx = max(left - other.col, other.col - (right - 1), 0)
+        dy = max(top - other.row, other.row - (bottom - 1), 0)
+        if dx * dx + dy * dy <= ZOOM_LINE_CLEARANCE ** 2:
+            return True
+    return False
+
+
+def _name_together(dot, sightings, dots, form):
+    """The last step still shows several dots: dots this close together (the picture is ``ZOOM_STEPS[-1]`` across) are
+    connections at one address and in one transformer circuit (owner decision 2026-12-02), so they take one label.
+
+    Only the label lines that ``read_labels`` assigned to a dot of the picture are read (a line near no dot is not).
+    When they give exactly one accepted label (whole labels with the form of the municipality or the number alone;
+    one line, or several with the same number) and no whole label of another place name, the dot asked for and its
+    partners are named with it; a dot that two tiles read differently only when the number is one of its two readings.
+
+    A partner is a kept dot of the same municipality that lies inside the picture (its own position inside the box of
+    ``ZOOM_STEPS[-1]`` around the dot asked for) at one of the dots found there (within ``SAME_DOT_METRES``), and that
+    has no name and no whole label: a dot that carries a whole label of another place name was read and is left as
+    it is. Returns the dots it dealt with (named or not): none of them is asked for again.
+    """
+    half = ZOOM_STEPS[-1] / 2
+    partners = [
+        other for other in dots
+        if other is not dot and not other.name and other.municipality == dot.municipality
+        and normalise_trafo(other.raw_label) is None
+        and abs(other.east - dot.east) <= half and abs(other.north - dot.north) <= half
+        and any(
+            (other.east - east) ** 2 + (other.north - north) ** 2 <= SAME_DOT_METRES ** 2
+            for east, north, _raw in sightings
+        )
+    ]
+    partners.append(dot)
+    whole = [parts for parts in (normalise_trafo(raw) for _east, _north, raw in sightings if raw) if parts]
+    numbers = {number for _place, number in whole}
+    if len(numbers) == 1 and all(place in ("", form) for place, _number in whole):
+        number = numbers.pop()
+        candidate = f"{form}_TRA{number}"
+        if CLEAN_NAME.fullmatch(candidate) and len(candidate) <= MAX_NAME_LENGTH:
+            for other in partners:
+                if other.disputed and number not in {normalise_trafo(seen)[1] for seen in other.disputed}:
+                    continue
+                other.raw_label, other.name = candidate, candidate
+    return partners
+
+
+def read_zoomed(dots, *, session, reader, sleep, clock, deadline):
+    """Ask the map again for every dot without an accepted label, in pictures of the dot at a larger and larger scale
+    (``ZOOM_STEPS``, ``ZOOM_PX``), and name the dot from them. Returns the number of requests.
+
+    ``dots``: the result of ``settle_names`` (the dots of the chosen municipalities, named where the normal pass read
+    a label). A dot is asked for when its text is no label (nothing read, cut, printed over, below the confidence
+    floor, or two tiles read it differently: the close picture then decides) and its municipality has a form on the
+    map (learned from the normal pass; without one nothing could be checked).
+
+    The ladder of one dot, step by step closer:
+
+    * exactly one dot within ``ZOOM_CENTRE_METRES`` of the centre and its label is accepted (a whole label with the
+      form of the municipality or the number alone, read above the confidence floor: the rules of every label; and
+      no other dot of the picture next to that label line, ``_line_is_shared``): the dot is named, the ladder ends.
+      The first accepted label counts. For a dot that two tiles read differently it must be one of those two
+      readings (``Dot.disputed``); a third number leaves the dot without a name and ends the ladder.
+    * no dot at the centre of a valid picture: the dot stays without a name, the ladder ends (the map does not show
+      the dot where the tiles did).
+    * the dot is alone in the picture and its label is still not accepted: a closer picture cannot show more, the
+      dot stays without a name, the ladder ends.
+    * otherwise (several dots at the centre, or other dots in the picture and no accepted label): the next step,
+      until the last one.
+    * the last step still shows several dots and gave no name by the rules above: the dots are at one address and
+      take one label together (``_name_together``). Only there the rule of the one dot at the centre and the rule of
+      the line next to another dot give way.
+
+    Every request is a ``fetch_tile`` with all its checks, at least ``TILE_PAUSE_SECONDS`` after the one before and
+    within the time limit of the run. A request that fails (transport, status, type, size) fails the scan like a
+    failing tile: the server does not answer as expected, and nothing is stored (the stored rows stay). At most
+    ``MAX_ZOOM_REQUESTS`` requests in all; the dots beyond stay without a name. One log line with numbers only.
+    """
+    forms = {}
+    for dot in dots:
+        if dot.name:
+            forms.setdefault(dot.municipality, dot.name.rsplit("_TRA", 1)[0])
+    wanted = [dot for dot in dots if normalise_trafo(dot.raw_label) is None and dot.municipality in forms]
+    if not wanted or reader is None:
+        return 0
+    requests_made = named = asked = groups = 0
+    settled = set()  # the dots asked for, and those dealt with in the picture of a partner (by identity)
+    for dot in wanted:
+        if id(dot) in settled:
+            continue
+        if requests_made >= MAX_ZOOM_REQUESTS:
+            break
+        asked += 1
+        settled.add(id(dot))
+        for side in ZOOM_STEPS:
+            if requests_made >= MAX_ZOOM_REQUESTS:
+                break
+            requests_made += 1
+            text, central, visible, sightings = _zoomed_picture(
+                dot, side, session=session, reader=reader, sleep=sleep, clock=clock, deadline=deadline,
+            )
+            if central == 0:
+                break
+            parts = normalise_trafo(text) if central == 1 else None
+            if parts and parts[0] in ("", forms[dot.municipality]):
+                if dot.disputed and parts[1] not in {normalise_trafo(seen)[1] for seen in dot.disputed}:
+                    break  # neither of the two readings of the tiles: three views, three numbers
+                candidate = f"{forms[dot.municipality]}_TRA{parts[1]}"
+                if CLEAN_NAME.fullmatch(candidate) and len(candidate) <= MAX_NAME_LENGTH:
+                    dot.raw_label, dot.name = text, candidate
+                    named += 1
+                    break
+            if central == 1 and visible == 1:
+                break
+            if sightings:
+                partners = _name_together(dot, sightings, dots, forms[dot.municipality])
+                settled.update(id(other) for other in partners)
+                groups += 1
+                named += sum(1 for other in partners if other.name)
+    logger.info(
+        "Transformer scan: %d dots without a readable label, %d asked for again at a larger scale with %d requests, "
+        "%d named by it, %d groups of dots at one place read together, %d not asked for (request limit).",
+        len(wanted), asked, requests_made, named, groups, sum(1 for dot in wanted if id(dot) not in settled),
+    )
+    return requests_made
+
+
+def scan_tiles(buildings, *, session, reader, sleep, clock, progress=None, areas=None, deadline=None):
     """Request the tiles that contain the buildings, one at a time, and return (dots, tile count).
 
     The dots carry the raw text of their label; ``settle_names`` builds the names. Refused before the first request when the buildings need more than ``MAX_TILES_PER_RUN`` tiles. The pause and the
@@ -817,7 +1030,8 @@ def scan_tiles(buildings, *, session, reader, sleep, clock, progress=None, areas
     cells = occupied_cells(buildings, origin, areas)
     if len(cells) > MAX_TILES_PER_RUN:
         raise ScanFailure(jobs.MAP_TOO_MANY_TILES)
-    deadline = clock() + MAX_SCAN_SECONDS
+    if deadline is None:
+        deadline = clock() + MAX_SCAN_SECONDS
     fetch_px = FETCH_PX
     # The buildings of each tile core, per municipality: the progress counts them when their tile is done (D-122).
     per_cell = {}
@@ -961,10 +1175,16 @@ def run_scan(claim_token, *, progress=None, session=None, reader=None, sleep=tim
     session = session or make_session()
     areas = load_areas(municipalities, session=session, sleep=sleep)
     require_buildings_inside(buildings, areas)
+    # One time limit for the tiles and the pictures of single dots.
+    deadline = clock() + MAX_SCAN_SECONDS
     dots, tiles = scan_tiles(
         buildings, session=session, reader=reader, sleep=sleep, clock=clock, progress=progress, areas=areas,
+        deadline=deadline,
     )
+    # The form of each municipality is learned from the normal pass; the dots it left without a label are then asked
+    # for again, and only after that the guards judge the result.
     dots = settle_names(dots, areas, buildings)
+    read_zoomed(dots, session=session, reader=reader, sleep=sleep, clock=clock, deadline=deadline)
     require_labels_read(buildings, dots)
     stations = match_stations(buildings, dots)
     if progress is not None:
