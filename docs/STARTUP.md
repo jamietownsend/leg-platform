@@ -317,10 +317,12 @@ Test database:
   Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.CommandLine -match 'manage\.py"?\s+test\b' } | Select-Object ProcessId, CommandLine
   ```
 
-  It must print nothing (each run appears twice, parent and child). If it lists a process, wait for it, or stop it only if you started it yourself (hung, superseded or no longer needed; the next run recreates the test database); never stop a run someone else started. `scripts/test.ps1` also holds a machine-wide named mutex (`Global\LegPlatformTestRun`) but does not see a run started by hand or on another machine (D-072).
+  macOS and Linux: `ps -ww -A -o pid= -o args= | grep -E 'manage\.py"?[[:space:]]+test([[:space:]]|$)'`.
+
+  It must print nothing (on Windows each run appears twice, parent and child). If it lists a process, wait for it, or stop it only if you started it yourself (hung, superseded or no longer needed; the next run recreates the test database); never stop a run someone else started. The runner does this check itself and holds two OS file locks for the whole run (D-046): `leg-platform-test-run.lock` in `/tmp` (macOS, Linux) or the user's temporary folder (Windows), and the same name in the Git directory of the clone (shared by its worktrees and by every container that mounts the repository). It does not see a run started by hand with another command line, a run on another machine, or a run in a container that does not mount the same repository (D-072). Another local user can block every run by holding the machine lock (exit code 3, D-046).
 * Exit codes: 0 passed; 1 a test or check failed; 2 wrong usage or missing virtual environment; 3 another run is active.
 
-Scenario runner (D-071): test the area a change touches, not the whole suite. `scripts/test_areas.py` maps source paths to test labels; `scripts/test.ps1` runs `manage.py test` like CI (`--noinput`, deprecation warnings as errors). Area table and core files: `docs/CODEMAP.md`, section 9.
+Scenario runner (D-071): test the area a change touches, not the whole suite. `scripts/test_areas.py` maps source paths to test labels; `scripts/test.py` runs `manage.py test` like CI (`--noinput`, deprecation warnings as errors). It runs on Windows, macOS and Linux and needs only the standard library (any Python 3 can start it; checked with 3.14 and 3.15); `scripts/test.ps1` is a Windows wrapper with the same options and exit codes. Area table and core files: `docs/CODEMAP.md`, section 9.
 
 ```powershell
 .\scripts\test.ps1 -List                              # the areas and the core files
@@ -332,11 +334,21 @@ Scenario runner (D-071): test the area a change touches, not the whole suite. `s
 .\scripts\test.ps1 -Full -Durations 50                # the whole suite, with the 50 slowest tests
 ```
 
+The same on macOS and Linux (the PowerShell spellings work as well, in any letter case; `python scripts/test.py --help`):
+
+```sh
+python3 scripts/test.py --list
+python3 scripts/test.py --changed                     # or: -Changed
+python3 scripts/test.py --area registration,mail --timing
+python3 scripts/test.py --full --durations 50
+```
+
+* Interpreter of the tests: `.venv/bin/python` (macOS, Linux) or `.venv\Scripts\python.exe` (Windows); missing: exit code 2. A setup without `.venv` (for example the container of section 13.1) names its interpreter in `LEG_TEST_PYTHON`, which then takes precedence.
 * A **core file** (settings, test settings, `leg_platform/environment.py`, urls, middleware, the user model, the authentication backend, `manage.py`, dependencies, shared test helpers), a file that **no area maps**, or a test module whose name is not a plain dotted module name selects the **full suite** (D-072). A migration selects `migrations` (fresh test database, also `makemigrations --check --dry-run`). A documentation or agent file selects only `docs`. `.github/workflows/` selects `packaging`.
 * `leg_platform/tests/test_areas.py` fails when a test module or repository file is mapped to no area: add new files to `scripts/test_areas.py`.
 * **Full suite** (`-Full`, prints `Ran N tests` and `OK`): for a core change (the runner decides), before a deployment gate, in CI, and by the team lead at most once per commit block. Agents start it only when the main session orders it. A report names the area or labels and the number of tests; never present a scoped run as a full run.
 * `-KeepDb` (`--keepdb`): reuses `test_leg_platform`; local opt-in. The runner ignores it, with a warning, when the plan needs a fresh database.
-* `-Parallel N` (`--parallel`): **does not work with the local application account** (MariaDB error 1044; `docs/INSTALLATION.md`, "Database privileges"). Do not widen the privileges.
+* `-Parallel N` (`--parallel`): **does not work with this project.** With the local application account the clones of the test database cannot be created (MariaDB error 1044; `docs/INSTALLATION.md`, "Database privileges"; do not widen the privileges). Independently of the account, the test database of the address directory (a SQLite file, `TEST` `NAME` in `leg_platform/test_settings.py`) is not cloned per worker: the workers fail with "no such table: addresses_directory" (observed 2026-12-07).
 * A tool call that cannot wait: start the run with `Start-Process` like the server in section 6 (output to files in `$HOME\.leg-platform-dev\`; the runner writes to standard error) and poll the log.
 * The test settings use the MD5 password hasher. One module without the script: `manage.py test <label> --settings=leg_platform.test_settings --noinput` (same one-run rule). `manage.py test --exclude-tag mariadb ...` needs no MariaDB.
 * Other checks (need MariaDB): `manage.py check --fail-level WARNING`; `manage.py makemigrations --check --dry-run` (must report "No changes detected").
@@ -368,6 +380,61 @@ Remove-Item $tmp
 
 After a change to the `.po` file run `.\.venv\Scripts\python manage.py compilemessages --ignore=.venv` (without it the command also compiles the catalogues of the installed packages), then repeat the check.
 
+### 13.1 Tests on macOS and Linux
+
+The local setup of `docs/INSTALLATION.md` is for Windows. On macOS and Linux the tests run with `scripts/test.py`; MariaDB and, where needed, Python run in Docker. Same rules as above: local throw-away data only, one test run at a time, never print a secret.
+
+Native install (macOS, Linux): Python 3.12 to 3.14 with `python3 -m venv .venv` and `.venv/bin/python -m pip install --upgrade -e .`, MariaDB 12.3 with the databases and the account of `docs/INSTALLATION.md` ("Database privileges"). `mysqlclient` is built from source there (PyPI offers wheels only for Windows; https://pypi.org/project/mysqlclient/, 2.3.2, checked 2026-12-07) and needs the MariaDB (or MySQL) client library and `pkg-config`. Known obstacles on an Intel Mac (2026-12): the Homebrew formula `mariadb@12.3` could not be installed (its dependency `openjdk` is only offered for arm64 there), and `cbor2` (needed by `webauthn`) has no wheel for macOS on Intel and needs a Rust compiler to build.
+
+Docker route (macOS, Linux): MariaDB and the tests in containers on one user network; no port is published to the host. Placeholders: `<repository>` is the absolute path of the clone, `<secret folder>` a folder outside the repository that only you can read (mode 0700). The application password comes from a password store (for example the macOS Keychain) into an environment variable of the one command (a prefix, never `export`), never into a file of the repository or the shell history.
+
+1. MariaDB 12.3 (the data stays in the volume `leg-mariadb-data`). The root password is passed as a file (`MARIADB_ROOT_PASSWORD_FILE`, read by the entrypoint of the official image; checked in `mariadb:12.3`, `docker-entrypoint.sh`, 2026-12-07), so it does not show in `docker inspect` as `-e MARIADB_ROOT_PASSWORD` would. `MARIADB_RANDOM_ROOT_PASSWORD` is no better here: the entrypoint writes the generated password into the container log.
+
+   ```sh
+   docker network create leg-test
+   (umask 077; <print the root password from your password store> > <secret folder>/mariadb-root-password)
+   docker run -d --name leg-mariadb --network leg-test \
+     -v <secret folder>/mariadb-root-password:/run/secrets/mariadb-root-password:ro \
+     -e MARIADB_ROOT_PASSWORD_FILE=/run/secrets/mariadb-root-password \
+     -v leg-mariadb-data:/var/lib/mysql mariadb:12.3
+   ```
+
+2. The databases and the application account with exactly the rights of `docs/INSTALLATION.md` ("Database privileges"), on `leg_platform` and `test_leg_platform` (`_` escaped in the grant; `'%'` because the tests connect from another container of the network):
+
+   ```sql
+   CREATE DATABASE leg_platform CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci;
+   CREATE USER 'leg_platform'@'%' IDENTIFIED BY '<application password>';
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX ON `leg\_platform`.* TO 'leg_platform'@'%';
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX ON `test\_leg\_platform`.* TO 'leg_platform'@'%';
+   ```
+
+   Run it with `docker exec -i leg-mariadb mariadb -u root -p` (the client asks for the root password) and type or paste the statements.
+
+3. A Python image for the tests (once): `python:3.14` with `default-libmysqlclient-dev`, `gettext` and `git` installed (`apt-get install -y --no-install-recommends ...`) and `git config --system --add safe.directory <repository>` (the clone belongs to another user inside the container).
+
+4. The environment of the project in a volume (once, and after a dependency change). The repository is mounted at the same path as on the host, so that the editable install and the Git directory of a worktree resolve:
+
+   ```sh
+   docker run --rm -v <repository>:<repository> -v leg-venv:/venv -w <repository> <python image> \
+     sh -c 'python -m venv /venv && /venv/bin/python -m pip install --upgrade pip && /venv/bin/python -m pip install --upgrade -e .'
+   ```
+
+5. A test run (`LEG_TEST_PYTHON` names the interpreter of the volume; `DB_HOST` is the name of the MariaDB container). The password exists only in the environment of this one command and of the container, which `--rm` removes at the end (while it runs, `docker inspect` shows it; local throw-away account only):
+
+   ```sh
+   DB_PASSWORD="$(<print the application password from your password store>)" \
+   docker run --rm --network leg-test -v <repository>:<repository> -v leg-venv:/venv:ro -w <repository> \
+     -e PYTHONDONTWRITEBYTECODE=1 -e APP_ENV=local -e DB_NAME=leg_platform -e DB_USER=leg_platform \
+     -e DB_HOST=leg-mariadb -e DB_PORT=3306 -e DB_PASSWORD -e LEG_TEST_PYTHON=/venv/bin/python \
+     -e DJANGO_SECRET_KEY=<a local throw-away value of at least 50 characters> \
+     <python image> /venv/bin/python scripts/test.py -Changed
+   ```
+
+   On native Linux add `--user "$(id -u):$(id -g)"` to the test containers (steps 4 and 5; the venv volume must then be writable for that user in step 4), so that files created in the clone (the lock file in the Git directory) do not belong to root (unverified on native Linux; Docker Desktop for Mac maps the owner itself).
+
+* One run at a time: `docker ps` first. The runner's lock in the Git directory is shared by every container that mounts the same repository (two containers: the second run gets exit code 3; observed on Docker Desktop for Mac, 2026-12-07). A run directly on the host does not share the lock with the containers (Docker Desktop runs them in a virtual machine), and the process check of a container sees only its own processes.
+* Verified (Intel Mac, Docker Desktop, 2026-12-07): this route with `mariadb:12.3` and `python:3.14` (the commands above are written as a template with placeholders), `scripts/test.py` with `-List`, `-Changed`, `-Area`, `-Full` and the lock between two containers. Not verified: Apple Silicon, a native Linux machine, and the native install above.
+
 ## 14. Troubleshooting
 
 | Symptom | Cause | What to do |
@@ -390,3 +457,4 @@ It deletes the Axes failure records, the login IP counters and the request count
 ## 15. Unverified points (open)
 
 * Not run end to end: the address directory migration and seed (section 10), `flush` (section 12), the lockout-clearing snippet (section 14), `--parallel` with a privileged account (section 13).
+* Not run on Windows since the cross-platform runner (2026-12-07): the wrapper `scripts/test.ps1`, the `msvcrt` lock, the `Win32_Process` check through `powershell.exe` and `scripts/local/d106-browser-fixture.ps1` (unit tests with fakes only, section 13).

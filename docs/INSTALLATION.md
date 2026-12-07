@@ -65,7 +65,7 @@ python manage.py import_address_directory
 
 ## Local Development
 
-For Windows development machines (D-027, D-030). Never use these steps or credentials for stage or production. The database is MariaDB (D-002). Chocolatey 2 or later is required.
+For Windows development machines (D-027, D-030). Never use these steps or credentials for stage or production. The database is MariaDB (D-002). Chocolatey 2 or later is required. macOS and Linux (tests with MariaDB in Docker): `docs/STARTUP.md`, section 13.1.
 
 ### Step 1: Remove the old MySQL installation
 
@@ -268,7 +268,7 @@ The application account receives only `SELECT, INSERT, UPDATE, DELETE, CREATE, D
 * Locally also on `test_leg_platform` (Django creates and drops the test database as the configured user).
 * `_` is a wildcard in database-level grants. The script escapes it (`leg\_platform`) and checks the stored names.
 * Create every database of an instance with `CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci` (D-030, D-031), e.g. `CREATE DATABASE leg_platform CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci;` (the setup script does this locally). Identifier columns (normalised email, tokens, customer number) use `utf8mb4_bin` per column (D-031).
-* `manage.py test --parallel` is not supported with this account (MariaDB error 1044, D-071). Do not widen the grants for it.
+* `manage.py test --parallel` is not supported with this account (MariaDB error 1044, D-071). Do not widen the grants for it; it also fails for the address directory test database (`docs/STARTUP.md`, section 13).
 
 Stage and production: the same privileges only on the instance's own database, no test database, no global privileges, for an account that can connect only from the application host. `DROP` on the database level also allows dropping the whole database. A split into a migration account and a runtime account (`SELECT`, `INSERT`, `UPDATE`, `DELETE` only) is decided with the hosting (D-008).
 
