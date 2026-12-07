@@ -84,7 +84,7 @@ States and rules: `docs/PROJECT.md`, "Account States" and "Account Lifecycle" (D
 | ----- | ------- | ------- | ------------ | --------- |
 | `console` | allowed (default) | refused | refused | Console or test output only (security links would end up in server logs). |
 | `graph` | refused | allowed | allowed | Sent via Graph without restriction (on stage: real emails to real addresses, D-070). |
-| `smtp` | allowed | allowed | allowed | Sent by SMTP without restriction (implicit TLS or STARTTLS, verified certificate; D-143). |
+| `smtp` | refused | allowed | allowed | Sent by SMTP without restriction (implicit TLS or STARTTLS, verified certificate; D-143). |
 
 * Outside `APP_ENV=local`, `EMAIL_MODE` has no default and must be set; "refused" means the application refuses to start. A missing or unknown `APP_ENV` prevents the start. `leg_platform/environment.py` has no rule distinguishing stage from production (`docs/SECURITY.md`, sections 3, 8, 11).
 * Links in emails are built from the canonical base URL of the instance configuration, never from the request. `ALLOWED_HOSTS` lists only the application's host names (D-025). Automatic emails do not invite a reply (D-038; sender default `noreply@<host>`; rules: `docs/SECURITY.md`, sections 3 and 8).

@@ -34,6 +34,7 @@ from django.utils import timezone, translation
 from leg_platform.accounts.digests import keyed_digest
 from leg_platform.accounts.models import RateLimitBucket, RateLimitEvent, SecurityEvent
 from leg_platform.accounts.rate_limits import RATE_LIMIT_PURPOSE
+from leg_platform.accounts.tests.helpers import without_tokens
 from leg_platform.addresses import importer, jobs, plants, status, storage
 from leg_platform.addresses.jobs import request_import
 from leg_platform.addresses.keys import fold, key, prefix_range
@@ -2470,7 +2471,7 @@ class PlantBlockAdminTests(TestCase):
         for text in ("Data imports", "PV plants", "341’981", "8’299", "Up to date"):
             self.assertContains(response, text)
         for forbidden in ("BFE", "Federal Office of Energy", "Open Use"):
-            self.assertNotContains(response, forbidden)
+            self.assertNotIn(forbidden, without_tokens(response))
         self.assertContains(response, '<tr data-figure="rejected">')
 
     def test_the_row_has_the_german_texts_and_no_provider_name(self):

@@ -86,11 +86,12 @@ LOCAL_INSTANCE_BASE_URL = "http://127.0.0.1:8000"
 _TRUE_VALUES = ("true",)
 _FALSE_VALUES = ("false",)
 
-# Delivery modes per APP_ENV (D-028, D-070, D-116, D-143): local allows console output (the default) and SMTP; stage
-# and production allow Microsoft Graph or SMTP delivery, never the console, so security links never reach console or
-# server logs, and stage behaves exactly like production.
+# Delivery modes per APP_ENV (D-028, D-070, D-116, D-143): local allows console output only, never real delivery,
+# because the local database can hold stage data of real persons; stage and production allow Microsoft Graph or SMTP
+# delivery, never the console, so security links never reach console or server logs, and stage behaves exactly like
+# production.
 ALLOWED_EMAIL_MODES = {
-    APP_ENV_LOCAL: (EMAIL_MODE_CONSOLE, EMAIL_MODE_SMTP),
+    APP_ENV_LOCAL: (EMAIL_MODE_CONSOLE,),
     APP_ENV_STAGE: (EMAIL_MODE_GRAPH, EMAIL_MODE_SMTP),
     APP_ENV_PRODUCTION: (EMAIL_MODE_GRAPH, EMAIL_MODE_SMTP),
 }

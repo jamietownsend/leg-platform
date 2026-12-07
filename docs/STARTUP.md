@@ -60,7 +60,7 @@ Configuration comes only from environment variables (`leg_platform/settings.py`,
 | --- | --- | --- |
 | `APP_ENV` | user variable (setup script) | `local`. Required. |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DJANGO_SECRET_KEY` | user variables (setup script) | Local MariaDB, its application account, the local secret key. |
-| `EMAIL_MODE` | not set; default `console` | Emails go to the standard output of the mail worker (section 6). `smtp` sends them to an SMTP server with `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` (D-143, `.env.example`); real mail to every address typed, so use only own test addresses. Local SMTP credentials are never those of stage or production (D-020); set `EMAIL_SMTP_PASSWORD` per session with masked input (`$env:EMAIL_SMTP_PASSWORD = Read-Host -MaskInput`), not as a permanent user variable. `graph` is refused locally (D-116). |
+| `EMAIL_MODE` | not set; default `console` | Emails go to the standard output of the mail worker (section 6). `graph` and `smtp` are refused locally: no real delivery, because the local database can hold stage data of real persons (D-116, D-143). |
 | `DJANGO_ALLOWED_HOSTS` | per process, start block (section 6) | `127.0.0.1,localhost`. Not a permanent user variable. |
 | `INSTANCE_BASE_URL` | per process for passkey work | Canonical origin for email links and WebAuthn. `http://localhost:<port>` for server, worker and browser alike. |
 | `INSTANCE_NAME`, `INSTANCE_WEBSITE_URL`, `INSTANCE_STATIC_DIRECTORY`, `INSTANCE_LOGO_LIGHT`, `INSTANCE_LOGO_DARK` | per process, start block (section 6) | **Fallback** for "Portal-Einstellungen" (D-056, D-073). Logos: `$HOME\.leg-platform-dev\instance-static\instance\LEG-Ittigen_pos_rgb.svg` and `LEG-Ittigen_neg_sw.svg` (copied from `LEG-Design-Vorgaben\logo\`). Without them the pages show the name as text. |
@@ -100,7 +100,7 @@ The second command creates the tables of the address directory (own SQLite file,
 
 ## 6. Start the development server and the mail worker
 
-Registration, password reset and email change **only queue** an email (D-038); the mail worker sends it. Without the worker nothing is sent (check `worker.err.log` and `worker.out.log`). With `EMAIL_MODE=console` the email goes to the **standard output of the worker**; with `EMAIL_MODE=smtp` to the SMTP server (D-143).
+Registration, password reset and email change **only queue** an email (D-038); the mail worker sends it. Without the worker nothing is sent (check `worker.err.log` and `worker.out.log`). The email goes to the **standard output of the worker** (`EMAIL_MODE=console`).
 
 One block starts both. It refuses to start if port 8000 is taken (it kills nothing), writes logs and process IDs to `$HOME\.leg-platform-dev\`. One-time logo copy: `New-Item -ItemType Directory -Force "$HOME\.leg-platform-dev\instance-static\instance"; Copy-Item <path of LEG-Design-Vorgaben>\logo\*.svg "$HOME\.leg-platform-dev\instance-static\instance"`:
 

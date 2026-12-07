@@ -118,7 +118,7 @@ py -3.13 -m venv .venv        # any Python from 3.12 to 3.14
 
 Checks, tests, development server, test accounts, address directory seed: `docs/STARTUP.md` (`check` and `makemigrations` need the running MariaDB).
 
-Email: locally emails go to the console (`EMAIL_MODE=console`, the default) or to an SMTP server (`EMAIL_MODE=smtp`, D-143; variables below and in `.env.example`); Graph is refused locally (D-116).
+Email: locally emails go to the console only (`EMAIL_MODE=console`, the default); Graph and SMTP are refused locally (D-116, D-143).
 
 ### Instance Configuration
 
@@ -138,10 +138,11 @@ Email delivery (D-038):
 
 ### SMTP sender (alternative to Microsoft Graph)
 
-D-143. With `EMAIL_MODE=smtp` the instance sends through an SMTP server instead of Microsoft Graph, in every environment. The connection values are environment variables, stored like the database password (`.env.example`; on a server in `/etc/leg-platform/app.env`, `docs/DEPLOYMENT.md` section 5.3): `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY` (`ssl` or `starttls`, nothing else), `EMAIL_SMTP_PORT` (optional, any port from 1 to 65535; default 465 with `ssl`, 587 with `starttls`), `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` (secret; user name and password ASCII only). The sender address is set in the chapter "Email" of the administration as for Graph; the SMTP account must be allowed to send as it. In this mode the chapter shows only the sender, the contact address and the link to the email texts, with a note that the SMTP access is set in the environment file (it shows no SMTP value); the Microsoft Graph fields and the certificate upload are hidden and not accepted. The test send of the chapter "Email" uses SMTP in this mode. The start page item "Sending of emails (SMTP)" is ready as soon as the sender is set.
+D-143. With `EMAIL_MODE=smtp` the instance sends through an SMTP server instead of Microsoft Graph (stage and production; each instance uses exactly one of the two, set in its environment file). The connection values are environment variables, stored like the database password (`.env.example`; on a server in `/etc/leg-platform/app.env`, `docs/DEPLOYMENT.md` section 5.3): `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY` (`ssl` or `starttls`, nothing else), `EMAIL_SMTP_PORT` (optional, any port from 1 to 65535; default 465 with `ssl`, 587 with `starttls`), `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` (secret; user name and password ASCII only). The sender address is set in the chapter "Email" of the administration as for Graph; the SMTP account must be allowed to send as it. In this mode the chapter shows only the sender, the contact address and the link to the email texts, with a note that the SMTP access is set in the environment file (it shows no SMTP value); the Microsoft Graph fields and the certificate upload are hidden and not accepted. The test send of the chapter "Email" uses SMTP in this mode. The start page item "Sending of emails (SMTP)" is ready as soon as the sender is set.
 
 * **Required, one of (D-143):** (a) a submission-only credential without mailbox or IMAP access, or (b) a verified statement or test that the provider keeps no copy of submitted mail in the Sent folder, or a server-side rule that deletes such copies permanently at once (not to the Trash or Deleted Items folder, where the link would stay readable); the operator verifies the rule with a test send. Reason: SMTP cannot switch off the sent copy (Graph sends with `saveToSentItems` false); whoever can read the mailbox could start a password reset and read the live link, which takes over every account without a second factor. Record which option was chosen and how it was verified (README gate 1).
 * Use a dedicated mailbox for the portal with an app password of the provider, never a personal mailbox: the password in the environment can send (and often read) mail of that mailbox.
+* **Sender mailbox, binding for SMTP and Graph (D-143):** the sender mailbox is never the contact mailbox, and either no person reads it or a server-side rule deletes bounce messages permanently at once (not to the Trash or Deleted Items folder). Reason: a bounce carries the whole message back to the sender, including a live password-reset link.
 * The sender domain's SPF, DKIM and DMARC must allow the SMTP provider. Switch off automatic replies of the sender mailbox.
 * The server's certificate must be valid for `EMAIL_SMTP_HOST` (it is checked; there is no option to switch the check off).
 * Switching from Graph to SMTP keeps the stored Graph values (tenant ID, client ID, certificate, encrypted private key), so a switch back works without a new upload; the chapter offers no way to delete them in SMTP mode. When leaving Graph for good, remove the certificate from the app registration in Microsoft Entra ID (or delete the app registration), so that the stored key is of no use.
@@ -164,7 +165,7 @@ D-006. The operator does these steps in Microsoft Entra ID and Exchange Online. 
 5. In Microsoft Entra ID, remove the unscoped `Mail.Send` permission (otherwise it adds up to access to all mailboxes).
 6. Switch off automatic replies of the sender mailbox: `Set-MailboxAutoReplyConfiguration -Identity <sender address> -AutoReplyState Disabled`.
 
-The sender address receives replies and bounces; protect its mailbox. It must be the mailbox of step 3.
+The sender address receives replies and bounces; the rule for the sender mailbox of "SMTP sender" applies (D-143). It must be the mailbox of step 3.
 
 Upload size (D-048): certificate and private key are files of at most 16 KiB each, checked only after the whole request has been received. The web server or reverse proxy must limit the request body size (value open, D-048). The portal settings page (two logos) is limited to 3 MiB by `leg_platform/middleware.py`; the proxy limit must not be lower for that page.
 

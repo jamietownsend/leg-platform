@@ -15,7 +15,7 @@ from django.test import TestCase, tag
 from django.urls import reverse
 from django.utils import timezone
 
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, without_tokens
 from leg_platform.community import history
 from leg_platform.community.history import HistoryEvent
 from leg_platform.community.models import Direction, GridOperator, Leg
@@ -103,7 +103,7 @@ class LegPageTests(TestCase):
         self.assertContains(page, "LEG Neuland")
         # The remark is not in the list; the buttons "Print" (D-082) and "Create LEG" are in the head.
         for text in ("Pilot Ittigen Nord", "Nur Verbraucher", "knapp"):
-            self.assertNotContains(page, text)
+            self.assertNotIn(text, without_tokens(page))
         self.assertContains(page, ">Drucken</a>")
         self.assertContains(page, "LEG anlegen")
         # The name is plain text, the icon at the right is the link to the page; the columns have their handle.
@@ -170,7 +170,7 @@ class LegPageTests(TestCase):
             "keine Person", "eigenes", "Grün: schon im eigenen LEG.", "Information: Rabattstufe",
         ):
             self.assertContains(page, text)
-        self.assertNotContains(page, "BKW")
+        self.assertNotIn("BKW", without_tokens(page))
         self.assertNotContains(page, "LEG löschen")  # it has a history
         self.assertNotContains(page, "Ausreichend")
         # Every row can change its LEG through the shared dialog, and comes back to this page.

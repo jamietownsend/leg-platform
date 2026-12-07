@@ -393,7 +393,7 @@ AREAS: dict[str, Area] = {
         tests=("leg_platform.datahub.tests", A + "test_admin_exposure", C + "test_admin_raw_tables"),
     ),
     "mail": Area(
-        "Outgoing email: the mail queue, request limits, texts, greeting, Graph sender, the local SMTP delivery "
+        "Outgoing email: the mail queue, request limits, texts, greeting, Graph sender, the SMTP delivery "
         "(D-143) and the scheduled cleanup tasks.",
         paths=(
             "leg_platform/mail.py", "leg_platform/smtp_mail.py", "leg_platform/accounts/mail_queue.py",

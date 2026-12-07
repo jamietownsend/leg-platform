@@ -20,7 +20,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from leg_platform.accounts.models import MailJob
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, without_tokens
 from leg_platform.community import (
     application_notices,
     application_staff,
@@ -417,7 +417,7 @@ class ApplicationPageTests(ProcessBase):
         application = self.submitted(self.anna)
         response = self.login(self.plain).get(self.url(application))
         self.assertEqual(response.status_code, 404)
-        self.assertNotContains(response, "Anna", status_code=404)
+        self.assertNotIn("Anna", without_tokens(response))
 
     def test_the_cards_count_on_without_a_gap_when_there_is_no_bank_connection_step(self):
         from leg_platform.management.process_views import ApplicationDetailView

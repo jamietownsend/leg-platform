@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from leg_platform.accounts import rate_limits
 from leg_platform.accounts.models import MailJob, PendingEmailChange, SecurityEvent, VerificationToken
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, run_mail_queue
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, run_mail_queue, without_tokens
 from leg_platform.accounts.tests.legacy_invitation import invite_legacy_person
 from leg_platform.community import history, persons
 from leg_platform.community.models import HistoryEntry, PersonRecord
@@ -439,7 +439,7 @@ class PersonDataPageTests(TestCase):
                     if expected == 302:
                         self.assertIn("/login/", response["Location"])
                     else:
-                        self.assertNotContains(response, "Anna", status_code=404)
+                        self.assertNotIn("Anna", without_tokens(response))
         self.assertEqual((User.objects.count(), HistoryEntry.objects.count(), MailJob.objects.count(), PersonRecord.objects.count()), before)
         self.anna.refresh_from_db()
         self.assertEqual(self.anna.first_name, "Anna")

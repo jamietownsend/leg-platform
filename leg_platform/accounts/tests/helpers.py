@@ -17,6 +17,19 @@ from django_otp.oath import TOTP
 from leg_platform.accounts import bot_check, rate_limits
 from leg_platform.accounts.models import AuthenticatorDevice, GraphConfiguration, User
 
+# The values of the CSRF tokens of a page: the hidden form field and the attribute data-csrf of the management lists.
+_CSRF_TOKEN_VALUES = re.compile(r'(name="csrfmiddlewaretoken" value|data-csrf)="[^"]*"')
+
+
+def without_tokens(page):
+    """The text of a page (a response or a string) without the values of its CSRF tokens.
+
+    A token is a new random string of letters and digits on each request, so a check that a short text such as "BKW"
+    is absent from a whole page fails now and then. Every negative check of a short text on a page uses this text."""
+    text = page if isinstance(page, str) else page.content.decode()
+    return _CSRF_TOKEN_VALUES.sub(r'\1=""', text)
+
+
 def instance_mail_addresses(**values):
     """Decorator for a test class or a test method: the E-Mail chapter holds these values (``sender_address``,
     ``contact_address``) during the test. The row is written before each test; the transaction of the test rolls it

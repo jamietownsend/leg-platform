@@ -562,7 +562,7 @@ class ProcessCheckTests(SimpleTestCase):
         ):
             with self.subTest(windows=windows, kwargs=kwargs):
                 found, err = self.find(windows, **kwargs)
-                self.assertEqual(found, ([], 0))
+                self.assertEqual(found, (None, 0))
                 self.assertIn("process list could not be read", err)
 
 
@@ -580,23 +580,67 @@ class WrapperTests(SimpleTestCase):
         self.assertIn("'test.py'", text)
         self.assertIn("exit $LASTEXITCODE", text)
         self.assertIn("LEG_TEST_PYTHON", text)
+        self.assertIn("IsPathRooted", text)  # A bare name is never looked up on PATH.
         self.assertNotIn("Mutex", text)
 
 
-class BrowserFixtureGuardTests(SimpleTestCase):
-    """``scripts/local/d106_browser_fixture.py`` refuses to start while a test run is active."""
+class BrowserFixtureGuardTests(RunnerTestCase):
+    """``scripts/local/d106_browser_fixture.py`` refuses to start while a test run may be active.
 
-    def test_the_fixture_refuses_with_exit_code_3_and_starts_nothing(self):
-        # This module runs inside a test run: its runner holds the real locks, or (started by
-        # hand) its ``manage.py test`` process is visible. Either way the fixture must refuse.
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        state = Path(directory.name) / "state"
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "local" / "d106_browser_fixture.py"),
-             "--state-directory", str(state), "--port", "8011"],
-            cwd=ROOT, capture_output=True, text=True, timeout=120, check=False,
+    The fixture drops and recreates ``test_leg_platform``, so no test here may start it: ``main`` is
+    replaced by a stand-in that fails the test when called, and the locks are the test's own files.
+    """
+
+    def setUp(self):
+        self.real_find = runner.find_test_processes  # Before RunnerTestCase replaces it.
+        super().setUp()
+        spec = importlib.util.spec_from_file_location(
+            "leg_browser_fixture", ROOT / "scripts" / "local" / "d106_browser_fixture.py"
         )
-        self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertIn("No fixture was started.", result.stderr)
-        self.assertFalse(state.exists())
+        self.fixture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.fixture)
+        patcher = patch.object(self.fixture, "main", side_effect=AssertionError("the fixture was started"))
+        self.main = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_fixture(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = self.fixture.run(runner)
+        self.main.assert_not_called()
+        return code, err.getvalue()
+
+    def test_an_unreadable_process_list_refuses_with_exit_code_3(self):
+        # Fail closed: without the process list a test run started by hand cannot be ruled out.
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                with (
+                    patch.object(runner, "_posix_processes", return_value=None),
+                    patch.object(runner, "_windows_processes", return_value=None),
+                    patch.object(runner, "find_test_processes", side_effect=lambda: self.real_find(windows=windows)),
+                ):
+                    code, err = self.run_fixture()
+                self.assertEqual(code, 3, err)
+                self.assertIn("process list could not be read", err)
+                self.assertIn("No fixture was started.", err)
+
+    def test_a_visible_test_process_refuses_with_exit_code_3(self):
+        with patch.object(runner, "find_test_processes", return_value=([4242], 0)):
+            code, err = self.run_fixture()
+        self.assertEqual(code, 3, err)
+        self.assertIn("Another test run is active (process 4242)", err)
+
+    def test_a_held_lock_refuses_with_exit_code_3(self):
+        with runner.held_locks(self.locks[:1]):
+            code, err = self.run_fixture()
+        self.assertEqual(code, 3, err)
+        self.assertIn("Another test run of this script is active", err)
+
+    def test_the_runner_itself_only_warns_when_the_process_list_is_unreadable(self):
+        # The locks alone protect a normal test run; only the fixture fails closed.
+        with patch.object(runner, "find_test_processes", return_value=(None, 0)):
+            with runner.exclusive_run():
+                pass
+            with self.assertRaises(runner.RunRefused):
+                with runner.exclusive_run(require_process_list=True):
+                    pass

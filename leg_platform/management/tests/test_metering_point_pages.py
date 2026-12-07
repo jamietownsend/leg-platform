@@ -11,7 +11,7 @@ from django.test import TestCase, tag
 from django.urls import reverse
 from django.utils import timezone
 
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, without_tokens
 from leg_platform.community import assignments, history, metering_points, numbers
 from leg_platform.community.history import HistoryEvent
 from leg_platform.community.models import (
@@ -114,7 +114,7 @@ class MeteringPointPageTests(TestCase):
         self.assertNotContains(page, "Als angemeldet setzen")
         self.assertContains(page, ">Drucken</a>")
         # The grid operator is named by its name from the instance, never by a fixed name.
-        self.assertNotContains(page, "BKW")
+        self.assertNotIn("BKW", without_tokens(page))
         # The warning triangle names the problem in text.
         self.assertContains(page, "Dieser Messpunkt ist keiner LEG zugeordnet.")
         # The full number on one line with the direction, never cut or wrapped: the grid operator's block, then blocks of
@@ -175,7 +175,7 @@ class MeteringPointPageTests(TestCase):
             "Erfasst, noch nicht bei Netzbetreiber Beispiel angemeldet.", "TRA21359", shown(2),
         ):
             self.assertIn(text, page)
-        self.assertNotIn("BKW", page)
+        self.assertNotIn("BKW", without_tokens(page))
         # The remarks and the figures are shown.
         registered_page = self.login(self.staff).get(self.detail(self.registered)).content.decode()
         self.assertIn("hidden note", registered_page)
@@ -257,7 +257,7 @@ class MeteringPointPageTests(TestCase):
         notify = self.url("notify", point)
         page = client.get(notify, {"next": LIST})
         self.assertContains(page, "Als bei Netzbetreiber Beispiel angemeldet setzen")
-        self.assertNotContains(page, "BKW")
+        self.assertNotIn("BKW", without_tokens(page))
         self.assertContains(page, f'value="{TODAY.isoformat()}"')  # "Angemeldet am" is today
         self.assertContains(page, f'href="{LIST}"')
         self.assertRedirects(

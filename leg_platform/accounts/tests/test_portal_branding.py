@@ -44,6 +44,7 @@ from leg_platform.accounts.tests.helpers import (
     age_authentication,
     code_for,
     create_active_user,
+    without_tokens,
 )
 from leg_platform.accounts.tests.test_logo_images import MINIMAL, make_png, svg
 from leg_platform.branding import colour_problems, load_branding
@@ -1026,7 +1027,7 @@ class AdminFormTests(TestCase):
         self.assertEqual((row.logo_light_type, row.logo_dark_type), ("png", "png"))
         for field in ("logo_light_type", "logo_light_sha256", "logo_dark_type", "logo_dark_sha256", "name"):
             self.assertNotIn("evil", getattr(row, field))
-        self.assertNotContains(self.client.get(SETTINGS_URL), "evil")
+        self.assertNotIn("evil", without_tokens(self.client.get(SETTINGS_URL)))
 
     def test_one_logo_alone_is_refused(self):
         response = self.client.post(SETTINGS_URL, form_data(logo_light_file=upload(PNG)))

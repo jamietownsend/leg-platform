@@ -13,7 +13,7 @@ from django.test import SimpleTestCase, TestCase, tag
 from django.urls import reverse
 from django.utils import timezone, translation
 
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, without_tokens
 from leg_platform.addresses.models import Address, Directory
 from leg_platform.community import history, person_list, persons
 from leg_platform.community.models import Direction, GridOperator, MeteringPoint, PersonRecord, ShareChange
@@ -141,7 +141,7 @@ class PersonPageTests(TestCase):
         # button "Create person" (D-087) is the one on its right.
         for text in ("Anmeldung starten", "mgmt-warning", "Max Inaktiv", "Emil Probe " + "x",
                      "unverified", "Telefonat", "OP-4711", "CH93 0076", "Anteile", "BKW"):
-            self.assertNotContains(page, text)
+            self.assertNotIn(text, without_tokens(page))
         self.assertContains(page, ">Drucken</a>")
         self.assertContains(page, ">Person anlegen</a>")
         content = page.content.decode()
@@ -218,7 +218,7 @@ class PersonPageTests(TestCase):
         ):
             self.assertContains(page, text)
         self.assertNotContains(page, "30 Tage")
-        self.assertNotContains(page, "BKW")
+        self.assertNotIn("BKW", without_tokens(page))
         # No button without an effect and nothing for the customer's own login data. The dialogs of the staff are
         # offered: the four cards of the customer's data and the note (all "Edit", D-087) and the shares ("Add change").
         for text in ("Anmeldung starten", "Person anlegen", "Konto sperren"):

@@ -66,9 +66,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 
-# The same choice as scripts/test.py, which checks it again and uses it for the tests.
+# The same choice as scripts/test.py, which checks it again and uses it for the tests: a relative
+# LEG_TEST_PYTHON is made absolute against the current folder, a bare name is never looked up on PATH.
 if ($env:LEG_TEST_PYTHON) {
-    $Python = $env:LEG_TEST_PYTHON
+    $Python = $env:LEG_TEST_PYTHON.Trim()
+    if (-not [System.IO.Path]::IsPathRooted($Python)) {
+        $Python = Join-Path (Get-Location -PSProvider FileSystem).ProviderPath $Python
+    }
+    if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
+        [Console]::Error.WriteLine("LEG_TEST_PYTHON does not name an interpreter: $($env:LEG_TEST_PYTHON) (docs/STARTUP.md, section 13).")
+        exit 2
+    }
 }
 else {
     $Python = Join-Path $Root '.venv\Scripts\python.exe'

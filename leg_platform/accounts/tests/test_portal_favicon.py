@@ -20,7 +20,7 @@ from leg_platform.accounts.logo_images import (
 )
 from leg_platform.accounts.models import SecurityEvent
 from leg_platform.accounts.portal_settings import LOGO_VERSION_LENGTH, environment_values, portal_values
-from leg_platform.accounts.tests.helpers import create_active_user
+from leg_platform.accounts.tests.helpers import create_active_user, without_tokens
 from leg_platform.accounts.tests.test_logo_images import MINIMAL, make_png, svg
 from leg_platform.accounts.tests.test_portal_branding import (
     DARK_LOGO_URL,
@@ -318,7 +318,7 @@ class AdminFormTests(TestCase):
         self.assertEqual(row.favicon_type, "png")
         for field in ("favicon_type", "favicon_sha256", "name"):
             self.assertNotIn("evil", getattr(row, field))
-        self.assertNotContains(self.client.get(SETTINGS_URL), "evil")
+        self.assertNotIn("evil", without_tokens(self.client.get(SETTINGS_URL)))
 
     def test_a_file_that_is_not_accepted_gives_a_message_and_changes_nothing(self):
         for label, content, name, message in (

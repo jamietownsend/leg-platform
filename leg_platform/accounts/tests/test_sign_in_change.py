@@ -23,6 +23,7 @@ from leg_platform.accounts.tests.helpers import (
     VerifiedClient,
     code_for,
     create_active_user,
+    without_tokens,
 )
 from leg_platform.accounts.tests.test_passkeys import CeremonyFixture
 from leg_platform.accounts.tests.test_second_factor import create_user_with_totp, promote, recovery_codes_of
@@ -123,7 +124,7 @@ class PasskeyCardTests(CeremonyFixture, TestCase):
         self.assertIn(">Passkeys verwalten</a>", card)
         self.assertRegex(card, r'<a class="btn btn-secondary-action" href="[^"]*sign-in-method/">Ändern</a>')
         for text in ("App", "Wiederherstellungscodes", "Weitere Hilfe", "Synchron"):
-            self.assertNotIn(text, card)
+            self.assertNotIn(text, without_tokens(card))
         # The buttons: "Change" in the head, "Manage passkeys" and "Set up another passkey" in the body; none filled.
         self.assertIn(">Weiteren Passkey einrichten</a>", card)
         self.assertEqual(card.count("btn-secondary-action"), 3)
@@ -352,7 +353,7 @@ class ChoiceStepTests(TestCase):
         main = html.split('<div class="wizard">')[1]
 
         for text in ("Google", "Microsoft", "Sicherheit:", "tief", "hoch", "verlässt das Gerät", "nie auf"):
-            self.assertNotIn(text, main)
+            self.assertNotIn(text, without_tokens(main))
         self.assertNotIn("ß", main)
         self.assertIn("Eine Authenticator-App ist eine kostenlose App", main)
         self.assertIn("Ein Passkey ersetzt Ihr Passwort.", main)
@@ -576,7 +577,7 @@ class PathsOfStepThreeTests(TestCase):
         self.assertFalse(AuthenticatorDevice.objects.filter(user=self.code_user).exists())
         self.assertEqual(MailJob.objects.filter(kind=MailJob.Kind.TWO_FACTOR_DISABLED).count(), 1)
         self.assertContains(client.get(PROFILE), "Der Zahlencode ist abgeschaltet.")
-        self.assertNotContains(client.get(PROFILE), "2FA")
+        self.assertNotIn("2FA", without_tokens(client.get(PROFILE)))
         # The other session ended, this one stays.
         self.assertEqual(client.get(PROFILE).status_code, 200)
         self.assertEqual(other.get(PROFILE).status_code, 302)
