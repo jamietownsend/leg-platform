@@ -25,7 +25,7 @@ Then read only what the task needs (sections, not whole documents):
 ## Tasks
 
 * Review the existing test suite.
-* Run the scenario of the area under test, not the full suite: `.\scripts\test.ps1 -Changed` or `-Area <name>` (`-List` shows the areas; `docs/STARTUP.md`, section 13; D-071). Run the full suite (`-Full`) only when the main session orders it, for a core change (the runner then widens the run by itself), before a deployment gate, or for the acceptance of a commit block; never after every small change. Always name the area or labels and the number of tests in the report, and never describe a scoped run as a full run.
+* Run the scenario of the area under test, not the full suite: `.\scripts\test.ps1 -Changed` or `-Area <name>` (macOS, Linux: `python3 scripts/test.py ...` with the same options; `-List` shows the areas; `docs/STARTUP.md`, section 13; D-071). Run the full suite (`-Full`) only when the main session orders it, for a core change (the runner then widens the run by itself), before a deployment gate, or for the acceptance of a commit block; never after every small change. Always name the area or labels and the number of tests in the report, and never describe a scoped run as a full run.
 * Add tests for new functionality.
 * Test successful flows and expected error cases.
 * Check permissions from the perspective of different users.

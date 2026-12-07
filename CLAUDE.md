@@ -37,7 +37,7 @@ Details: `AGENTS.md`, sections 2, 3 and 12.
 
 * Work in small, traceable steps. Check existing files before overwriting them.
 * Prefer established, maintained solutions over custom developments.
-* Run appropriate tests and report actual results. Run the tests of the touched area with `.\scripts\test.ps1 -Changed` or `-Area <name>` (`docs/STARTUP.md`, section 13; D-071). The full suite runs only for core changes, before a deployment gate, in CI and once per commit block by the team lead.
+* Run appropriate tests and report actual results. Run the tests of the touched area with `.\scripts\test.ps1 -Changed` or `-Area <name>` (macOS, Linux: `python3 scripts/test.py -Changed`; `docs/STARTUP.md`, section 13; D-071). The full suite runs only for core changes, before a deployment gate, in CI and once per commit block by the team lead.
 * Keep documentation and implementation in sync.
 * Decide the way to a clear goal yourself and do it in the same change, also maintenance such as dead code and stale documentation (`AGENTS.md`, section 1). Ask before security-critical, data-protection, data-migration and external-service decisions and before irreversible data changes, unless a binding rule exists.
 * Never invent functionality or test results. Name the source or verification step for every decision and statement.

@@ -148,7 +148,7 @@ The role model is D-012 (`docs/DECISIONS.md`).
 * Use the newest compatible release whenever a version is chosen (development environment, installation, recommendations); for components with long-term support tracks the newest release of that track (D-015).
 * Prefer Django's security features.
 * Write tests for new functionality and security-critical cases. Run appropriate tests and available security checks.
-* Run the tests of the touched area (`.\scripts\test.ps1 -Changed` or `-Area <name>`; `docs/STARTUP.md`, section 13; D-071), not the full suite after every change. The full suite is required for core changes (the runner widens the run itself), before a deployment gate, in CI and once per commit block by the main session.
+* Run the tests of the touched area (`.\scripts\test.ps1 -Changed` or `-Area <name>`; on macOS and Linux `python3 scripts/test.py -Changed`; `docs/STARTUP.md`, section 13; D-071), not the full suite after every change. The full suite is required for core changes (the runner widens the run itself), before a deployment gate, in CI and once per commit block by the main session.
 * Document failed or skipped tests.
 * Never present a dummy implementation as a finished security feature.
 * Do not change existing architecture or dependencies unnecessarily. Follow the language rules (section 2).

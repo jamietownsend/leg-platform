@@ -1,10 +1,10 @@
 """Test areas: which tests belong to which part of the source (D-071).
 
-This is the ONE place that maps source paths to test labels. ``scripts/test.ps1`` uses it to run
-only the tests of the area a change touches instead of the whole suite. The test
-``leg_platform/tests/test_areas.py`` keeps the mapping from rotting: every test module belongs to
-an area, every label and path exists and every file of the repository is mapped (or is a core
-file that runs the full suite).
+This is the ONE place that maps source paths to test labels. ``scripts/test.py`` (and its Windows
+wrapper ``scripts/test.ps1``) uses it to run only the tests of the area a change touches instead of
+the whole suite. The test ``leg_platform/tests/test_areas.py`` keeps the mapping from rotting:
+every test module belongs to an area, every label and path exists and every file of the
+repository is mapped (or is a core file that runs the full suite).
 
 Rules of the resolution (``plan``):
 
@@ -150,8 +150,8 @@ AREAS: dict[str, Area] = {
     ),
     "testing": Area(
         "The test infrastructure itself: the areas and the runner.",
-        paths=("scripts/test_areas.py", "scripts/test.ps1"),
-        tests=(T + "test_areas",),
+        paths=("scripts/test_areas.py", "scripts/test.py", "scripts/test.ps1"),
+        tests=(T + "test_areas", T + "test_runner_script"),
     ),
     "local-scripts": Area(
         "The local setup scripts (not covered by Django tests; run "
@@ -671,7 +671,7 @@ def main(argv=None) -> int:
         parser.error("give --area, --changed, --since, --file or --full")
     result = plan(files=files, area_names=names, full=arguments.full)
     result["files"] = len(files)
-    # One string per command (the arguments never contain a space): easy to read in PowerShell.
+    # One string per command (the arguments never contain a space): easy to read in a shell.
     result["checks"] = [" ".join(command) for command in result["checks"]]
     print(json.dumps(result))
     return 0

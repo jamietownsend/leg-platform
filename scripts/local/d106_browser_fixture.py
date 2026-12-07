@@ -1,12 +1,13 @@
 """Disposable local browser data using Django's test DB and live-server infrastructure.
 
-Start only through d106-browser-fixture.ps1 (the D-046 test mutex). No shared
+Holds the D-046 test-run lock of scripts/test.py for its whole run. No shared
 application data is queried or changed. Stop gracefully by creating STOP in the
 state directory. The test database is dropped on normal exit. This is a manual
 browser harness, not an automated test or an acceptance claim.
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import secrets
@@ -206,9 +207,23 @@ def main():
             print("Disposable fixture stopped; test database dropped.", flush=True)
 
 
+def load_test_runner():
+    """scripts/test.py: the lock and the process check of D-046, shared with the test runner."""
+    spec = importlib.util.spec_from_file_location("leg_platform_test_runner", ROOT / "scripts" / "test.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 if __name__ == "__main__":
+    test_runner = load_test_runner()
     try:
-        main()
+        with test_runner.exclusive_run():
+            main()
+    except test_runner.RunRefused as refused:
+        print(f"{refused} No fixture was started.", file=sys.stderr, flush=True)
+        sys.exit(3)
     except Exception as error:
         # Do not include exception text or locals which may contain test proofs.
         print(f"Disposable fixture failed ({type(error).__name__}); no secret details printed.",
