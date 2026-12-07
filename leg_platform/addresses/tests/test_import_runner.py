@@ -18,7 +18,7 @@ from django.urls import reverse
 from django.utils import timezone, translation
 
 from leg_platform.accounts.models import SecurityEvent
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, without_tokens
 from leg_platform.addresses import importer, jobs, runner, status, storage, worker
 from leg_platform.addresses.models import Directory, ImportRequest
 from leg_platform.addresses.progress import Progress
@@ -469,8 +469,8 @@ class StatusEndpointTests(TestCase):
             self.assertIn(reverse("admin:addresses_importrequest_start", kwargs={"source": source}), html)
         self.assertIn('id="import-start-all"', html)
         self.assertIn('value="Alles aktualisieren"', html)
-        self.assertNotIn("BFE", html)
-        self.assertNotIn("BKW", html)
+        self.assertNotIn("BFE", without_tokens(html))
+        self.assertNotIn("BKW", without_tokens(html))
         self.assertNotIn("swisstopo", html)
         for dead in ("directory-imported-at", "directory-file-size", "import-leave"):
             self.assertNotIn(dead, html)

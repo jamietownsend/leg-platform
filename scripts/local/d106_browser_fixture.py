@@ -216,16 +216,25 @@ def load_test_runner():
     return module
 
 
-if __name__ == "__main__":
-    test_runner = load_test_runner()
+def run(test_runner=None):
+    """Start the fixture under the D-046 guard; return the exit code (3: refused, nothing started).
+
+    The fixture drops and recreates test_leg_platform, so the guard fails closed: it refuses also
+    when the process list cannot be read."""
+    test_runner = test_runner or load_test_runner()
     try:
-        with test_runner.exclusive_run():
+        with test_runner.exclusive_run(require_process_list=True):
             main()
     except test_runner.RunRefused as refused:
         print(f"{refused} No fixture was started.", file=sys.stderr, flush=True)
-        sys.exit(3)
+        return 3
     except Exception as error:
         # Do not include exception text or locals which may contain test proofs.
         print(f"Disposable fixture failed ({type(error).__name__}); no secret details printed.",
               file=sys.stderr, flush=True)
-        sys.exit(1)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())

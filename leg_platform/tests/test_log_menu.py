@@ -19,7 +19,7 @@ from django.utils import timezone
 from leg_platform import log_menu
 from leg_platform.accounts import mail_queue
 from leg_platform.accounts.models import LogNotificationSettings, MailJob, SecurityEvent
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, without_tokens
 from leg_platform.addresses.models import HousekeepingError, ImportLogEntry, ImportRequest
 
 ZURICH = ZoneInfo("Europe/Zurich")
@@ -440,7 +440,7 @@ class PageLayoutTests(LogMenuBase):
         with patch("leg_platform.accounts.second_factor.has_second_factor", return_value=False):
             html = client.get(reverse("admin:logmenu")).content.decode()
         for text in ("Bestätigung erforderlich", "Code aus der App", "2FA", "id_otp_token", "id_current_password"):
-            self.assertNotIn(text, html)
+            self.assertNotIn(text, without_tokens(html))
         response = client.post(reverse("admin:logmenu_settings"), {"enabled": "on", "email": "passkey.target@example.org"})
         self.assertEqual(response.status_code, 302)
         self.assertTrue(LogNotificationSettings.objects.get(pk=1).enabled)

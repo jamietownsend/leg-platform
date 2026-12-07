@@ -1,6 +1,6 @@
 """SMTP email backend of LEG-Platform (D-143).
 
-``SmtpEmailBackend`` is the backend of ``EMAIL_MODE=smtp`` (every ``APP_ENV``, ``leg_platform.environment``). It
+``SmtpEmailBackend`` is the backend of ``EMAIL_MODE=smtp`` (stage and production, ``leg_platform.environment``). It
 builds on Django's own SMTP backend (``django.core.mail.backends.smtp.EmailBackend``) and adds:
 
 * the connection settings from the environment (``settings.SMTP_DELIVERY``), passed explicitly, so

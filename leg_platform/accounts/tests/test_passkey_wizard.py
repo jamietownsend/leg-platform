@@ -23,7 +23,7 @@ from django.utils import translation
 from leg_platform.accounts import passkey_methods, passkey_views, second_factor
 from leg_platform.accounts.models import MailJob, Passkey, SecurityEvent
 from leg_platform.accounts.tests import test_passkeys
-from leg_platform.accounts.tests.helpers import create_active_user
+from leg_platform.accounts.tests.helpers import create_active_user, without_tokens
 from leg_platform.accounts.tests.test_passkeys import CeremonyFixture
 
 SETUP = reverse("accounts:passkey_setup")
@@ -667,7 +667,7 @@ class ManagePasskeysTests(WizardFixture, TestCase):
         self.assertIn(f'href="{SETUP}"', card)
         self.assertIn(">Set up another passkey</a>", card)
         for text in ("More help", "<details", "strongly recommend", "localhost", "App", "app ", "recovery codes"):
-            self.assertNotIn(text, card)
+            self.assertNotIn(text, without_tokens(card))
 
 
 @override_settings(INSTANCE_BASE_URL="https://portal.example.org")

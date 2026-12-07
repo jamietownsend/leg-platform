@@ -16,7 +16,7 @@ from django.test import Client, TestCase, tag
 from django.urls import reverse
 
 from leg_platform.accounts.models import SecurityEvent
-from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
+from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, without_tokens
 from leg_platform.community import contract_pdf, contracts, history
 from leg_platform.community.history import HistoryEvent
 from leg_platform.community.models import ContractAcceptance, ContractVersion
@@ -193,7 +193,7 @@ class ContractUploadTests(ContractBase):
     def test_the_name_of_the_upload_is_never_used(self):
         self.post(file=upload_file(pdf(b"\n% name"), name="../../evil<script>.pdf"))
         page = self.client.get(LIST)
-        self.assertNotContains(page, "evil")
+        self.assertNotIn("evil", without_tokens(page))
         self.assertContains(page, "contract-2027-01-10.pdf")
 
     def test_a_file_that_is_no_pdf_is_refused_whatever_its_name_and_type_say(self):

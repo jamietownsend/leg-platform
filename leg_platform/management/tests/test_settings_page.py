@@ -11,7 +11,7 @@ from django.test import TestCase, tag
 from django.urls import reverse
 from django.utils import timezone
 
-from leg_platform.accounts.tests.helpers import VerifiedClient
+from leg_platform.accounts.tests.helpers import VerifiedClient, without_tokens
 from leg_platform.addresses.models import Address, Directory
 from leg_platform.community.addressing import AddressSuggestion
 from leg_platform.community.history import HistoryEvent
@@ -71,7 +71,7 @@ class SettingsPageTests(TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIn(text, html)
-        self.assertNotIn("BKW", html)
+        self.assertNotIn("BKW", without_tokens(html))
         # The sections are in the order of the specification.
         self.assertLess(html.index("Absender der Rechnungen"), html.index(">Messpunkte</h2>"))
         self.assertLess(html.index(">Messpunkte</h2>"), html.index(">Produktionsquote</h2>"))

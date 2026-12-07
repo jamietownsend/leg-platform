@@ -440,7 +440,7 @@ def find_test_processes(windows=None, run=subprocess.run):
 
     Windows: the python.exe processes of ``Win32_Process`` (as the PowerShell runner did); an
     empty command line belongs to another user or is not readable. macOS and Linux: ``ps -A``
-    (POSIX). When the list cannot be read, a warning is printed and the locks alone protect.
+    (POSIX). When the list cannot be read, a warning is printed and the ids are ``None``.
     """
     windows = _on_windows(windows)
     try:
@@ -449,7 +449,7 @@ def find_test_processes(windows=None, run=subprocess.run):
         processes = None  # Also a JSON row that is not an object.
     if processes is None:
         _warn("The process list could not be read: a test run started by hand is not detected.")
-        return [], 0
+        return None, 0
     own = {os.getpid()}
     active = [
         pid for pid, command in processes
@@ -460,13 +460,22 @@ def find_test_processes(windows=None, run=subprocess.run):
 
 
 @contextmanager
-def exclusive_run():
+def exclusive_run(require_process_list=False):
     """The D-046 guard: hold the locks and refuse while a ``manage.py test`` process is visible.
 
-    Raises ``RunRefused`` (exit code 3). Also used by ``scripts/local/d106_browser_fixture.py``.
+    Raises ``RunRefused`` (exit code 3). When the process list cannot be read, the locks alone
+    protect a test run; with ``require_process_list`` (``scripts/local/d106_browser_fixture.py``,
+    which drops and recreates the test database) the guard refuses instead (fail closed).
     """
     with held_locks(lock_paths()):
         active, unreadable = find_test_processes()
+        if active is None:
+            if require_process_list:
+                raise RunRefused(
+                    "The process list could not be read, so a test run started by hand cannot "
+                    "be ruled out (D-046)."
+                )
+            active = []
         if unreadable:
             _warn(
                 f"{unreadable} python process(es) have no readable command line (another user, "
