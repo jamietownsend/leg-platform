@@ -988,13 +988,18 @@ class StoreTests(TestCase):
         self.assertEqual(self.rows("Ittigen"), [(1001, "Ittigen_TRA5", "exact")])
         self.assertEqual(self.rows("Bolligen"), [(2001, "Bolligen_TRA3", "fallback")])
 
-    def test_the_rows_of_a_scan_by_postal_code_go_with_the_first_complete_scan(self):
-        """Rows from before the municipalities (an empty municipality) are removed: nobody knows their area."""
+    def test_a_scan_replaces_the_rows_of_scans_by_postal_code_of_its_buildings_only(self):
+        """Rows from before the municipalities (an empty municipality) outside the scan stay: a scan of the wrong
+        municipality must not empty the stations of the right one."""
         TransformerStation.objects.create(egid=7001, municipality="", name="TRA1", match="exact", scanned_at=timezone.now())
         TransformerStation.objects.create(egid=1001, municipality="", name="TRA2", match="exact", scanned_at=timezone.now())
         self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
-        self.assertEqual(list(TransformerStation.objects.values_list("egid", "municipality", "name")),
-                         [(1001, "Ittigen", "Ittigen_TRA12")])
+        self.assertEqual(sorted(TransformerStation.objects.values_list("egid", "municipality", "name")),
+                         [(1001, "Ittigen", "Ittigen_TRA12"), (7001, "", "TRA1")])
+        # A first scan of another municipality, with no building of the earlier rows, leaves them too.
+        self.store([(2001, "Bolligen", "Bolligen_TRA3", "exact")], ("Bolligen",))
+        self.assertEqual(sorted(TransformerStation.objects.filter(municipality="").values_list("egid", "name")),
+                         [(7001, "TRA1")])
 
     def test_a_row_whose_egid_left_the_generation_is_not_shown_by_a_lookup(self):
         self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact"), (9999, "Ittigen", "Ittigen_TRA9", "exact")], ("Ittigen",))
@@ -1213,13 +1218,15 @@ class StoreTests(TestCase):
             self.store([(egid, "Ittigen", "", "none") for egid in range(1, 11)], ("Ittigen",))
         self.assertEqual(str(raised.exception), jobs.SCAN_NAMES_DROPPED)
         self.assertEqual(TransformerStation.objects.filter(municipality="").exclude(name="").count(), 40)
-        # A first scan that names them is stored, and the rows of the earlier scans go.
+        # A first scan that names them is stored and replaces the rows of the earlier scans of its buildings.
         with self.assertLogs("leg_platform.addresses.transformers", "WARNING") as logs:
             with self.assertRaises(transformers.ScanFailure):
                 self.store([(egid, "Ittigen", "Ittigen_TRA12" if egid < 5 else "", "exact") for egid in range(1, 11)], ("Ittigen",))
         self.assertIn("4 buildings of Ittigen got a name, the stored rows name 10", logs.output[0])
         self.store([(egid, "Ittigen", "Ittigen_TRA12", "exact") for egid in range(1, 11)], ("Ittigen",))
-        self.assertEqual(TransformerStation.objects.filter(municipality="").count(), 0)
+        # The rows of the scanned buildings are replaced; the rows of buildings outside the result stay.
+        self.assertEqual(sorted(TransformerStation.objects.filter(municipality="").values_list("egid", flat=True)),
+                         list(range(101, 131)))
         self.assertEqual(len(self.rows("Ittigen")), 10)
 
     @needs_packages
@@ -2195,7 +2202,8 @@ class MigrationAndRoutingTests(SimpleTestCase):
         directory = loader.get_migration("addresses", "0025_municipalities")
         self.assertTrue(setup._changes_directory(directory))
         self.assertIs(directory.in_place, True)  # applied to the existing file: no rebuild, no lost stations
-        self.assertFalse(setup._changes_directory(loader.get_migration("addresses", "0026_service_municipalities")))
+        for name in ("0026_clear_service_postal_codes", "0027_service_municipalities"):
+            self.assertFalse(setup._changes_directory(loader.get_migration("addresses", name)))
         self.assertIn(Municipality, setup.DIRECTORY_MODEL_CLASSES)
 
 
@@ -2402,8 +2410,8 @@ class ServiceAreaEventTests(TestCase):
 
 
 class ServiceAreaMigrationTests(TransactionTestCase):
-    """Migration 0026 on the application database, from the state of 0025 with postal codes and holders of the right
-    (D-118): the postal codes go, the holders keep the right, nobody gains one."""
+    """Migrations 0026 (data) and 0027 (schema) on the application database, from the state of 0025 with postal codes
+    and holders of the right (D-118): the postal codes go, the holders keep the right, nobody gains one."""
 
     databases = {"default", "addresses"}
 
@@ -2527,6 +2535,31 @@ class RemoveStationsCommandTests(TestCase):
                 call_command("remove_transformer_stations", "Ittigen", stdout=io.StringIO())
         self.assertEqual(TransformerStation.objects.count(), 7)
         self.assertFalse(SecurityEvent.objects.filter(event=SecurityEvent.Event.TRANSFORMER_STATIONS_REMOVED).exists())
+
+    def test_the_event_is_committed_first_and_stays_when_the_removal_fails(self):
+        """Two databases cannot commit together: the gap is a recorded removal that did not happen, never the
+        reverse."""
+        with patch.object(transformers, "remove_stations", side_effect=DatabaseError("no removal")):
+            with self.assertRaises(DatabaseError):
+                call_command("remove_transformer_stations", "Ittigen", stdout=io.StringIO())
+        self.assertEqual(TransformerStation.objects.count(), 7)
+        self.assertEqual(
+            SecurityEvent.objects.filter(event=SecurityEvent.Event.TRANSFORMER_STATIONS_REMOVED).count(), 1,
+        )
+
+    def test_a_scan_that_started_after_the_event_stops_the_removal(self):
+        counted = transformers.count_stations
+
+        def count_then_start_a_scan(municipality):
+            numbers = counted(municipality)
+            running_scan()
+            return numbers
+
+        with patch.object(transformers, "count_stations", side_effect=count_then_start_a_scan):
+            with self.assertRaises(CommandError) as raised:
+                call_command("remove_transformer_stations", "Ittigen", stdout=io.StringIO())
+        self.assertIn("The removal was recorded, but nothing was removed.", str(raised.exception))
+        self.assertEqual(TransformerStation.objects.count(), 7)
 
     def test_an_unknown_or_empty_name_removes_nothing(self):
         for name in ("Nowhere", "  ", "ittigen"):

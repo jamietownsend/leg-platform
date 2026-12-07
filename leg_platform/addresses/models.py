@@ -419,7 +419,7 @@ class TransformerStation(models.Model):
 
     egid = models.PositiveIntegerField(unique=True, editable=False)
     # The name of the municipality of the building (``Municipality.name``). "": a row of a scan by postal codes (before
-    # 2026-12-02); the next complete scan removes those rows.
+    # 2026-12-02); a scan replaces it when it covers the building, ``remove_transformer_stations`` otherwise.
     municipality = models.CharField(max_length=100, db_index=True, blank=True, default="", editable=False)
     # The cleaned name only (``transformers.CLEAN_NAME``), never the raw text of the map; "" when the map shows none.
     name = models.CharField(max_length=64, blank=True, default="", editable=False)

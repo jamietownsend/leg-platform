@@ -1202,8 +1202,8 @@ def run_scan(claim_token, *, progress=None, session=None, reader=None, sleep=tim
 
 def named_before(municipality, egids):
     """How many stored rows name a building of the municipality: its own rows, and the rows of scans by postal code
-    (an empty municipality, before 2026-12-02) of these EGIDs. Those rows are removed by the first complete scan, so
-    they count like the rows of the municipality: a first scan without names must not empty them."""
+    (an empty municipality, before 2026-12-02) of these EGIDs. A scan replaces those rows, so they count like the rows
+    of the municipality: a first scan without names must not empty them."""
     rows = TransformerStation.objects.using(DIRECTORY_ALIAS).exclude(name="")
     count = rows.filter(municipality=municipality).count()
     egids = list(egids)
@@ -1248,6 +1248,27 @@ def require_names_kept(result):
             raise ScanFailure(jobs.SCAN_NAMES_DROPPED)
 
 
+def _earlier_rows(municipality):
+    """The querysets of the rows of scans by postal code (an empty municipality, before 2026-12-02) whose EGID is a
+    building of the municipality in the published address generation, in chunks."""
+    generation = published_generation()
+    if generation is None:
+        return []
+    keys = list(Municipality.objects.filter(generation=generation, name=municipality).values_list("pk", flat=True))
+    egids = list(
+        Address.objects.filter(municipality_id__in=keys, egid__isnull=False)
+        .order_by().values_list("egid", flat=True).distinct()
+    ) if keys else []
+    rows = TransformerStation.objects.using(DIRECTORY_ALIAS).filter(municipality="")
+    return [rows.filter(egid__in=egids[start:start + IN_CHUNK]) for start in range(0, len(egids), IN_CHUNK)]
+
+
+def count_stations(municipality):
+    """The stored rows ``remove_stations`` would delete: (its own rows, rows of earlier scans)."""
+    own = TransformerStation.objects.using(DIRECTORY_ALIAS).filter(municipality=municipality).count()
+    return own, sum(chunk.count() for chunk in _earlier_rows(municipality))
+
+
 def remove_stations(municipality):
     """Delete the stored rows of one municipality (command ``remove_transformer_stations``); returns (its own rows,
     rows of earlier scans).
@@ -1256,19 +1277,8 @@ def remove_stations(municipality):
     is a building of that municipality in the published address generation: they count in ``named_before``, so they
     must go the same way. The caller holds the lock of the import claim and has checked that no import or scan is alive.
     """
-    rows = TransformerStation.objects.using(DIRECTORY_ALIAS)
-    own = rows.filter(municipality=municipality).delete()[0]
-    earlier = 0
-    generation = published_generation()
-    if generation is not None:
-        keys = list(Municipality.objects.filter(generation=generation, name=municipality).values_list("pk", flat=True))
-        egids = list(
-            Address.objects.filter(municipality_id__in=keys, egid__isnull=False)
-            .order_by().values_list("egid", flat=True).distinct()
-        ) if keys else []
-        for start in range(0, len(egids), IN_CHUNK):
-            earlier += rows.filter(municipality="", egid__in=egids[start:start + IN_CHUNK]).delete()[0]
-    return own, earlier
+    own = TransformerStation.objects.using(DIRECTORY_ALIAS).filter(municipality=municipality).delete()[0]
+    return own, sum(chunk.delete()[0] for chunk in _earlier_rows(municipality))
 
 
 def _delete_rows(municipality, egids):
@@ -1282,13 +1292,13 @@ def store(result, claim_token, scanned_at):
     """Replace the rows of the scanned municipalities in one transaction, after a complete scan (D-118).
 
     The claim must still be ours. Rows of other municipalities are not touched, nor the rows of the address generation.
-    The rows without a municipality (scans by postal code, before 2026-12-02) are removed: their area is not known.
+    A row without a municipality (a scan by postal code, before 2026-12-02) is replaced only when its EGID is in the
+    result; the others stay until ``remove_transformer_stations`` removes them.
     """
     if not ImportRequest.objects.filter(pk=1, claim_token=claim_token).exists():
         raise ImportFailure("The import lease was lost.")
     require_names_kept(result)
     with transaction.atomic(using=DIRECTORY_ALIAS):
-        TransformerStation.objects.using(DIRECTORY_ALIAS).filter(municipality="").delete()
         for municipality in result.municipalities:
             rows = [station for station in result.stations if station.municipality == municipality]
             _delete_rows(municipality, [station.egid for station in rows])

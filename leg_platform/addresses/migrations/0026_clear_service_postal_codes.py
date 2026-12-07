@@ -1,4 +1,4 @@
-from django.db import migrations, models
+from django.db import migrations
 
 
 def clear_postal_code_setting(apps, schema_editor):
@@ -23,6 +23,8 @@ def clear_postal_code_setting(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    """Data only, apart from the schema change of 0027: MariaDB has no transactional DDL, so a migration that mixes both
+    can stop half-way unrecorded. This one runs in one transaction and can run again."""
 
     dependencies = [
         ('addresses', '0025_municipalities'),
@@ -31,35 +33,4 @@ class Migration(migrations.Migration):
     operations = [
         # Not reversible: the removed postal codes are not kept.
         migrations.RunPython(clear_postal_code_setting, migrations.RunPython.noop),
-        # The model is renamed, not replaced, so that its content type and with it the right
-        # ``addresses.manage_service_areas`` and its holders stay.
-        migrations.RenameModel(old_name='ServicePostalCode', new_name='ServiceMunicipality'),
-        migrations.RemoveField(model_name='servicemunicipality', name='postal_code'),
-        migrations.AddField(
-            model_name='servicemunicipality',
-            name='name',
-            field=models.CharField(default='', max_length=100, unique=True, verbose_name='Municipality'),
-            preserve_default=False,
-        ),
-        migrations.AddField(
-            model_name='servicemunicipality',
-            name='canton',
-            field=models.CharField(default='', max_length=2, verbose_name='Canton'),
-            preserve_default=False,
-        ),
-        migrations.AlterModelOptions(
-            name='servicemunicipality',
-            options={
-                'default_permissions': (),
-                'ordering': ['name'],
-                'permissions': [('manage_service_areas', 'Can manage the municipalities of the service area')],
-                'verbose_name': 'Municipality of the service area',
-                'verbose_name_plural': 'Municipalities of the service area',
-            },
-        ),
-        migrations.RenameField(
-            model_name='importrequest',
-            old_name='last_transformer_postal_codes',
-            new_name='last_transformer_municipalities',
-        ),
     ]
