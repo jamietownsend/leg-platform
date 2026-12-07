@@ -3081,7 +3081,8 @@ class MigrateTests(SimpleTestCase):
                 ("addresses", "0022_import_queue_and_published_figures"),
                 ("addresses", "0023_importrequest_worker_seen_at"),
                 ("addresses", "0024_address_generation_egid_index"),
-                ("addresses", "0025_municipalities"), ("addresses", "0026_service_municipalities"),
+                ("addresses", "0025_municipalities"), ("addresses", "0026_clear_service_postal_codes"),
+                ("addresses", "0027_service_municipalities"),
                 ("addresses", "0014_housekeepingerror_housekeepingstatus_notify_email_and_more"),
                 ("addresses", "0013_housekeepingstatus"),
             })

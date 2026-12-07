@@ -9,7 +9,9 @@ scheduled ``fill_transformer_circuits`` (a circuit chosen by hand stays).
 
 Refused while an import or a scan runs: the rows are deleted under the lock of the import claim, as the setup changes
 the directory file. Writes the address directory file, so it needs the state directory of the instance. One security
-event with the municipality and the number of rows. Prints one fixed sentence.
+event with the municipality and the number of rows, committed before the rows are deleted: the two are in different
+databases and cannot commit together. If the deletion then fails, the log holds a removal that did not happen and the
+command ends with an error; never the reverse. Prints one fixed sentence.
 """
 
 from django.core.management.base import BaseCommand, CommandError
@@ -34,21 +36,29 @@ class Command(BaseCommand):
         if not municipality:
             raise CommandError("Name the municipality.")
         mark_writer()
+        # First the event, in its own transaction under the lock, with the numbers of the rows to remove.
         with transaction.atomic():
-            ImportRequest.objects.get_or_create(pk=1)
-            job = ImportRequest.objects.select_for_update().get(pk=1)
-            if jobs.is_alive(job) or HousekeepingStatus.lease_active(timezone.now()):
-                raise CommandError("An import, a scan or the housekeeping is running. Nothing was removed.")
-            # The rows and the event together: when the event cannot be recorded, nothing is removed.
+            self.lock_idle_claim("Nothing was removed.")
+            own, earlier = transformers.count_stations(municipality)
+            if not own and not earlier:
+                raise CommandError("No stored transformer stations for this municipality. Nothing was removed.")
+            security_log.record(
+                SecurityEvent.Event.TRANSFORMER_STATIONS_REMOVED,
+                detail=f"municipality: {municipality}, rows: {own}, rows of earlier scans: {earlier}",
+            )
+        # Then the rows, under the lock again: an import or a scan may have started in between.
+        with transaction.atomic():
+            self.lock_idle_claim("The removal was recorded, but nothing was removed. Run the command again later.")
             with transaction.atomic(using=DIRECTORY_ALIAS):
                 removed, earlier = transformers.remove_stations(municipality)
-                if not removed and not earlier:
-                    raise CommandError("No stored transformer stations for this municipality. Nothing was removed.")
-                security_log.record(
-                    SecurityEvent.Event.TRANSFORMER_STATIONS_REMOVED,
-                    detail=f"municipality: {municipality}, rows: {removed}, rows of earlier scans: {earlier}",
-                )
         self.stdout.write(
             f"Removed the stored transformer stations of the municipality: {removed} rows, "
             f"and {earlier} rows of earlier scans of its buildings."
         )
+
+    def lock_idle_claim(self, refused):
+        """Lock the row of the import claim; refuse while an import, a scan or the housekeeping is alive."""
+        ImportRequest.objects.get_or_create(pk=1)
+        job = ImportRequest.objects.select_for_update().get(pk=1)
+        if jobs.is_alive(job) or HousekeepingStatus.lease_active(timezone.now()):
+            raise CommandError(f"An import, a scan or the housekeeping is running. {refused}")
