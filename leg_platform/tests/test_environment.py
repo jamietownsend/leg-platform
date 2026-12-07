@@ -419,7 +419,8 @@ class DatahubCollectionAllowedTests(SimpleTestCase):
 
 class MovedToAdministrationTests(SimpleTestCase):
     """D-116: the sender and the contact address are not read from the environment any more; they are in the E-Mail
-    chapter of the administration. A value left there refuses the start, so that it is never ignored silently."""
+    chapter of the administration. The recipient allowlist was removed without a replacement. A value left in the
+    environment refuses the start, so that it is never ignored silently."""
 
     def test_each_moved_variable_refuses_the_start(self):
         for name in ("EMAIL_SENDER_ADDRESS", "CONTACT_EMAIL_ADDRESS", "EMAIL_ALLOWED_RECIPIENTS"):
@@ -431,6 +432,22 @@ class MovedToAdministrationTests(SimpleTestCase):
         for app_env in ("local", "stage", "production"):
             with self.subTest(app_env=app_env), self.assertRaisesMessage(ImproperlyConfigured, "EMAIL_ALLOWED_RECIPIENTS"):
                 load_environment(make_smtp_env(app_env, EMAIL_ALLOWED_RECIPIENTS="portal@example.org"))
+
+    def test_the_moved_variables_point_to_the_administration(self):
+        for name in ("EMAIL_SENDER_ADDRESS", "CONTACT_EMAIL_ADDRESS"):
+            with self.subTest(name=name), self.assertRaisesMessage(ImproperlyConfigured, "portal settings"):
+                load_environment(make_env(**{name: "portal@example.org"}))
+
+    def test_the_removed_allowlist_does_not_point_to_the_administration(self):
+        # There is no allowlist in the administration either: the message must not send the operator looking for one.
+        with self.assertRaises(ImproperlyConfigured) as caught:
+            load_environment(make_env(EMAIL_ALLOWED_RECIPIENTS="tester@example.org"))
+        message = str(caught.exception)
+        self.assertIn("no longer supported", message)
+        self.assertIn("Remove the variable", message)
+        self.assertNotIn("portal settings", message)
+        self.assertNotIn("administration", message)
+        self.assertNotIn("tester@example.org", message)
 
     def test_without_them_the_start_is_valid(self):
         self.assertEqual(load_environment(make_env("production")).email_mode, "graph")
