@@ -95,8 +95,9 @@ CHUNK_ROWS = 20_000
 PRUNE_BATCH_SIZE = 900
 # Import refused below this free space on the disk of the directory file: the downloaded archive
 # (at most 256 MiB, written next to the file, not to the system temporary folder) and about 1.7 GB
-# per generation (3.3 million addresses with the lookup tables and indexes), up to three on disk while
-# importing (the published, the previous and the new one); the disk is shared with the instance database.
+# per generation (3.3 million addresses with the lookup tables and indexes), at least three on disk while
+# importing (the published, the previous and the new one), plus one unpublished generation per stopped run
+# that no import publishing a new generation has pruned yet (D-133); the disk is shared with the instance database.
 MIN_FREE_DISK_BYTES = 4 * 1024**3
 # ZIP end records (PKWARE APPNOTE 4.3.16, 4.3.15, 4.3.6), read before ``zipfile`` parses the central directory.
 EOCD_SIGNATURE = b"PK\x05\x06"
@@ -468,9 +469,10 @@ def prune_old_generations(keep):
     return deleted
 
 
-def _acquire_lease():
-    """Take the lease against a second import; ``ImportFailure`` if another import holds it."""
-    token = uuid.uuid4()
+def _acquire_lease(token=None):
+    """Take the lease against a second import with ``token`` (a new one by default); ``ImportFailure`` if another
+    import holds it."""
+    token = token or uuid.uuid4()
     now = timezone.now()
     with transaction.atomic(using=DIRECTORY_ALIAS):
         Directory.objects.get_or_create(pk=1)
@@ -485,6 +487,7 @@ def _acquire_lease():
 
 
 def _release_lease(token):
+    """Free the lease of ``token`` (nothing happens when another token holds it, or none)."""
     try:
         Directory.objects.filter(pk=1, import_token=token).update(
             import_token=None, import_lease_until=None,
@@ -492,6 +495,18 @@ def _release_lease(token):
     except DatabaseError:
         # The lease expires by itself.
         logger.warning("The address directory import lease could not be released.")
+
+
+def _release_lease_surely(token):
+    """Free the lease even when a stop signal (``jobs.WorkerStopped``) arrives during the release (D-133).
+
+    The signal handler raises at most once per job, so the second attempt runs undisturbed; the stop goes on after it.
+    """
+    try:
+        _release_lease(token)
+    except BaseException:
+        _release_lease(token)
+        raise
 
 
 class _Municipalities:
@@ -554,7 +569,7 @@ def _discard_generation(generation):
     try:
         _delete_generation(generation)
     except DatabaseError:
-        # The next successful import deletes every generation that is not kept.
+        # The next import that publishes a new generation deletes every generation that is not kept.
         logger.warning("An unpublished address directory generation could not be deleted.")
 
 
@@ -649,10 +664,21 @@ def _require_free_disk():
 
 
 def _publish(archive, checksum, data_date, *, repair=False, progress=None):
-    """Publish a verified archive as a new generation (skipped if already published, see ``_is_published``)."""
-    token = _acquire_lease()
+    """Publish a verified archive as a new generation (skipped if already published, see ``_is_published``).
+
+    A failure (``Exception``) deletes the rows of the unpublished generation before the lease is released. A stop
+    (``jobs.WorkerStopped``, ``KeyboardInterrupt``, ``SystemExit``: a ``BaseException`` that is no ``Exception``) does
+    not: deleting hundreds of thousands of rows outlasts the stop timeout of the service, which then kills the process
+    before the lease is released (stage rehearsal 2026-12-01, D-133). The lease is released at once instead; the rows
+    stay invisible (``Directory.generation`` still names the published generation) until the next import that
+    publishes a new generation deletes them (``prune_old_generations``); an import that returns early because the file
+    is already published deletes nothing (open point, ``docs/DECISIONS.md`` section 15).
+    """
+    token = uuid.uuid4()
     generation = uuid.uuid4()
     try:
+        # Inside the ``try``: a stop that arrives right after the lease was taken still releases it.
+        _acquire_lease(token)
         directory = Directory.objects.get(pk=1)
         if directory.data_date and data_date < directory.data_date:
             raise ImportFailure("Catalogue data date predates the published directory.")
@@ -676,7 +702,7 @@ def _publish(archive, checksum, data_date, *, repair=False, progress=None):
                 )
                 if not switched:
                     raise ImportFailure("The import lease was lost.")
-        except BaseException:
+        except Exception:
             _discard_generation(generation)
             raise
         # Keep the new and the previous generation only (D-075).
@@ -688,7 +714,7 @@ def _publish(archive, checksum, data_date, *, repair=False, progress=None):
             # The import itself succeeded; the next successful import removes what is left.
             logger.warning("Old address directory generations could not be deleted.")
     finally:
-        _release_lease(token)
+        _release_lease_surely(token)
     # After the lease is released, so that no write follows the checkpoint.
     _finish_file()
     return count
