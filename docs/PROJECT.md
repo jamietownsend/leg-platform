@@ -126,7 +126,7 @@ The initial account is created by a controlled command on the server (D-005, D-0
 
 ## Email
 
-Outgoing email goes via Microsoft Graph (D-006; `docs/ARCHITECTURE.md`, "Email"; rules: `docs/SECURITY.md`, sections 3 and 8). Stage delivers like production (D-070).
+Outgoing email goes via Microsoft Graph (D-006) or SMTP (D-143; `docs/ARCHITECTURE.md`, "Email"; rules: `docs/SECURITY.md`, sections 3 and 8). Stage delivers like production (D-070).
 
 * Security notifications tell the person to contact the operator immediately if they did not request the change, name the instance's contact information where configured, and do not invite a reply (D-038).
 * They greet by first and last name only for a person with a suitable name and only at addresses belonging to the account at that time, otherwise neutrally. The name is blanked at once for a deleted or deactivated account (D-068; `docs/DESIGN.md`, section 8).

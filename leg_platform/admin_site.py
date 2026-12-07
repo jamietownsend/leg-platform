@@ -14,6 +14,8 @@ from django.urls import reverse
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from leg_platform.environment import EMAIL_MODE_CONSOLE, EMAIL_MODE_SMTP
+
 # The groups of the start page of the administration (design package, WL-23): what a person looks
 # for, not where the code lives. A model that is not named here goes to "System".
 ADMIN_GROUPS = (
@@ -107,12 +109,7 @@ class PortalAdminSite(AdminSite):
         when the account may open its page. Each item: label, state (True, False or None for a
         plain fact), status text and the link.
         """
-        from leg_platform.accounts.models import (
-            CERTIFICATE_EXPIRED,
-            EmailText,
-            GraphConfiguration,
-            PortalSettings,
-        )
+        from leg_platform.accounts.models import EmailText, GraphConfiguration, PortalSettings
 
         def may_open(model):
             model_admin = self._registry.get(model)
@@ -163,23 +160,44 @@ class PortalAdminSite(AdminSite):
             )
         if may_open(GraphConfiguration):
             row = GraphConfiguration.objects.filter(pk=1).first()
-            expired = bool(row and row.certificate_pem and row.certificate_status() == CERTIFICATE_EXPIRED)
-            ready = bool(row and row.is_configured) and not expired
-            if expired:
-                status = _("certificate expired")
-            else:
-                status = _("ready") if ready else _("not ready")
             steps.append(
                 {
-                    "label": _("Sending of emails (Microsoft Graph)"),
-                    "ok": ready,
-                    "status": status,
+                    **self._mail_delivery_step(row),
                     "url": reverse(
                         "admin:accounts_graphconfiguration_changelist", current_app=self.name
                     ),
                 }
             )
         return steps
+
+    @staticmethod
+    def _mail_delivery_step(row):
+        """Label, state and status of the delivery of EMAIL_MODE (D-116, D-143); ``row`` is the E-Mail chapter or None."""
+        from leg_platform.accounts.models import CERTIFICATE_EXPIRED
+
+        if settings.EMAIL_MODE == EMAIL_MODE_SMTP:
+            # The SMTP access is in the environment (D-143); the chapter only needs the sender.
+            ready = bool(row and row.sender_address)
+            return {
+                "label": _("Sending of emails (SMTP)"),
+                "ok": ready,
+                "status": _("ready") if ready else _("not ready"),
+            }
+        if settings.EMAIL_MODE == EMAIL_MODE_CONSOLE:
+            # Local only: the emails are written to the console and reach no mailbox, so there is nothing to make
+            # ready here; a plain fact, not a task.
+            return {
+                "label": _("Sending of emails (console, local only)"),
+                "ok": None,
+                "status": _("no delivery"),
+            }
+        expired = bool(row and row.certificate_pem and row.certificate_status() == CERTIFICATE_EXPIRED)
+        ready = bool(row and row.is_configured) and not expired
+        if expired:
+            status = _("certificate expired")
+        else:
+            status = _("ready") if ready else _("not ready")
+        return {"label": _("Sending of emails (Microsoft Graph)"), "ok": ready, "status": status}
 
     def get_app_list(self, request, app_label=None):
         """The start page and the side navigation show three groups instead of the apps.

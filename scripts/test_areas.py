@@ -380,7 +380,7 @@ AREAS: dict[str, Area] = {
                     "test_admin_spotcheck", "test_portal_settings", "test_graph_test_email_limits",
                     "test_email_texts", "test_translations", "test_acceptance_negative_authorization",
                     "test_portal_branding", "test_portal_favicon", "test_workspaces")
-            + _labels(T, "test_mail_graph", "test_logs", "test_language")
+            + _labels(T, "test_mail_graph", "test_mail_smtp", "test_logs", "test_language")
             + _labels(C, "test_rights", "test_admin_tables", "test_admin_raw_tables")
             + _labels(H, "test_admin", "test_models")
         ),
@@ -393,10 +393,10 @@ AREAS: dict[str, Area] = {
         tests=("leg_platform.datahub.tests", A + "test_admin_exposure", C + "test_admin_raw_tables"),
     ),
     "mail": Area(
-        "Outgoing email: the mail queue, request limits, texts, greeting, Graph sender and the "
-        "scheduled cleanup tasks.",
+        "Outgoing email: the mail queue, request limits, texts, greeting, Graph sender, the local SMTP delivery "
+        "(D-143) and the scheduled cleanup tasks.",
         paths=(
-            "leg_platform/mail.py", "leg_platform/accounts/mail_queue.py",
+            "leg_platform/mail.py", "leg_platform/smtp_mail.py", "leg_platform/accounts/mail_queue.py",
             "leg_platform/accounts/mail_addresses.py",
             "leg_platform/accounts/emails.py", "leg_platform/accounts/email_texts.py",
             "leg_platform/accounts/mail_frame.py",
@@ -412,7 +412,7 @@ AREAS: dict[str, Area] = {
         tests=(
             _labels(A, "test_mail_queue", "test_mail_addresses", "test_email_texts", "test_greeting", "test_scheduled_tasks",
                     "test_graph_test_email_limits", "test_invalid_link_redirect", "test_invitations", "test_mail_frame")
-            + _labels(T, "test_mail_graph", "test_instance_configuration")
+            + _labels(T, "test_mail_graph", "test_mail_smtp", "test_instance_configuration")
             + _labels(C, "test_application_mail", "test_application_deadlines", "test_own_iban")
         ),
     ),

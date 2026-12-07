@@ -384,10 +384,11 @@ The reader package is installed with `--no-deps` because it declares `opencv-pyt
 
 `leg_platform/environment.py` validates at start and refuses unsafe values. Defaults: `.env.example`. Outside `local` required: `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `INSTANCE_BASE_URL`, `INSTANCE_PRIVACY_URL`, `EMAIL_MODE`.
 
-* **Secret** (never printed): `DJANGO_SECRET_KEY` (3.1; at least 50 characters, 5 distinct, no `django-insecure-` prefix, never reused across instances); `DJANGO_SECRET_KEY_FALLBACKS` (empty; during a rotation the previous key, 12.3); `DB_PASSWORD` (3.1).
-* Stay unset: `DJANGO_DEBUG`, `DJANGO_CSRF_TRUSTED_ORIGINS`. `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS` and `EMAIL_ALLOWED_RECIPIENTS` are not read: a value refuses the start (D-116).
+* **Secret** (never printed): `DJANGO_SECRET_KEY` (3.1; at least 50 characters, 5 distinct, no `django-insecure-` prefix, never reused across instances); `DJANGO_SECRET_KEY_FALLBACKS` (empty; during a rotation the previous key, 12.3); `DB_PASSWORD` (3.1); with `EMAIL_MODE=smtp` also `EMAIL_SMTP_PASSWORD` (5.3, D-143).
+* Stay unset: `DJANGO_DEBUG`, `DJANGO_CSRF_TRUSTED_ORIGINS`. `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS` and `EMAIL_ALLOWED_RECIPIENTS` are not read: a value refuses the start (D-116). With `EMAIL_MODE=graph` every `EMAIL_SMTP_*` variable stays unset (a value refuses the start, D-143).
 * `DJANGO_ALLOWED_HOSTS=<HOST>` exactly, no wildcard. `INSTANCE_BASE_URL=https://<HOST>` (origin without path; passkeys and email links are built from it). `INSTANCE_PRIVACY_URL`: absolute `https://` URL. The sender of emails and the contact address are set in the administration, chapter "Email", after the first start (D-116).
-* `APP_ENV`: `production` or `stage` (O-2). `EMAIL_MODE=graph` (the only mode on stage and production, D-070).
+* `APP_ENV`: `production` or `stage` (O-2). `EMAIL_MODE=graph` or `EMAIL_MODE=smtp` (D-070, D-143; the owner's record names the mode; stage uses the same mode as production).
+* With `EMAIL_MODE=smtp`: `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY` (`ssl` or `starttls`), `EMAIL_SMTP_PORT` (optional, default 465 or 587), `EMAIL_SMTP_USERNAME`, and the secret `EMAIL_SMTP_PASSWORD` (a dedicated portal mailbox with an app password, `docs/INSTALLATION.md`, "SMTP sender").
 * `DATAHUB_COLLECTION_ALLOWED=True` only on production (the one server that collects the Datahub messages, D-139); stage leaves it unset.
 * `DB_NAME`=`DB_USER`=`leg_platform`, `DB_HOST=127.0.0.1`, `DB_PORT=3306`.
 * `DJANGO_SECURE_PROXY_SSL_HEADER=HTTP_X_FORWARDED_PROTO,https`: only because nginx sets `X-Forwarded-Proto https` on every forwarded request (section 7).
@@ -417,6 +418,24 @@ append 'DB_USER=leg_platform' "$file"
 append 'DB_HOST=127.0.0.1' "$file"
 append 'DB_PORT=3306' "$file"
 ```
+
+With `EMAIL_MODE=smtp` instead of `graph` (D-143), replace the line `EMAIL_MODE=graph` and append the connection values the owner gave. The password is entered at a hidden prompt and never printed. Unlike `DB_PASSWORD` (generated in 3.1) it is given by the mail provider, so the snippet refuses characters that systemd's `EnvironmentFile=` treats specially (quotes, backslash, a trailing backslash continues the line and can swallow the next one; `$` and white space are refused as well; systemd.exec(5)); ask the provider for another app password then:
+
+```bash
+append 'EMAIL_MODE=smtp' "$file"          # instead of EMAIL_MODE=graph
+append 'EMAIL_SMTP_HOST=<SMTP_HOST>' "$file"
+append 'EMAIL_SMTP_SECURITY=<ssl|starttls>' "$file"
+append 'EMAIL_SMTP_USERNAME=<SMTP_USER>' "$file"
+IFS= read -rs -p 'SMTP password: ' smtp_password; echo   # IFS=: keep leading and trailing spaces, so they are refused
+case "$smtp_password" in
+  ''|*[\\\'\"\$]*|*[[:space:]]*|*[[:cntrl:]]*)
+    echo 'Refused: empty, or a quote, backslash, $, white space or control character. Nothing written.' >&2 ;;
+  *) printf 'EMAIL_SMTP_PASSWORD=%s\n' "$smtp_password" | sudo tee -a "$file" >/dev/null ;;
+esac
+unset smtp_password
+```
+
+Check without showing the value: `sudo grep -c '^EMAIL_SMTP_PASSWORD=' "$file"` prints `1`.
 
 Then add the optional values of O-10 and O-11 (quote values with spaces or special characters as `systemd.exec(5)` requires). The human adds the administrator variables (section 9).
 

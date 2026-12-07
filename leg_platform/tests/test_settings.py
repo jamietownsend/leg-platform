@@ -254,10 +254,17 @@ class ExceptionReporterFilterTests(SimpleTestCase):
         meta = reporter_filter.get_safe_request_meta(request)
         self.assertEqual(meta["EMAIL_ALLOWED_RECIPIENTS"], substitute)
 
+    def test_the_smtp_delivery_is_masked(self):
+        # D-143: the setting holds the SMTP password; its repr() hides it, the filter hides the whole value.
+        reporter_filter = ExceptionReporterFilter()
+        with override_settings(SMTP_DELIVERY="any value"):
+            safe = reporter_filter.get_safe_settings()
+        self.assertEqual(safe["SMTP_DELIVERY"], reporter_filter.cleansed_substitute)
+
     def test_pattern_extends_djangos_pattern(self):
         default = SafeExceptionReporterFilter.hidden_settings
         self.assertEqual(
-            ExceptionReporterFilter.hidden_settings.pattern, default.pattern + "|RECIPIENTS"
+            ExceptionReporterFilter.hidden_settings.pattern, default.pattern + "|RECIPIENTS|SMTP"
         )
         self.assertTrue(ExceptionReporterFilter.hidden_settings.flags & re.IGNORECASE)
 

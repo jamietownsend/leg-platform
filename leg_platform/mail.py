@@ -34,12 +34,19 @@ LOGIN_AUTHORITY_URL = "https://login.microsoftonline.com/{tenant_id}"
 # Applies to the token request (MSAL) and to each sendMail request.
 GRAPH_TIMEOUT_SECONDS = 30
 MAX_ERROR_BODY_BYTES = 4096
-# Generic text for a token request that fails. The cause is never passed on, because it can contain
-# tenant details or URLs.
+# Generic text for a token request that fails. The cause is not put into the exception, because it can
+# contain tenant details or URLs. When the session retries (HTTPAdapter below), urllib3 itself logs the
+# request path at WARNING, which holds the tenant ID; that is accepted (D-048): it is the only place an
+# operator sees the TLS cause, and it holds no token, assertion or key.
 TOKEN_UNAVAILABLE_MESSAGE = "Microsoft did not answer the token request; no email was sent."
 
 
-class GraphEmailError(Exception):
+class EmailDeliveryError(Exception):
+    """An email could not be delivered by the backend of EMAIL_MODE (Graph or SMTP, D-143). The text contains no
+    secret, address, token or server reply, so callers may log it; catch this class, not a backend's own."""
+
+
+class GraphEmailError(EmailDeliveryError):
     """An email could not be sent through Microsoft Graph. The text contains no secret."""
 
 
@@ -137,7 +144,8 @@ def _access_token(configuration):
         result = application.acquire_token_for_client(scopes=[GRAPH_SCOPE])
     except (OSError, ValueError):
         # ValueError: MSAL cannot read the token response, for example a refused redirect.
-        # OSError: no connection. The cause is not passed on, because it can contain tenant details.
+        # OSError: no connection. The cause is not put into the exception, because it can contain tenant
+        # details (urllib3's own retry warning may log the tenant ID; see TOKEN_UNAVAILABLE_MESSAGE).
         raise GraphEmailError(TOKEN_UNAVAILABLE_MESSAGE) from None
     token = result.get("access_token")
     if not token:

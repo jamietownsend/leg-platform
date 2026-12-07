@@ -277,9 +277,11 @@ CERTIFICATE_EXPIRED = "expired"
 
 
 class GraphConfiguration(models.Model):
-    """The E-Mail chapter of the administration: the Microsoft Graph settings, the sender and the contact address
-    (D-116). The table holds exactly one row (id 1). The sender is the Graph mailbox: the Graph backend refuses any
-    other sender, so the one value serves both (``leg_platform.accounts.mail_addresses``)."""
+    """The E-Mail chapter of the administration: the sender and the contact address (D-116) and the Microsoft Graph
+    settings, used only with EMAIL_MODE=graph (D-143). The table holds exactly one row (id 1). The sender is the from
+    address of every email in both delivery modes: the Graph and the SMTP backend refuse any other sender
+    (``leg_platform.accounts.mail_addresses``). The SMTP access is not stored here; it lives only in the environment
+    (D-143)."""
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     tenant_id = models.UUIDField(_("tenant ID"), null=True, blank=True)
@@ -290,9 +292,9 @@ class GraphConfiguration(models.Model):
         blank=True,
         validators=[validate_sender_address],
         help_text=_(
-            "The address all emails are sent from. It is the mailbox of the Microsoft Graph application. Without it "
-            "no email is sent. Use an address of the instance that does not invite a reply, for example "
-            "noreply@example.org."
+            "The address all emails are sent from. With Microsoft Graph it is the mailbox of the Graph application; "
+            "with SMTP the SMTP account must be allowed to send from it. Without it no email is sent. Use an address "
+            "of the instance that does not invite a reply, for example noreply@example.org."
         ),
     )
     contact_address = models.EmailField(

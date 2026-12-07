@@ -1,8 +1,9 @@
 """The sender and the contact address of the emails of the instance (D-116).
 
 Both are stored in ``GraphConfiguration``, the one row of the E-Mail chapter of the administration. The sender is the
-Microsoft Graph mailbox: the Graph backend refuses any other sender, so one value serves both. Every email reads the
-sender here, in every mode, so console mode sends from the same address as Microsoft Graph delivery.
+from address of every email: the Graph and the SMTP backend refuse any other sender (D-143); with Microsoft Graph it is
+also the mailbox that sends. Every email reads the sender here, in every mode, so console mode sends from the same
+address as the real delivery.
 """
 
 from django.core.exceptions import ImproperlyConfigured

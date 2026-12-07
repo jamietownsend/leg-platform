@@ -111,6 +111,9 @@ print(json.dumps({"values": values, "refusals": refusals, "hasher": hasher}))
 # Technical variables the interpreter may need; none of them holds configuration or secrets.
 PASSED_THROUGH = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PYTHONWARNINGS")
 
+# Test value only; not a secret of any environment.
+SMTP_TEST_PASSWORD = "test-smtp-password-value"
+
 # The refusals of the base child process (name -> changed variables); see CHILD_SCRIPT.
 REFUSALS = {
     "missing_email_mode": {"EMAIL_MODE": ""},
@@ -118,6 +121,17 @@ REFUSALS = {
     "sender": {"EMAIL_SENDER_ADDRESS": "noreply@example.org"},
     "contact": {"CONTACT_EMAIL_ADDRESS": "leg@example.org"},
     "allowed_recipients": {"EMAIL_ALLOWED_RECIPIENTS": "tester@example.org"},
+    # An SMTP setting left in the environment of the graph mode (D-143).
+    "smtp_password_with_graph": {"EMAIL_SMTP_PASSWORD": SMTP_TEST_PASSWORD},
+}
+
+# A complete SMTP configuration (D-143); the child process of the scenario "smtp" starts with it.
+SMTP_ENVIRONMENT = {
+    "EMAIL_MODE": "smtp",
+    "EMAIL_SMTP_HOST": "smtp.example.org",
+    "EMAIL_SMTP_SECURITY": "starttls",
+    "EMAIL_SMTP_USERNAME": "portal-sender@example.org",
+    "EMAIL_SMTP_PASSWORD": SMTP_TEST_PASSWORD,
 }
 
 
@@ -165,10 +179,10 @@ PRODUCTION_GRADE_APP_ENVS = ("production", "stage")
 
 @functools.cache
 def child_results():
-    """Start the four child processes together, once; (app_env, scenario) -> result or error text.
+    """Start the six child processes together, once; (app_env, scenario) -> result or error text.
 
     The scenario "base" is the unchanged configuration with the refusals (and the password hashing
-    for production); "subdomains" sets DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=True.
+    for production); "subdomains" sets DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=True; "smtp" sends by SMTP (D-143).
     """
     jobs = {}
     for app_env in PRODUCTION_GRADE_APP_ENVS:
@@ -179,6 +193,7 @@ def child_results():
             {"refusals": {}, "hasher": False},
             {"APP_ENV": app_env, "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS": "True"},
         )
+        jobs[(app_env, "smtp")] = ({"refusals": {}, "hasher": False}, {"APP_ENV": app_env, **SMTP_ENVIRONMENT})
 
     def run(job):
         request, overrides = job
@@ -259,7 +274,22 @@ class ProductionSettingsModuleTests(SimpleTestCase):
     def test_console_refuses_start(self):
         for app_env in PRODUCTION_GRADE_APP_ENVS:
             with self.subTest(app_env=app_env):
-                self.assert_refused(app_env, "console", "EMAIL_MODE=graph")
+                self.assert_refused(app_env, "console", "Allowed: graph, smtp.")
+
+    def test_smtp_starts_with_the_same_security_settings(self):
+        # D-143: SMTP is allowed on stage and production; the deployment checks pass (the child would fail otherwise)
+        # and every security setting equals that of the graph mode.
+        for app_env in PRODUCTION_GRADE_APP_ENVS:
+            with self.subTest(app_env=app_env):
+                self.assertEqual(child_result(app_env, "smtp")["values"], child_result(app_env)["values"])
+
+    def test_an_smtp_setting_with_graph_refuses_start_without_its_value(self):
+        for app_env in PRODUCTION_GRADE_APP_ENVS:
+            with self.subTest(app_env=app_env):
+                self.assert_refused(app_env, "smtp_password_with_graph", "EMAIL_SMTP_PASSWORD")
+                message = child_result(app_env)["refusals"]["smtp_password_with_graph"]["message"]
+                self.assertNotIn(SMTP_TEST_PASSWORD, message)
+                self.assertIn("/etc/leg-platform/app.env", message)
 
     def test_the_moved_addresses_refuse_start(self):
         # D-116: the sender and the contact address live in the E-Mail chapter; a value left in the environment is refused.
