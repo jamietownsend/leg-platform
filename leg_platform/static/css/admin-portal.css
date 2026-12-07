@@ -856,9 +856,14 @@ ol.breadcrumbs {
   flex-wrap: wrap;
 }
 
+/* Django 6 lays out every field as a column with align-items: flex-start (admin/css/forms.css, .flex-container). The two
+   elements have no height of their own (their content is an overlay), so in that column they would shrink to zero width and
+   the overlay with them: the notice then breaks after every word. align-self: stretch gives them the width of the row;
+   flex: 0 0 100% does the same in a row layout. */
 .form-row .flex-container > .address-assist,
 .form-row .flex-container > .address-notice {
   flex: 0 0 100%;
+  align-self: stretch;
 }
 
 .form-row .address-suggest {
