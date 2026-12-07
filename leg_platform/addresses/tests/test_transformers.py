@@ -770,6 +770,7 @@ class TileBodyTests(SimpleTestCase):
             self.assertEqual(str(raised.exception), jobs.MAP_ANSWER)
         self.fetch(FakeSession(responses=[FakeResponse(png, encoding="identity")]))
 
+    @needs_packages
     def test_a_png_of_another_size_is_refused(self):
         png, _canvas = tile_png(64)
         with self.assertRaises(transformers.ScanFailure) as raised:
@@ -851,6 +852,7 @@ class TileDeadlineTests(SimpleTestCase):
             time.sleep(0.05)
         self.assertFalse(any(t.name == "transformer-tile" for t in threading.enumerate()))
 
+    @needs_packages
     def test_each_request_gets_its_own_limit_and_never_more_than_the_rest_of_the_run(self):
         buildings = [
             transformers.Building(1, "3063", 2600000.0, 1200000.0),
