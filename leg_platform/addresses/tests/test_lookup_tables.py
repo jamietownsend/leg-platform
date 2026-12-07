@@ -17,6 +17,7 @@ import tempfile
 import threading
 import types
 import uuid
+import zipfile
 from contextlib import contextmanager
 from decimal import Decimal
 from io import StringIO
@@ -34,13 +35,7 @@ from leg_platform.addresses import setup as directory_setup
 from leg_platform.addresses.keys import key
 from leg_platform.addresses.management.commands import seed_local_address_directory as seed
 from leg_platform.addresses.models import (
-    PLACE_SAMPLE,
-    Address,
-    AddressPlace,
-    AddressStreet,
-    Directory,
-    ImportRequest,
-    fill_lookup_tables,
+    Address, AddressPlace, AddressStreet, Directory, ImportRequest, Municipality, PLACE_SAMPLE, fill_lookup_tables,
     fill_place_centres,
 )
 from leg_platform.addresses.storage import DIRECTORY_ALIAS, directory_open_guard
@@ -193,6 +188,7 @@ class ImporterLookupTests(TestCase):
         Address.objects.create(
             generation=self.generation, street="Previous Street", house_number="1", postal_code="9999", locality="Example Town",
         )
+        Municipality.objects.create(generation=self.generation, name="Example Municipality", canton="BE")
 
     CSV = HEADER + "Chunk Street;1;9999 Town;x;x\nChunk Street;2;9999 Town;x;x\nOther Road;4;9998 Other Place;x;x\n"
 
@@ -280,6 +276,54 @@ class ImporterLookupTests(TestCase):
         self.assertTrue(importer._is_published(directory, "0" * 64, repair=False))
         AddressPlace.objects.filter(generation=self.generation).delete()
         self.assertFalse(importer._is_published(directory, "0" * 64, repair=False))
+
+    def test_a_generation_without_municipalities_is_not_published(self):
+        """A file imported before the municipalities were kept is loaded again by the next run (D-049 of 2026-12-02)."""
+        directory = Directory.objects.get(pk=1)
+        Municipality.objects.filter(generation=self.generation).delete()
+        self.assertFalse(importer._is_published(directory, "0" * 64, repair=False))
+
+    def test_an_import_keeps_each_municipality_once_and_pruning_removes_it_with_its_generation(self):
+        head = "STN_LABEL;ADR_NUMBER;ZIP_LABEL;BDG_EGID;ADR_EDID;ADR_EASTING;ADR_NORTHING;COM_NAME;COM_CANTON\n"
+        rows = (
+            "A Street;1;9999 Town;1;0;2600001;1200001;Ittigen;BE\n"
+            "A Street;2;9999 Town;2;0;2600002;1200002;Ittigen;BE\n"
+            "B Street;1;9998 Other;3;0;2600003;1200003;Oberhofen am Thunersee;BE\n"
+            "C Street;1;9997 Third;4;0;;;;\n"
+        )
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(importer.CSV_NAME, (head + rows).encode("utf-8-sig"))
+        self.assertEqual(importer._publish(io.BytesIO(output.getvalue()), "1" * 64, timezone.localdate()), 4)
+        generation = Directory.objects.get(pk=1).generation
+        self.assertEqual(
+            sorted(Municipality.objects.filter(generation=generation).values_list("name", "canton")),
+            [("Ittigen", "BE"), ("Oberhofen am Thunersee", "BE")],
+        )
+        self.assertEqual(
+            sorted(Address.objects.filter(generation=generation).values_list("street", "house_number", "municipality__name")),
+            [("A Street", "1", "Ittigen"), ("A Street", "2", "Ittigen"), ("B Street", "1", "Oberhofen am Thunersee"),
+             ("C Street", "1", None)],
+        )
+        self.assertTrue(importer._is_published(Directory.objects.get(pk=1), "1" * 64, repair=False))
+        # The previous generation is kept with its municipality; a generation that is not kept loses it.
+        self.assertEqual(Municipality.objects.filter(generation=self.generation).count(), 1)
+        importer.prune_old_generations({generation})
+        self.assertEqual(set(Municipality.objects.values_list("generation", flat=True)), {generation})
+
+    def test_a_file_with_more_municipalities_than_the_limit_is_refused_and_leaves_no_rows(self):
+        head = "STN_LABEL;ADR_NUMBER;ZIP_LABEL;BDG_EGID;ADR_EDID;ADR_EASTING;ADR_NORTHING;COM_NAME;COM_CANTON\n"
+        rows = "".join(f"A Street;{n};9999 Town;{n};0;2600001;1200001;Municipality{chr(64 + n)};BE\n" for n in (1, 2, 3))
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(importer.CSV_NAME, (head + rows).encode("utf-8-sig"))
+        self.assertEqual(importer.MAX_MUNICIPALITIES, 5000)
+        with mock.patch.object(importer, "MAX_MUNICIPALITIES", 2):
+            with self.assertRaisesMessage(importer.ImportFailure, "Invalid address field."):
+                importer._publish(io.BytesIO(output.getvalue()), "1" * 64, timezone.localdate())
+        self.assertEqual(Directory.objects.get(pk=1).generation, self.generation)
+        self.assertEqual(set(Municipality.objects.values_list("generation", flat=True)), {self.generation})
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {self.generation})
 
     def test_a_directory_without_lookup_rows_is_imported_again_although_the_checksum_is_unchanged(self):
         AddressPlace.objects.all().delete()
@@ -404,7 +448,7 @@ class InPlaceMigrationTests(TransactionTestCase):
         for name in (
             "0020_lookup_tables_and_house_index", "0021_addressplace_centre",
             "0022_import_queue_and_published_figures", "0023_importrequest_worker_seen_at",
-            "0024_address_generation_egid_index",
+            "0024_address_generation_egid_index", "0025_municipalities",
         ):
             self.assertTrue(loader.get_migration("addresses", name).in_place, name)
         for name in ("0010_address_coordinates", "0019_importrequest_progress_units_and_more"):
@@ -432,6 +476,11 @@ class InPlaceMigrationTests(TransactionTestCase):
                 streets_of(generation), {("Ittigenstrasse", "3063", "Ittigen"), ("Hauptstrasse", "3000", "Bern")}
             )
             self.assertIn("addr_house", self.indexes(alias, "addresses_address"))
+            # 0025: the municipalities come with the next import; the addresses and the file stay.
+            self.assertIn("addresses_municipality", self.tables(alias))
+            self.assertIn("addr_municipality", self.indexes(alias, "addresses_address"))
+            self.assertEqual(Address.objects.filter(municipality__isnull=False).count(), 0)
+            self.assertFalse(importer._is_published(Directory.objects.get(pk=1), "c" * 64, repair=False))
             self.assertFalse(directory_setup.reset_marker(path).exists())
 
     def test_the_setup_queues_no_import_and_changes_no_job_for_them(self):

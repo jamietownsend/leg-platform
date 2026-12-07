@@ -168,8 +168,8 @@ def _record(now):
     )
     if stations["count"]:
         results[ImportRequest.Source.TRANSFORMER] = stations["finished"]
-        job.last_transformer_postal_codes = ", ".join(
-            sorted(TransformerStation.objects.values_list("postal_code", flat=True).distinct())
+        job.last_transformer_municipalities = ", ".join(
+            sorted(TransformerStation.objects.exclude(municipality="").values_list("municipality", flat=True).distinct())
         )[:255]
         job.last_transformer_buildings = stations["count"]
         job.last_transformer_with_name = stations["named"]

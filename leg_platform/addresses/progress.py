@@ -26,7 +26,7 @@ class Progress:
         self.changed_at = None
         # The data rows of the CSV that the run reads, once counted after the download; None when unknown (D-122).
         self.rows_total = None
-        # Buildings per postal code: the total (the EGIDs with coordinates) and the done ones (transformer scan, D-122).
+        # Buildings per municipality: the total (the EGIDs with coordinates) and the done ones (transformer scan, D-122).
         self.buildings_total = {}
         self.buildings_done = {}
         # In-progress figures of the run (D-132): the data date of the file and the rejected and skipped rows so far.
@@ -68,7 +68,7 @@ class Progress:
         self.changed_at = timezone.now()
 
     def add_buildings(self, counts):
-        """Buildings of the tile that is done, per postal code."""
+        """Buildings of the tile that is done, per municipality."""
         for code, count in dict(counts).items():
             key = str(code)
             self.buildings_done[key] = self.buildings_done.get(key, 0) + int(count)

@@ -13,13 +13,16 @@ from django.db.migrations.operations.special import RunPython, RunSQL, SeparateD
 
 from . import jobs, published
 from .models import (
-    Address, AddressPlace, AddressStreet, Directory, ImportRequest, Plant, PlantRegister, TransformerStation,
+    Address, AddressPlace, AddressStreet, Directory, ImportRequest, Municipality, Plant, PlantRegister,
+    TransformerStation,
 )
 from .sqlite.base import DatabaseWrapper
 from .storage import DIRECTORY_ALIAS, directory_open_guard, rebuilding_directory, reset_marker
 
 # The models of the directory file (``router.DIRECTORY_MODELS`` names the same ones for the router).
-DIRECTORY_MODEL_CLASSES = (Address, AddressPlace, AddressStreet, Directory, Plant, PlantRegister, TransformerStation)
+DIRECTORY_MODEL_CLASSES = (
+    Address, AddressPlace, AddressStreet, Directory, Municipality, Plant, PlantRegister, TransformerStation,
+)
 
 
 def _changes_directory(migration):

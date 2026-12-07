@@ -11,7 +11,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from leg_platform.addresses.models import DIRECTORY_ALIAS, Address, AddressPlace, AddressStreet, Directory
+from leg_platform.addresses.models import (
+    DIRECTORY_ALIAS, Address, AddressPlace, AddressStreet, Directory, Municipality,
+)
 from leg_platform.addresses.storage import mark_writer
 
 # Not a SHA-256 value, so it never equals the checksum of a real import.
@@ -50,6 +52,9 @@ def ensure_replaceable(directory, has_addresses: bool) -> None:
         )
 
 
+SYNTHETIC_MUNICIPALITY = ("Example Municipality", "BE")
+
+
 def replace_directory(rows=SYNTHETIC_ROWS) -> int:
     """Replace all addresses with ``rows`` and publish them as one new generation."""
     generation = uuid.uuid4()
@@ -58,6 +63,11 @@ def replace_directory(rows=SYNTHETIC_ROWS) -> int:
         # The lookup tables of the deleted generations (the addresses below fill those of the new one).
         AddressStreet.objects.all().delete()
         AddressPlace.objects.all().delete()
+        Municipality.objects.all().delete()
+        # One invented municipality, so that the picker of the service area has something to offer (D-118).
+        municipality = Municipality.objects.create(
+            generation=generation, name=SYNTHETIC_MUNICIPALITY[0], canton=SYNTHETIC_MUNICIPALITY[1],
+        )
         Address.objects.bulk_create(
             [
                 Address(
@@ -68,6 +78,7 @@ def replace_directory(rows=SYNTHETIC_ROWS) -> int:
                     locality=locality,
                     egid=SYNTHETIC_EGID_BASE + number,
                     entrance_id=0,
+                    municipality=municipality,
                 )
                 for number, (street, house_number, postal_code, locality) in enumerate(rows, start=1)
             ]

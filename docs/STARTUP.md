@@ -268,7 +268,7 @@ Without a directory the forms show no suggestions (D-066, D-111). To test sugges
 .\.venv\Scripts\python manage.py seed_local_address_directory
 ```
 
-* Loads eight invented addresses (postal codes 9997 to 9999) into the local directory file. The tables must exist (section 5). After a pull that adds an address directory migration, run the second command of section 5 again.
+* Loads eight invented addresses (postal codes 9997 to 9999) and one invented municipality ("Example Municipality", so that the list "Gemeinden des Versorgungsgebiets" of the administration offers something) into the local directory file. The tables must exist (section 5). After a pull that adds an address directory migration, run the second command of section 5 again.
 * **Refuses to run unless `APP_ENV=local`.** Refuses to replace a directory whose checksum is not its synthetic marker (a real import is never overwritten). Run it again to replace the synthetic rows. No restart needed.
 * Typing `Exa` in the street field gives "Example Street"; `9999` in the postal code gives "Example Town"; `Tes` in the town gives "9997 Test Village". Real street names give nothing.
 * The ranking of the LEG's area (D-111) follows the "Invoice sender" address in the settings of the management area: set its postal code to 9999 and its town to "Example Town" to see these addresses first.

@@ -1,6 +1,8 @@
+from django import forms
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import DatabaseError, transaction
+from django.forms.widgets import Script
 from django.http import Http404, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse, StreamingHttpResponse
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -16,21 +18,76 @@ from leg_platform.log_filters import redact_personal_data, redact_tokens
 
 from . import housekeeping, jobs, status
 from .limits import allow_request
-from .models import HousekeepingStatus, ImportLogEntry, ImportRequest, ServicePostalCode
+from .models import (
+    Directory, HousekeepingStatus, ImportLogEntry, ImportRequest, Municipality, ServiceMunicipality,
+)
 
 PERMISSION = "addresses.request_directory_import"
-# The postal codes of the service area of the transformer station scan (D-118); its own right, like the one above.
+# The municipalities of the service area of the transformer station scan (D-118); its own right, like the one above.
 SERVICE_AREA_PERMISSION = "addresses.manage_service_areas"
 # How often the page asks for the status while an import is queued or running (seconds); a hidden tab asks not at all
 # (D-133).
 POLL_SECONDS = 5
 
 
-@admin.register(ServicePostalCode)
-class ServicePostalCodeAdmin(admin.ModelAdmin):
-    # Only the right ``addresses.manage_service_areas`` (D-118): view, add, change and delete of the postal codes.
-    list_display = ("postal_code",)
-    search_fields = ("postal_code",)
+def directory_municipalities():
+    """(canton, name) of every municipality of the published address directory, sorted; [] while it has none or cannot
+    be read (a new instance, a directory imported before the municipalities were kept, a rebuild)."""
+    try:
+        generation = Directory.objects.filter(pk=1).values_list("generation", flat=True).first()
+        if generation is None:
+            return []
+        return list(
+            Municipality.objects.filter(generation=generation).order_by("canton", "name").values_list("canton", "name")
+        )
+    except DatabaseError:
+        return []
+
+
+class ServiceMunicipalityForm(forms.ModelForm):
+    """Canton first, then one of its municipalities: both are lists of the published address directory, nothing is
+    typed (D-118). The script only narrows the second list to the chosen canton; the server checks the pair."""
+
+    canton = forms.ChoiceField(label=gettext_lazy("Canton"))
+    name = forms.ChoiceField(label=gettext_lazy("Municipality"))
+
+    class Meta:
+        model = ServiceMunicipality
+        fields = ("canton", "name")
+
+    class Media:
+        js = [Script("js/service-municipality.js", defer=True)]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.known = directory_municipalities()
+        cantons = sorted({canton for canton, _name in self.known})
+        empty = [("", "---------")]
+        self.fields["canton"].choices = empty + [(canton, canton) for canton in cantons]
+        # One group per canton: without the script the list is still complete and ordered.
+        self.fields["name"].choices = empty + [
+            (canton, [(name, name) for known_canton, name in self.known if known_canton == canton])
+            for canton in cantons
+        ]
+        if not self.known:
+            self.fields["name"].help_text = _(
+                "The address directory holds no municipalities yet. Import the address directory first."
+            )
+
+    def clean(self):
+        cleaned = super().clean()
+        canton, name = cleaned.get("canton"), cleaned.get("name")
+        if canton and name and (canton, name) not in set(self.known):
+            raise ValidationError(_("Choose a municipality of the chosen canton."))
+        return cleaned
+
+
+@admin.register(ServiceMunicipality)
+class ServiceMunicipalityAdmin(admin.ModelAdmin):
+    # Only the right ``addresses.manage_service_areas`` (D-118): view, add, change and delete of the municipalities.
+    form = ServiceMunicipalityForm
+    list_display = ("name", "canton")
+    search_fields = ("name",)
 
     def has_module_permission(self, request):
         return request.user.has_perm(SERVICE_AREA_PERMISSION)
@@ -47,7 +104,8 @@ class ServicePostalCodeAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return request.user.has_perm(SERVICE_AREA_PERMISSION)
 
-    # Every change is a security event (D-118) with the postal codes of the service area after the change, nothing else.
+    # Every change is a security event (D-118) with the municipalities of the service area after the change (public
+    # names of the official directory), nothing else.
     def save_model(self, request, obj, form, change):
         with transaction.atomic():
             super().save_model(request, obj, form, change)
@@ -65,8 +123,8 @@ class ServicePostalCodeAdmin(admin.ModelAdmin):
 
     @staticmethod
     def _record_change(request):
-        codes = ServicePostalCode.objects.order_by("postal_code").values_list("postal_code", flat=True)
-        detail = "postal codes: " + (", ".join(codes) or "none")
+        names = ServiceMunicipality.objects.order_by("name").values_list("name", flat=True)
+        detail = "municipalities: " + (", ".join(names) or "none")
         security_log.record(SecurityEvent.Event.SERVICE_AREA_CHANGED, actor=request.user, detail=detail)
 
 

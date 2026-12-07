@@ -173,7 +173,7 @@ class UserModelConfigurationTests(SimpleTestCase):
                 "axes.AccessFailureLog",
                 "addresses.HousekeepingStatus",
                 "addresses.ImportRequest",
-                "addresses.ServicePostalCode",
+                "addresses.ServiceMunicipality",
                 "auth.Group",
                 "community.GridOperator",
                 # Plain read-only tables of the management data (D-091).

@@ -3,7 +3,6 @@
 import uuid
 from datetime import time, timedelta
 
-from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -56,6 +55,23 @@ class AddressQuerySet(models.QuerySet):
         return created
 
 
+class Municipality(models.Model):
+    """One political municipality of a generation (about 2,100 rows; columns COM_NAME and COM_CANTON of the official
+    file, D-049 amendment of 2026-12-02). An address names its municipality by the key of this row, so the name is
+    stored once. The area of the transformer station scan is chosen from these rows (D-118)."""
+
+    generation = models.UUIDField(editable=False)
+    name = models.CharField(max_length=100)
+    canton = models.CharField(max_length=2)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            # Also the index of the picker: the municipalities of a canton, by name.
+            models.UniqueConstraint(fields=["generation", "canton", "name"], name="municipality_canton_name"),
+        ]
+
+
 class Address(models.Model):
     generation = models.UUIDField(editable=False)
     street = models.CharField(max_length=255)
@@ -77,6 +93,13 @@ class Address(models.Model):
     # 2026-10-25). Null: the file gives none. Used for the transformer station match (D-118).
     easting = models.DecimalField(max_digits=10, decimal_places=3, null=True, editable=False)
     northing = models.DecimalField(max_digits=10, decimal_places=3, null=True, editable=False)
+    # The political municipality (``Municipality`` of the same generation). Null: a generation imported before the
+    # municipalities were kept, or a row of the file without one. No database constraint: the rows of a generation are
+    # inserted and deleted in bulk, and the municipality rows are deleted with their generation.
+    municipality = models.ForeignKey(
+        Municipality, null=True, on_delete=models.DO_NOTHING, db_constraint=False, db_index=False, related_name="+",
+        editable=False,
+    )
 
     objects = AddressQuerySet.as_manager()
 
@@ -111,6 +134,9 @@ class Address(models.Model):
             ),
             # Is a building (EGID) in the current generation: the transformer station of a location (D-118).
             models.Index(fields=["generation", "egid"], name="addr_generation_egid"),
+            # The addresses of a municipality: the buildings of the transformer station scan (D-118). The key of a
+            # municipality belongs to one generation, so the generation is not part of the index.
+            models.Index(fields=["municipality"], name="addr_municipality"),
         ]
 
     def fill_keys(self):
@@ -271,7 +297,7 @@ class ImportRequest(models.Model):
     progress_at = models.DateTimeField(null=True, editable=False)
     # Consecutive runs of the address directory that found the file unchanged (D-122).
     unchanged_runs = models.PositiveIntegerField(default=0, editable=False)
-    # The rows of the CSV of the running job (None: unknown) and the building counts per postal code (D-122).
+    # The rows of the CSV of the running job (None: unknown) and the building counts per municipality (D-122).
     rows_total = models.PositiveIntegerField(null=True, editable=False)
     progress_units = models.JSONField(null=True, editable=False)
     # The safe, fixed text of the last failure (``importer.ImportFailure``); never upstream data.
@@ -303,7 +329,7 @@ class ImportRequest(models.Model):
     last_transformer_state = models.CharField(max_length=12, blank=True, default="", editable=False)
     last_transformer_finished_at = models.DateTimeField(null=True, editable=False)
     last_transformer_error = models.CharField(max_length=255, blank=True, default="", editable=False)
-    last_transformer_postal_codes = models.CharField(max_length=255, blank=True, default="", editable=False)
+    last_transformer_municipalities = models.CharField(max_length=255, blank=True, default="", editable=False)
     last_transformer_buildings = models.PositiveIntegerField(null=True, editable=False)
     last_transformer_with_name = models.PositiveIntegerField(null=True, editable=False)
     # The result of the last address directory run (D-132): like ``last_plant_*``, so that the page shows one row per
@@ -357,32 +383,33 @@ class PublishedFigures(models.Model):
         default_permissions = ()
 
 
-class ServicePostalCode(models.Model):
-    """A postal code of the area the LEG serves; the transformer station scan covers these postal codes (D-118).
+class ServiceMunicipality(models.Model):
+    """A political municipality of the area the LEG serves; the transformer station scan covers the buildings of these
+    municipalities (D-118, amendment of 2026-12-02).
 
-    Instance data: entered by staff in the administration (right ``addresses.manage_service_areas``), never in code.
+    Instance data: chosen by staff in the administration (right ``addresses.manage_service_areas``) from the
+    municipalities of the published address directory, never typed and never in code. The key is the name; the canton
+    is kept for the list and the picker. Application database: an address import does not touch it.
     """
 
-    postal_code = models.CharField(
-        max_length=4, unique=True, verbose_name=_("Postal code"),
-        validators=[RegexValidator(r"^[1-9][0-9]{3}$", message=_("Enter a Swiss postal code with four digits."))],
-    )
+    name = models.CharField(max_length=100, unique=True, verbose_name=_("Municipality"))
+    canton = models.CharField(max_length=2, verbose_name=_("Canton"))
 
     class Meta:
         default_permissions = ()
-        ordering = ["postal_code"]
-        permissions = [("manage_service_areas", _("Can manage the postal codes of the service area"))]
-        verbose_name = _("Postal code of the service area")
-        verbose_name_plural = _("Postal codes of the service area")
+        ordering = ["name"]
+        permissions = [("manage_service_areas", _("Can manage the municipalities of the service area"))]
+        verbose_name = _("Municipality of the service area")
+        verbose_name_plural = _("Municipalities of the service area")
 
     def __str__(self):
-        return self.postal_code
+        return f"{self.name} ({self.canton})"
 
 
 class TransformerStation(models.Model):
     """The transformer station of one building, from the public BKW high-discount map (D-118). In the address directory
     file (alias ``addresses``): one row per building (EGID), with no foreign key to the address generation. A weekly scan
-    replaces the rows of the postal codes it scanned; a lookup joins them to the current generation by EGID.
+    replaces the rows of the municipalities it scanned; a lookup joins them to the current generation by EGID.
     """
 
     class Match(models.TextChoices):
@@ -391,7 +418,9 @@ class TransformerStation(models.Model):
         NONE = "none", _("No dot")
 
     egid = models.PositiveIntegerField(unique=True, editable=False)
-    postal_code = models.CharField(max_length=4, db_index=True, editable=False)
+    # The name of the municipality of the building (``Municipality.name``). "": a row of a scan by postal codes (before
+    # 2026-12-02); the next complete scan removes those rows.
+    municipality = models.CharField(max_length=100, db_index=True, blank=True, default="", editable=False)
     # The cleaned name only (``transformers.CLEAN_NAME``), never the raw text of the map; "" when the map shows none.
     name = models.CharField(max_length=64, blank=True, default="", editable=False)
     match = models.CharField(max_length=8, choices=Match, editable=False)

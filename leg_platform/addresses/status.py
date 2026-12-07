@@ -36,6 +36,9 @@ REASONS = {
     "Missing EGID column.": _("The official file has no building number (EGID) column. Nothing was changed."),
     "Missing entrance column.": _("The official file has no entrance number (ADR_EDID) column. Nothing was changed."),
     "Missing coordinate column.": _("The official file has no coordinate (ADR_EASTING, ADR_NORTHING) columns. Nothing was changed."),
+    "Missing municipality column.": _(
+        "The official file has no municipality (COM_NAME, COM_CANTON) columns. Nothing was changed."
+    ),
     "Invalid CSV row count or width.": _("The official file does not have the expected content."),
     "Invalid postal label.": _("The official file contains an invalid postal code."),
     "Empty directory.": _("The official file contains no addresses."),
@@ -58,10 +61,35 @@ REASONS = {
     jobs.MAP_UNREACHABLE: _("The map server could not be reached. Try again later."),
     jobs.MAP_ANSWER: _("The map server did not answer as expected."),
     jobs.MAP_TOO_LONG: _("The scan took longer than allowed."),
-    jobs.MAP_TOO_MANY_TILES: _("The postal codes cover too large an area for one scan. Use fewer postal codes."),
+    jobs.MAP_TOO_MANY_TILES: _("The municipalities cover too large an area for one scan. Choose fewer municipalities."),
     jobs.MAP_UNREADABLE: _("The map could not be read."),
-    jobs.SCAN_NO_POSTAL_CODES: _("No postal code is set for the scan."),
-    jobs.SCAN_NO_BUILDINGS: _("No buildings with a position were found for the postal codes."),
+    jobs.SCAN_NO_MUNICIPALITIES: _(
+        "No municipality is chosen for the scan. Choose the municipalities of the service area in the administration."
+    ),
+    jobs.SCAN_NO_DIRECTORY: _(
+        "The address directory has not been imported yet. Import it first, then start the transformer station scan again."
+    ),
+    jobs.SCAN_NO_BUILDINGS: _("No buildings with a position were found for the municipalities."),
+    jobs.SCAN_AREA_MISMATCH: _(
+        "The buildings of a chosen municipality do not lie inside its boundary. The scan was not run and nothing was changed."
+    ),
+    jobs.SCAN_NO_LABEL_FORM: _(
+        "The labels of a chosen municipality could not be read for certain. Nothing was changed."
+    ),
+    jobs.SCAN_NAMES_DROPPED: _(
+        "Far fewer buildings than before got a transformer station. Nothing was changed."
+    ),
+    jobs.SCAN_NO_MUNICIPALITY_DATA: _(
+        "The address directory holds no municipalities yet. Import the address directory, then run the scan again."
+    ),
+    jobs.SCAN_MUNICIPALITY_UNKNOWN: _(
+        "A chosen municipality is no longer in the address directory. Check the municipalities of the service area."
+    ),
+    jobs.BOUNDARY_UNREACHABLE: _("The service for the municipality boundaries could not be reached. Try again later."),
+    jobs.BOUNDARY_ANSWER: _("The service for the municipality boundaries did not answer as expected."),
+    jobs.BOUNDARY_MISSING: _(
+        "No current boundary is available for a chosen municipality. Check the municipalities of the service area."
+    ),
     jobs.SCAN_READER_MISSING: _("The map reader is not installed on this server."),
     "The plant register could not be downloaded or read.": _(
         "The plant register could not be downloaded or read. Check the network connection and try again."
@@ -170,20 +198,20 @@ STALL_AFTER = timedelta(minutes=10)
 
 
 def _buildings_lines(units):
-    """One line per postal code and one for all, "x of y buildings"; a code without a known total shows x only."""
+    """One line per municipality and one for all, "x of y buildings"; one without a known total shows x only."""
     units = units or {}
     done = {str(code): int(count) for code, count in (units.get("done") or {}).items()}
     total = {str(code): int(count) for code, count in (units.get("total") or {}).items()}
     lines = []
     for code in sorted(set(done) | set(total)):
         if code in total:
-            lines.append(gettext("Postal code %(code)s: %(done)s of %(total)s buildings") % {
-                "code": code, "done": count_text(done.get(code, 0)), "total": count_text(total[code]),
+            lines.append(gettext("%(municipality)s: %(done)s of %(total)s buildings") % {
+                "municipality": code, "done": count_text(done.get(code, 0)), "total": count_text(total[code]),
             })
         else:
-            lines.append(gettext("Postal code %(code)s: %(done)s buildings") % {"code": code, "done": done[code]})
+            lines.append(gettext("%(municipality)s: %(done)s buildings") % {"municipality": code, "done": done[code]})
     if total:
-        lines.append(gettext("All postal codes: %(done)s of %(total)s buildings") % {
+        lines.append(gettext("All municipalities: %(done)s of %(total)s buildings") % {
             "done": count_text(sum(done.get(code, 0) for code in total)), "total": count_text(sum(total.values())),
         })
     return lines
@@ -191,7 +219,7 @@ def _buildings_lines(units):
 
 def progress_lines(job, source, now):
     """The progress of a running job of ``source`` (D-121, D-122): the last progress and, after ``STALL_AFTER``, the stall
-    warning; the rows read (x of y, or x alone when the total is unknown); the buildings per postal code of the transformer
+    warning; the rows read (x of y, or x alone when the total is unknown); the buildings per municipality of the transformer
     scan. A percentage is never computed here."""
     result = {
         "progress_text": "", "stall_text": "", "progress_stalled": False, "rows_text": "", "buildings_lines": [],
@@ -320,7 +348,7 @@ def _published_figures(source, job, running, now):
         codes_pending = ", ".join(sorted((job.progress_units or {}).get("total") or {})) if running else ""
         figures = [
             _figure("finished_at", _("Last scan"), _when(job.last_transformer_finished_at) if has_stats else ""),
-            _figure("postal_codes", _("Postal codes"), job.last_transformer_postal_codes if has_stats else "",
+            _figure("municipalities", _("Municipalities"), job.last_transformer_municipalities if has_stats else "",
                     (codes_pending or "–") if running else None),
             _figure("rows", _("Buildings"), count_text(buildings) if has_stats else "",
                     count_text(done) if running and done else ("–" if running else None)),

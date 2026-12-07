@@ -28,8 +28,8 @@ Licences as declared in the package metadata of the installed versions (checked 
 | reportlab | BSD-3-Clause (bundled `LICENSE` is the 3-clause BSD licence of ReportLab Inc.) | PDF printing of the lists of the management area (D-082, D-083) |
 | numpy | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 (metadata of 2.5.4) | Pixel arrays of the transformer station scan (D-118; server only, `requirements/transformers.txt`) |
 | scipy | BSD-3-Clause (classifier "BSD License"; version 1.18.1) | Dot detection and nearest-point matching of the transformer station scan (D-118; server only) |
-| opencv-python-headless | Apache-2.0 (metadata of 5.0.0.93) | Image handling of the transformer station scan (D-118; server only) |
-| rapidocr-onnxruntime | Apache-2.0 (metadata of 1.2.3) | Reading the labels of the map in the transformer station scan (D-118; server only) |
+| opencv-python-headless | Apache-2.0 (metadata of 5.0.0.93) | Resizing the label crops of the transformer station scan (D-118; server only) |
+| rapidocr-onnxruntime | Apache-2.0 (metadata of 1.2.3) | Its bundled recognition model file reads the labels of the map in the transformer station scan; the package itself is not imported (D-118; server only) |
 | python-stdnum | LGPL-2.1-or-later (bundled `licenses/COPYING` is the LGPL 2.1) | Checksum and country structure of the IBAN of a person (D-087); used unmodified as an imported library |
 
 Transitive dependencies:
@@ -45,7 +45,7 @@ Transitive dependencies:
 | charset-normalizer | MIT | requests, reportlab |
 | Pillow | MIT-CMU (`License-Expression` of 13.0.0) | reportlab (declared dependency `pillow>=9.0.0`; LEG-Platform draws no image) |
 | certifi | MPL-2.0 | requests |
-| onnxruntime | MIT (metadata of 1.31.0) | rapidocr-onnxruntime (D-118; server only) |
+| onnxruntime | MIT (metadata of 1.31.0) | rapidocr-onnxruntime; used directly by the transformer station scan to run the recognition model (D-118; server only) |
 | cffi | MIT-0 | cryptography |
 | pycparser | BSD-3-Clause | cffi |
 | typing_extensions | PSF-2.0 | django-countries |
