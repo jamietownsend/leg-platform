@@ -19,6 +19,7 @@ from leg_platform.community.models import GridOperator, HistoryEntry, Management
 from leg_platform.community.tests.helpers import staff_user
 
 URL = reverse("management:settings")
+OPERATOR_FORM = reverse("admin:community_gridoperator_change", args=(1,))
 OPERATOR = "Netzbetreiber Beispiel"
 VALID = {
     "sender_street": "Musterstrasse", "sender_house_number": "1", "sender_address_addition": "",
@@ -88,13 +89,23 @@ class SettingsPageTests(TestCase):
 
         self.assertIn('<span class="mgmt-row-label">Netzbetreiber</span>', html)
         self.assertIn(f'<span class="mgmt-operator">{OPERATOR}</span>', html)
-        self.assertNotIn(reverse("admin:community_gridoperator_change", args=(1,)), html)
+        self.assertNotIn(OPERATOR_FORM, html)
+        self.assertNotIn("noch nicht festgelegt", html)  # a name is entered: no banner
 
-    def test_the_operator_is_a_link_to_its_form_for_a_system_administrator(self):
+    def test_the_operator_is_a_link_to_its_form_in_a_new_tab_for_a_system_administrator(self):
         html = self.page(self.login(self.administrator))
 
         self.assertIn('<span class="mgmt-row-label">Netzbetreiber</span>', html)
-        self.assertIn(f'<a href="/admin/community/gridoperator/1/change/">{OPERATOR}</a>', html)
+        # A new tab (D-086, D-131 pattern): the unsaved entries of the settings form stay in this tab.
+        self.assertIn(
+            f'<span class="mgmt-operator"><a href="{OPERATOR_FORM}" target="_blank" rel="noopener noreferrer" '
+            f'aria-label="{OPERATOR} (öffnet in neuem Tab)">{OPERATOR}<svg class="frame-icon mgmt-external" '
+            'aria-hidden="true"><use href="#i-external"/></svg></a></span>',
+            html,
+        )
+        self.assertIn('<symbol id="i-external"', html)  # the icon the link uses is on the page
+        self.assertEqual(html.count(OPERATOR_FORM), 1)  # a name is entered: no banner with a second link
+        self.assertNotIn("noch nicht festgelegt", html)
 
     def test_without_a_name_the_page_shows_the_neutral_word_in_its_place(self):
         GridOperator.objects.filter(pk=1).update(name="")
@@ -103,6 +114,39 @@ class SettingsPageTests(TestCase):
 
         self.assertIn('<span class="mgmt-operator">Netzbetreiber</span>', html)
         self.assertIn("Gilt für alle Messpunkte. Die Netzbetreiber vergibt den Identifikator.", html)
+
+    def test_without_a_name_a_banner_asks_a_system_administrator_to_set_it_first_in_a_new_tab(self):
+        GridOperator.objects.filter(pk=1).update(name="")
+
+        html = self.page(self.login(self.administrator))
+
+        banner = html[html.index('<div class="mgmt-banner" role="status">'):]
+        banner = banner[: banner.index("</div>")]
+        self.assertIn(
+            "Der Netzbetreiber ist noch nicht festgelegt. Legen Sie ihn zuerst in der Systemverwaltung fest.", banner
+        )
+        self.assertIn(
+            f'<a href="{OPERATOR_FORM}" target="_blank" rel="noopener noreferrer" '
+            'aria-label="Netzbetreiber festlegen (öffnet in neuem Tab)">Netzbetreiber festlegen<svg', banner
+        )
+        # The banner is above the first card, inside the form, and the line of the card links in a new tab too.
+        self.assertLess(html.index("noch nicht festgelegt"), html.index('id="sender-title"'))
+        self.assertGreater(html.index("noch nicht festgelegt"), html.index('<form method="post" novalidate'))
+        self.assertEqual(html.count(f'<a href="{OPERATOR_FORM}" target="_blank" rel="noopener noreferrer"'), 2)
+        self.assertNotIn(f'<a href="{OPERATOR_FORM}">', html)
+
+    def test_without_a_name_a_staff_account_reads_who_sets_it_and_gets_no_link(self):
+        GridOperator.objects.filter(pk=1).update(name="")
+
+        html = self.page()
+
+        self.assertIn(
+            "Der Netzbetreiber ist noch nicht festgelegt. Ein Systemadministrator muss ihn zuerst in der "
+            "Systemverwaltung festlegen.",
+            html,
+        )
+        self.assertNotIn(OPERATOR_FORM, html)
+        self.assertNotIn("Legen Sie ihn zuerst", html)
 
     def test_the_defaults_come_from_the_row_and_the_page_needs_no_inline_code(self):
         html = self.page()

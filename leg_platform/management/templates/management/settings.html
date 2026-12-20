@@ -5,7 +5,9 @@ The settings page (LEG-Design-Vorgaben/verwaltung/einstellungen; D-077): three c
 run) and the chapter "Reminders and deadlines" (D-103). The banner (the suggestion of the address directory with "Accept" and "Do not accept") or the notice
 (the directory does not know the address) is at the top of the first card; it is made on the server. The card
 "Metering points" starts with a read-only line that names the grid operator of the instance; for a system
-administrator the name is a link to its form in the administration (D-086).
+administrator the name is a link to its form in the administration, in a new tab so that unsaved entries stay
+(D-086). While no grid operator name is entered, a banner above the cards says it has to be set first (with the same
+link for a system administrator).
 {% endcomment %}
 {% block inner_class %}mgmt-page mgmt-settings{% endblock %}
 {% block page_content %}
@@ -14,6 +16,9 @@ administrator the name is a link to its form in the administration (D-086).
     {% csrf_token %}
     {% include "management/_default_submit.html" %}
     {% include "accounts/_error_summary.html" %}
+    {% if operator_missing %}
+      <div class="mgmt-banner" role="status"><p>{% if operator_url %}{% translate "The grid operator is not set yet. Set it first in the system administration." %} {% translate "Set the grid operator" as operator_link_text %}{% include "management/_operator_link.html" with url=operator_url text=operator_link_text %}{% else %}{% translate "The grid operator is not set yet. A system administrator has to set it first in the system administration." %}{% endif %}</p></div>
+    {% endif %}
 
     <section class="mgmt-card" aria-labelledby="sender-title">
       <h2 id="sender-title">{% translate "Invoice sender" %}</h2>
@@ -31,7 +36,7 @@ administrator the name is a link to its form in the administration (D-086).
 
     <section class="mgmt-card" aria-labelledby="metering-title">
       <h2 id="metering-title">{% translate "Metering points" %}</h2>
-      <div class="mgmt-row"><span class="mgmt-row-label">{% translate "Grid operator" %}</span><span class="mgmt-operator">{% if operator_url %}<a href="{{ operator_url }}">{{ operator_name }}</a>{% else %}{{ operator_name }}{% endif %}</span></div>
+      <div class="mgmt-row"><span class="mgmt-row-label">{% translate "Grid operator" %}</span><span class="mgmt-operator">{% if operator_url %}{% include "management/_operator_link.html" with url=operator_url text=operator_name %}{% else %}{{ operator_name }}{% endif %}</span></div>
       {% include "management/_field_row.html" with field=form.country_code %}
       {% include "management/_field_row.html" with field=form.identifier %}
       <div class="mgmt-row"><span class="mgmt-row-label"></span><span class="mgmt-hint">{% blocktranslate %}Applies to all metering points. The {{ operator }} assigns the identifier.{% endblocktranslate %}</span></div>

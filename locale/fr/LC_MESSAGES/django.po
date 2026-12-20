@@ -4894,6 +4894,15 @@ msgstr "Résiliation au %(date)s"
 msgid "Grid operator"
 msgstr "Gestionnaire de réseau"
 
+msgid "The grid operator is not set yet. Set it first in the system administration."
+msgstr "Le gestionnaire de réseau n’est pas encore défini. Définissez-le d’abord dans l’administration système."
+
+msgid "The grid operator is not set yet. A system administrator has to set it first in the system administration."
+msgstr "Le gestionnaire de réseau n’est pas encore défini. Un administrateur système doit d’abord le définir dans l’administration système."
+
+msgid "Set the grid operator"
+msgstr "Définir le gestionnaire de réseau"
+
 msgid "Add change"
 msgstr "Ajouter une modification"
 

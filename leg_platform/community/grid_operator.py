@@ -19,6 +19,13 @@ def name():
     return value or str(FALLBACK)
 
 
+def is_set():
+    """True once a system administrator has entered the grid operator name."""
+    from leg_platform.community.models import GridOperator
+
+    return GridOperator.objects.filter(pk=1).exclude(name="").exists()
+
+
 def _filled(message):
     return str(message) % {"operator": name()}
 

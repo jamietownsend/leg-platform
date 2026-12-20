@@ -4891,6 +4891,15 @@ msgstr "Kündigung zum %(date)s"
 msgid "Grid operator"
 msgstr "Netzbetreiber"
 
+msgid "The grid operator is not set yet. Set it first in the system administration."
+msgstr "Der Netzbetreiber ist noch nicht festgelegt. Legen Sie ihn zuerst in der Systemverwaltung fest."
+
+msgid "The grid operator is not set yet. A system administrator has to set it first in the system administration."
+msgstr "Der Netzbetreiber ist noch nicht festgelegt. Ein Systemadministrator muss ihn zuerst in der Systemverwaltung festlegen."
+
+msgid "Set the grid operator"
+msgstr "Netzbetreiber festlegen"
+
 msgid "Add change"
 msgstr "Änderung hinzufügen"
 

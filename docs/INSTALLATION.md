@@ -18,7 +18,7 @@ Colours are six-digit hexadecimal values. The application refuses to start if th
 
 The texts of the login and registration pages change only in `locale/<language>/LC_MESSAGES/django.po` (compile with `msgfmt`, deploy). The administration start page shows what still has to be set (box "Erste Schritte"; `docs/OPERATIONS.md`, section 5a).
 
-**Grid operator (D-086):** a system administrator enters the name once in the administration ("Inhalte", "Netzbetreiber"). It is instance data, never part of code, migrations or the environment file. The transformer circuit number format (`TRA` and digits) is that of the current operator; another operator needs `numbers.TRANSFORMER_CIRCUIT_NUMBER` adapted.
+**Grid operator (D-086):** a system administrator enters the name once in the administration ("Inhalte", "Netzbetreiber"). It is instance data, never part of code, migrations or the environment file. Until it is entered, the staff settings page shows a banner that asks for it. The transformer circuit number format (`TRA` and digits) is that of the current operator; another operator needs `numbers.TRANSFORMER_CIRCUIT_NUMBER` adapted.
 
 Supported browsers (D-003): Chrome and Edge 123, Firefox 128, Safari 17.5, Opera 109 or newer.
 

@@ -209,6 +209,7 @@ class SettingsView(ManagementAccessMixin, View):
                 "suggestion_text": check.get("suggestion", ""),
                 "notice_text": check.get("notice", ""),
                 "operator_name": grid_operator.name(),
+                "operator_missing": not grid_operator.is_set(),
                 "operator_url": self.operator_admin_url(request),
                 "quota_hint": _("Applies to all LEGs. The law requires at least %(minimum)d %%.")
                 % {"minimum": LEGAL_MINIMUM_QUOTA_PERCENT},

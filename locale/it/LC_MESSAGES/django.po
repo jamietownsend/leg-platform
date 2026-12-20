@@ -4814,6 +4814,15 @@ msgstr "Disdetta per il %(date)s"
 msgid "Grid operator"
 msgstr "Gestore di rete"
 
+msgid "The grid operator is not set yet. Set it first in the system administration."
+msgstr "Il gestore di rete non è ancora impostato. Lo imposti prima nell'amministrazione di sistema."
+
+msgid "The grid operator is not set yet. A system administrator has to set it first in the system administration."
+msgstr "Il gestore di rete non è ancora impostato. Un amministratore di sistema deve prima impostarlo nell'amministrazione di sistema."
+
+msgid "Set the grid operator"
+msgstr "Imposta il gestore di rete"
+
 msgid "Add change"
 msgstr "Aggiungi modifica"
 

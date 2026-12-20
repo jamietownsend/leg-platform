@@ -542,6 +542,15 @@
   font-weight: 600;
 }
 
+/* The sign of a link that opens a new tab (the grid operator form, D-086; as `.frame-staff-external`, D-131). */
+.mgmt-external {
+  width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  color: var(--muted);
+}
+
 .mgmt-muted {
   color: var(--muted);
 }
