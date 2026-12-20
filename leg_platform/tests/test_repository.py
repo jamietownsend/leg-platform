@@ -143,3 +143,36 @@ class ReservedEmailDomainTests(SimpleTestCase):
                 findings.append(f"{path.relative_to(root).as_posix()}:{number}")
         self.assertGreater(scanned, 10)
         self.assertEqual(findings, [], "Email addresses outside the reserved domains")
+
+
+# The backup account may only read (D-119, owner decision 2026-12-20): its grant has no TRIGGER and no EVENT,
+# and the dumps skip both, so such an object would be missing from every backup without a warning.
+STORED_OBJECT = re.compile(
+    r"\bcreate\s+(?:or\s+replace\s+)?(?:definer\s*=\s*\S+\s+)?(?:sql\s+security\s+\w+\s+)?"
+    r"(?:algorithm\s*=\s*\w+\s+)?(?:aggregate\s+)?(?:trigger|event|procedure|function|view|package)\b",
+    re.IGNORECASE,
+)
+
+
+class BackupGrantTests(SimpleTestCase):
+    def test_no_code_or_migration_creates_a_trigger_event_routine_or_view(self):
+        package = Path(settings.BASE_DIR) / "leg_platform"
+        findings = []
+        for path in sorted(package.rglob("*.py")):
+            if "tests" in path.relative_to(package).parts:
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if STORED_OBJECT.search(line):
+                    findings.append(f"{path.relative_to(package).as_posix()}:{number}")
+        self.assertEqual(
+            findings, [],
+            "A trigger, event, routine or view needs a new grant decision of the owner for the backup "
+            "account and new dump options first (docs/DECISIONS.md, D-119; docs/DEPLOYMENT.md, 12.2).",
+        )
+
+    def test_the_pattern_finds_the_statements_it_guards_against(self):
+        for statement in ("CREATE TRIGGER t", "create definer=`a`@`b` event e", "CREATE OR REPLACE VIEW v",
+                          "CREATE AGGREGATE FUNCTION f", "create procedure p", "CREATE SQL SECURITY INVOKER VIEW v"):
+            self.assertRegex(statement, STORED_OBJECT)
+        for text in ("CreateView", "CREATE TABLE t", "create a view of the list"):
+            self.assertNotRegex(text, STORED_OBJECT)

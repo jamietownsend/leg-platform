@@ -377,6 +377,7 @@ Sources: Django 6.0 docs (`SECURE_REFERRER_POLICY`, CSRF "Limitations", CSP refe
 
 * Database access with the minimum required privileges. No publicly accessible database administration. Encrypted transport in stage and production.
 * Keep migrations traceable and reviewable. Test backups and restore before going into production.
+* Backups run as a dedicated system user with a read-only database account (`unix_socket`, no password), never as root or with the application account; the web service user cannot read the backup folder (D-119, `docs/DEPLOYMENT.md` 12.2). A trigger, event, routine or view needs a new grant decision of the owner first.
 * Check security updates and dependencies regularly. Only versions that still receive vendor security updates are declared as minimum versions (D-015). Check the production configuration with the Django checks (`check --deploy`).
 
 ## 10. Security Logging

@@ -5,7 +5,7 @@ place. Only when no import runs and the free disk space is at least the file siz
 deletes or changes data; a rebuild happens only in the setup after a schema change (``setup.prepare_directory``).
 
 MariaDB, application database: ``OPTIMIZE TABLE`` on the tables with many deletes, only when the status file of the
-housekeeping dump (written by a root unit shortly before the run, ``docs/DEPLOYMENT.md``, section 12.5) reports a
+housekeeping dump (written by the backup unit shortly before the run, ``docs/DEPLOYMENT.md``, section 12.5) reports a
 successful dump that is not older than ``BACKUP_MAX_AGE``. The application only reads that status file. It never
 creates, deletes or changes a dump; the daily backup is never read or changed (D-119).
 
@@ -36,7 +36,7 @@ from .models import BuildingLookup, HousekeepingError, HousekeepingStatus, Impor
 logger = logging.getLogger(__name__)
 
 DEFAULT_ALIAS = "default"
-# The status file of the housekeeping dump, written by the root unit (docs/DEPLOYMENT.md, section 12.5). Read only:
+# The status file of the housekeeping dump, written by the backup unit (docs/DEPLOYMENT.md, section 12.5). Read only:
 # the web service user cannot read the backup directory itself.
 BACKUP_STATUS_PATH = Path("/var/lib/leg-platform-backup/housekeeping-backup.json")
 BACKUP_MAX_AGE = timedelta(hours=2)
