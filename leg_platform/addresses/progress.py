@@ -5,7 +5,16 @@ import zipfile
 
 from django.utils import timezone
 
-PHASES = ("starting", "catalogue", "downloading", "importing", "publishing", "finishing")
+# The steps of a run in their order (D-132 amendment 2026-12-19). Address directory and plant register: starting,
+# catalogue (address only), downloading (bytes), checking (the rows of the file are counted), clearing (what an interrupted
+# run left, rows deleted), importing (rows read), lookup (address only: the centres of the places), publishing (the switch),
+# pruning (the generation published before, rows deleted), finishing (statistics and checkpoint of the file). Transformer
+# scan: starting, scanning (buildings of the map tiles done), matching, publishing. A key has at most 16 characters
+# (``ImportRequest.phase``).
+PHASES = (
+    "starting", "catalogue", "downloading", "checking", "clearing", "importing", "lookup", "publishing", "pruning",
+    "finishing", "scanning", "matching",
+)
 
 
 class Progress:
@@ -33,6 +42,11 @@ class Progress:
         self.data_date = None
         self.rejected = None
         self.skipped = None
+        # The start of the current phase, and the measure of the phases that count something other than bytes or buildings
+        # (rows read, rows deleted, places): ``step_done`` of ``step_total`` (None while unknown). Reset with every phase.
+        self.phase_started_at = None
+        self.step_done = None
+        self.step_total = None
 
     def set_figures(self, *, data_date=None, rejected=None, skipped=None):
         """The in-progress figures the page shows next to the published ones; ``None`` leaves a value as it was."""
@@ -43,10 +57,19 @@ class Progress:
         if skipped is not None:
             self.skipped = skipped
         self.changed_at = timezone.now()
+
     def phase(self, name):
         if self.check is not None:
             self.check()
         self.current_phase = name
+        self.step_done = self.step_total = None
+        self.phase_started_at = self.changed_at = timezone.now()
+
+    def step(self, done, total=None):
+        """The measure of the current phase: ``done`` of ``total`` (``total`` None: unknown). Called per chunk or batch,
+        never per row; the heartbeat copies it every few seconds."""
+        self.step_done = int(done)
+        self.step_total = None if total is None else int(total)
         self.changed_at = timezone.now()
 
     def download(self, done, total):
@@ -75,10 +98,18 @@ class Progress:
         self.changed_at = timezone.now()
 
     def units(self):
-        """The building counts for the status row, or None when no total is known."""
-        if not self.buildings_total:
-            return None
-        return {"done": dict(self.buildings_done), "total": dict(self.buildings_total)}
+        """What the heartbeat stores in ``ImportRequest.progress_units`` (JSON, read by ``status``): the building counts of
+        the transformer scan (``done``, ``total``, per municipality), the start of the phase (``phase_at``, ISO 8601) and
+        the measure of the phase (``step``: ``[done, total]``). None when there is nothing to store."""
+        units = {}
+        if self.buildings_total:
+            units["done"] = dict(self.buildings_done)
+            units["total"] = dict(self.buildings_total)
+        if self.phase_started_at is not None:
+            units["phase_at"] = self.phase_started_at.isoformat()
+        if self.step_done is not None:
+            units["step"] = [self.step_done, self.step_total]
+        return units or None
 
 
 def count_rows(archive, name, limit):

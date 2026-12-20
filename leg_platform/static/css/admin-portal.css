@@ -990,6 +990,21 @@ ol.breadcrumbs {
   color: var(--status-warn);
 }
 
+/* The progress of a running import (D-132 amendment 2026-12-19): the step in words, the bar of the step, its count, the
+   time left in the step or how long a step without a count has run; one short line each. */
+.import-line {
+  display: block;
+}
+
+.import-note {
+  color: var(--status-muted);
+}
+
+/* The lines above and the error and stall lines set display: keep [hidden] working for them. */
+.import-table [hidden] {
+  display: none;
+}
+
 .import-position {
   color: var(--status-muted);
 }

@@ -41,11 +41,14 @@
           <span class="import-position" data-field="position"{% if not row.position %} hidden{% endif %}>{% if row.position %}({{ row.position }}){% endif %}</span>
         </td>
         <td data-label="{% translate 'Progress' %}">
-          <span data-field="progress"{% if row.percent is None %} hidden{% endif %}>
-            <progress max="100" value="{{ row.percent|default:0 }}" data-field="bar" aria-label="{% translate 'Progress' %}: {{ row.name }}"></progress>
+          <span class="import-line import-phase" data-field="phase"{% if not row.phase %} hidden{% endif %}>{{ row.phase }}</span>
+          <span class="import-line" data-field="progress"{% if row.percent is None %} hidden{% endif %}>
+            <progress max="100" value="{{ row.percent|default:0 }}" data-field="bar" aria-label="{% translate 'Progress of the current step' %}: {{ row.name }}"></progress>
             <span data-field="percent">{% if row.percent is not None %}{{ row.percent }} %{% endif %}</span>
-            <span data-field="remaining"{% if row.remaining_seconds is None %} hidden{% endif %}></span>
           </span>
+          <span class="import-line import-note" data-field="measure"{% if not row.measure %} hidden{% endif %}>{{ row.measure }}</span>
+          <span class="import-line import-note" data-field="remaining"{% if not row.remaining %} hidden{% endif %}>{{ row.remaining }}</span>
+          <span class="import-line import-note" data-field="activity"{% if not row.activity %} hidden{% endif %}>{{ row.activity }}</span>
           <span class="import-error" data-field="error"{% if not row.error %} hidden{% else %} role="alert"{% endif %}>{{ row.error }}</span>
           <span class="import-stall" data-field="stall"{% if not row.stall %} hidden{% endif %}>{{ row.stall }}</span>
         </td>

@@ -196,84 +196,238 @@ class ImportPageLayoutTests(ImportLogBase):
 
 
 class ImportProgressTests(ImportLogBase):
-    def job(self, progress_at, **fields):
-        values = {"source": ImportRequest.Source.ADDRESS, "progress_at": progress_at}
+    """The progress of a running import (D-121, D-132 amendment 2026-12-19): the step in words, the count of a step that
+    counts, and the stall rule: a step with a count warns after ten minutes without a change of it; a step without one
+    is alive while the heartbeat is fresh and warns only after an hour; a dead job is "Interrupted"."""
+
+    def job(self, phase, progress_at, *, phase_at=None, step=None, **fields):
+        units = {}
+        if phase_at is not None:
+            units["phase_at"] = phase_at.isoformat()
+        if step is not None:
+            units["step"] = step
+        values = {
+            "source": ImportRequest.Source.ADDRESS, "phase": phase, "progress_at": progress_at, "started_at": NOW,
+            "progress_units": units or None, "bytes_done": None, "bytes_total": None,
+        }
         values.update(fields)
         return SimpleNamespace(state=ImportRequest.State.RUNNING, **values)
 
-    def test_the_warning_shows_after_the_threshold_with_a_fake_clock(self):
-        job = self.job(NOW)
+    def test_a_step_with_a_count_warns_after_ten_minutes_without_a_change_with_a_fake_clock(self):
+        job = self.job("pruning", NOW, phase_at=NOW, step=[900, 3000])
         quiet = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(minutes=9))
-        self.assertFalse(quiet["progress_stalled"])
-        self.assertEqual(quiet["stall_text"], "")
+        self.assertEqual(quiet["stall"], "")
         late = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(minutes=11))
-        self.assertTrue(late["progress_stalled"])
-        self.assertIn("11", late["stall_text"])
-        self.assertIn("11", late["progress_text"])
+        self.assertEqual(late["stall"], "Keine Bewegung seit 11 Minuten.")
 
-    def test_an_unknown_total_shows_the_row_count_and_no_remaining_time(self):
+    def test_a_step_without_a_count_is_not_called_stalled_while_it_is_alive(self):
+        """2026-12-19 on stage: after the switch the page said "No movement for 11 minutes." for 25 minutes while the
+        worker deleted the old generation and finished the file. A step without a count shows its time instead."""
+        long_ago = NOW - timedelta(minutes=30)
+        job = self.job("finishing", long_ago, phase_at=NOW)
+        lines = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(minutes=25))
+        self.assertEqual(lines["stall"], "")
+        self.assertEqual(lines["activity"], "Dieser Schritt läuft seit 25 Minuten.")
+        self.assertEqual(lines["phase"], "Der Import wird abgeschlossen")
+        self.assertIsNone(lines["percent"])
+        self.assertEqual((lines["measure"], lines["remaining"]), ("", ""))
+        one = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(seconds=90))
+        self.assertEqual(one["activity"], "Dieser Schritt läuft seit 1 Minute.")
+        early = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(seconds=30))
+        self.assertEqual(early["activity"], "")
+
+    def test_a_counting_step_without_its_first_count_warns_after_ten_minutes(self):
+        """A download whose first bytes never come, or a deletion whose first batch never ends, is a counting step: "No
+        movement" after ten minutes from the start of the step, not the hour of a step that never counts."""
+        for source, phase in (
+            (ImportRequest.Source.ADDRESS, "downloading"), (ImportRequest.Source.ADDRESS, "pruning"),
+            (ImportRequest.Source.PLANT, "clearing"), (ImportRequest.Source.TRANSFORMER, "scanning"),
+        ):
+            with self.subTest(source=source, phase=phase):
+                job = self.job(phase, NOW, phase_at=NOW, source=source)
+                quiet = status.progress_lines(job, source, NOW + timedelta(minutes=9))
+                self.assertEqual((quiet["stall"], quiet["measure"]), ("", ""))
+                self.assertEqual(quiet["activity"], "Dieser Schritt läuft seit 9 Minuten.")
+                late = status.progress_lines(job, source, NOW + timedelta(minutes=11))
+                self.assertEqual(late["stall"], "Keine Bewegung seit 11 Minuten.")
+                self.assertEqual(late["activity"], "")
+
+    def test_a_step_that_never_counts_keeps_the_hour(self):
+        for phase in ("checking", "publishing", "finishing"):
+            with self.subTest(phase=phase):
+                job = self.job(phase, NOW, phase_at=NOW)
+                lines = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(minutes=30))
+                self.assertEqual(lines["stall"], "")
+                self.assertEqual(lines["activity"], "Dieser Schritt läuft seit 30 Minuten.")
+
+    def test_a_step_without_a_count_still_warns_after_an_hour(self):
+        job = self.job("finishing", NOW, phase_at=NOW)
+        lines = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(minutes=61))
+        self.assertIn("61", lines["stall"])
+        self.assertIn("Import-Dienst", lines["stall"])
+        self.assertEqual(lines["activity"], "")
+
+    def test_a_row_without_the_start_of_the_step_uses_the_last_progress(self):
+        job = self.job("publishing", NOW)
+        lines = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW + timedelta(minutes=5))
+        self.assertEqual(lines["activity"], "Dieser Schritt läuft seit 5 Minuten.")
+
+    def test_the_deletion_of_the_old_generation_shows_its_count(self):
+        job = self.job("pruning", NOW, phase_at=NOW - timedelta(minutes=4), step=[1_650_000, 3_300_000])
+        lines = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW)
+        self.assertEqual(lines["phase"], "Die bisherigen Daten werden gelöscht")
+        self.assertEqual(lines["measure"], "1’650’000 von 3’300’000 Zeilen gelöscht")
+        self.assertEqual(lines["percent"], 50)
+        self.assertEqual(lines["remaining"], "Noch etwa 4 Minuten in diesem Schritt.")
+        self.assertEqual((lines["activity"], lines["stall"]), ("", ""))
+
+    def test_a_dead_job_is_interrupted_and_not_stalled(self):
+        """The heartbeat decides whether the job lives (D-133, about 90 s): a dead one says so in its own words."""
+        dead = timezone.now() - jobs.HEARTBEAT_STALE_AFTER - timedelta(seconds=5)
         ImportRequest.objects.update_or_create(pk=1, defaults={
             "claim_token": TOKEN, "state": ImportRequest.State.RUNNING, "source": ImportRequest.Source.ADDRESS,
-            "started_at": timezone.now(), "heartbeat_at": timezone.now(), "phase": "downloading",
-            "bytes_done": 5_000, "bytes_total": None, "rows_done": 7, "progress_at": timezone.now(),
+            "started_at": dead - timedelta(minutes=20), "heartbeat_at": dead, "phase": "finishing",
+            "progress_at": dead - timedelta(minutes=15),
+        })
+        payload = status.build()["sources"][0]
+        self.assertEqual(payload["state"], "interrupted")
+        self.assertEqual(payload["error"], status.reason_text(jobs.LEASE_EXPIRED))
+        self.assertEqual((payload["phase"], payload["stall"], payload["activity"]), ("", "", ""))
+        self.assertIsNone(payload["percent"])
+
+    def test_an_unknown_total_shows_the_count_and_no_percent_or_remaining_time(self):
+        now = timezone.now()
+        ImportRequest.objects.update_or_create(pk=1, defaults={
+            "claim_token": TOKEN, "state": ImportRequest.State.RUNNING, "source": ImportRequest.Source.ADDRESS,
+            "started_at": now, "heartbeat_at": now, "phase": "importing", "rows_done": 7, "progress_at": now,
+            "progress_units": {"phase_at": (now - timedelta(minutes=5)).isoformat(), "step": [7, None]},
         })
         payload = status.build()["sources"][0]
         self.assertEqual(payload["state"], "running")
-        self.assertEqual(payload["rows_text"], "7 Zeilen")
+        self.assertEqual(payload["measure"], "7 Zeilen gelesen")
+        self.assertIsNone(payload["percent"])
         self.assertIsNone(payload["remaining_seconds"])
 
-    def test_the_status_holds_the_percent_of_the_download(self):
+    def test_the_status_holds_the_step_and_the_percent_of_the_download(self):
         last = timezone.now()
         ImportRequest.objects.update_or_create(pk=1, defaults={
             "claim_token": TOKEN, "state": ImportRequest.State.RUNNING, "source": ImportRequest.Source.ADDRESS,
             "started_at": last, "heartbeat_at": last, "phase": "downloading",
-            "bytes_done": 500, "bytes_total": 1000, "rows_done": 0, "progress_at": last,
+            "bytes_done": 50 * 1024 * 1024, "bytes_total": 200 * 1024 * 1024, "rows_done": 0, "progress_at": last,
         })
         payload = status.build()["sources"][0]
-        self.assertEqual(payload["percent"], 23)  # 2 + 43 * 0.5
+        self.assertEqual(payload["percent"], 25)
         self.assertEqual(payload["phase"], "Die offizielle Datei wird heruntergeladen")
+        self.assertEqual(payload["measure"], "50.0 von 200.0 MB")
+
+    def test_the_page_shows_the_step_its_count_and_its_bar(self):
+        now = timezone.now()
+        ImportRequest.objects.update_or_create(pk=1, defaults={
+            "claim_token": TOKEN, "state": ImportRequest.State.RUNNING, "source": ImportRequest.Source.ADDRESS,
+            "started_at": now - timedelta(minutes=20), "heartbeat_at": now, "phase": "pruning", "progress_at": now,
+            "progress_units": {"phase_at": (now - timedelta(minutes=2)).isoformat(), "step": [900, 3600]},
+        })
+        response = self.client_for(self.staff).get(reverse("admin:addresses_importrequest_changelist"))
+        html = response.content.decode("utf-8")
+        self.assertIn('data-field="phase">Die bisherigen Daten werden gelöscht</span>', html)
+        self.assertIn('data-field="measure">900 von 3’600 Zeilen gelöscht</span>', html)
+        self.assertIn('<progress max="100" value="25" data-field="bar"', html)
+        self.assertIn('data-poll-seconds="3"', html)  # the script asks every 3 s while it runs
+        self.assertIn("Fortschritt des aktuellen Schritts", html)
+        self.assertIn('data-field="activity" hidden></span>', html)
+        self.assertNotIn("Keine Bewegung", html)
+
+    def test_the_page_of_a_step_without_a_count_shows_its_time_and_no_bar(self):
+        now = timezone.now()
+        ImportRequest.objects.update_or_create(pk=1, defaults={
+            "claim_token": TOKEN, "state": ImportRequest.State.RUNNING, "source": ImportRequest.Source.ADDRESS,
+            "started_at": now - timedelta(minutes=40), "heartbeat_at": now, "phase": "finishing",
+            "progress_at": now - timedelta(minutes=25),
+            "progress_units": {"phase_at": (now - timedelta(minutes=12, seconds=5)).isoformat()},
+        })
+        response = self.client_for(self.staff).get(reverse("admin:addresses_importrequest_changelist"))
+        html = response.content.decode("utf-8")
+        self.assertIn('data-field="phase">Der Import wird abgeschlossen</span>', html)
+        self.assertIn('data-field="activity">Dieser Schritt läuft seit 12 Minuten.</span>', html)
+        self.assertIn('class="import-line" data-field="progress" hidden>', html)
+        self.assertNotIn("Keine Bewegung", html)
+
+
+class StepLabelTests(TestCase):
+    """Every step of ``progress.PHASES`` has words; a source says a step in its own words where it differs."""
+
+    def test_every_step_has_words(self):
+        from leg_platform.addresses import progress
+
+        for phase in progress.PHASES:
+            self.assertTrue(status.phase_label(ImportRequest.Source.ADDRESS, phase), phase)
+            self.assertLessEqual(len(phase), 16)  # ``ImportRequest.phase``
+        self.assertEqual(status.phase_label(ImportRequest.Source.ADDRESS, "unknown"), "")
+
+    def test_the_sources_name_their_own_steps(self):
+        self.assertEqual(status.phase_label(ImportRequest.Source.PLANT, "importing"), "Die Anlagen werden importiert")
+        self.assertEqual(
+            status.phase_label(ImportRequest.Source.TRANSFORMER, "scanning"), "Die Kartenkacheln werden gelesen",
+        )
+        # The key of the map tiles before 2026-12-19, in old rows of the import log.
+        self.assertEqual(
+            status.phase_label(ImportRequest.Source.TRANSFORMER, "downloading"), "Die Kartenkacheln werden gelesen",
+        )
+        self.assertEqual(
+            status.phase_label(ImportRequest.Source.TRANSFORMER, "publishing"), "Die Trafostationen werden gespeichert",
+        )
 
 
 class CountProgressTests(TestCase):
-    """The counts of the running import (D-122): x of y with known totals, x alone without a total, never a percentage."""
+    """The counts of a step (D-122, D-132 amendment 2026-12-19): x of y with a known total, x alone without one."""
 
-    def job(self, source, **fields):
-        values = {"state": ImportRequest.State.RUNNING, "source": source, "progress_at": None, "rows_done": None,
-                  "rows_total": None, "progress_units": None}
+    def job(self, source, phase, **fields):
+        values = {"state": ImportRequest.State.RUNNING, "source": source, "phase": phase, "progress_at": None,
+                  "started_at": None, "rows_done": None, "rows_total": None, "progress_units": None,
+                  "bytes_done": None, "bytes_total": None}
         values.update(fields)
         return SimpleNamespace(**values)
 
-    def test_rows_with_a_known_total_show_both_numbers_and_no_percentage(self):
-        job = self.job(ImportRequest.Source.ADDRESS, rows_done=5, rows_total=20)
-        text = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW)["rows_text"]
-        self.assertIn("5", text)
-        self.assertIn("20", text)
-        self.assertNotIn("%", text)
+    def test_rows_with_a_known_total_show_both_numbers(self):
+        job = self.job(ImportRequest.Source.ADDRESS, "importing", progress_units={"step": [5, 20]})
+        self.assertEqual(status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW)["measure"], "5 von 20 Zeilen gelesen")
 
     def test_rows_without_a_total_show_the_count_only(self):
-        job = self.job(ImportRequest.Source.PLANT, rows_done=7, rows_total=None)
-        text = status.progress_lines(job, ImportRequest.Source.PLANT, NOW)["rows_text"]
-        self.assertIn("7", text)
-        self.assertNotIn("%", text)
-        self.assertNotIn("20", text)
+        job = self.job(ImportRequest.Source.PLANT, "importing", progress_units={"step": [7, None]})
+        lines = status.progress_lines(job, ImportRequest.Source.PLANT, NOW)
+        self.assertEqual(lines["measure"], "7 Zeilen gelesen")
+        self.assertEqual(lines["phase"], "Die Anlagen werden importiert")
 
-    def test_the_buildings_show_x_of_y_per_postal_code_and_in_total(self):
-        units = {"done": {"8000": 3, "3000": 1}, "total": {"8000": 10, "3000": 4}}
-        job = self.job(ImportRequest.Source.TRANSFORMER, progress_units=units)
-        lines = status.progress_lines(job, ImportRequest.Source.TRANSFORMER, NOW)["buildings_lines"]
-        self.assertEqual(len(lines), 3)
-        self.assertTrue(any("8000" in line and "3" in line and "10" in line for line in lines))
-        self.assertTrue(any("3000" in line and "1" in line and "4" in line for line in lines))
-        self.assertTrue(any("14" in line and "4" in line for line in lines))
+    def test_the_lookup_step_counts_places(self):
+        job = self.job(ImportRequest.Source.ADDRESS, "lookup", progress_units={"step": [1200, 4000]})
+        lines = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW)
+        self.assertEqual(lines["measure"], "1’200 von 4’000 Orten")
+        self.assertEqual(lines["percent"], 30)
 
-    def test_a_postal_code_without_a_total_shows_its_count_only(self):
-        units = {"done": {"8000": 3, "9000": 2}, "total": {"8000": 10}}
-        job = self.job(ImportRequest.Source.TRANSFORMER, progress_units=units)
-        lines = status.progress_lines(job, ImportRequest.Source.TRANSFORMER, NOW)["buildings_lines"]
-        without_total = [line for line in lines if "9000" in line]
-        self.assertEqual(len(without_total), 1)
-        self.assertNotIn("%", "".join(lines))
-        self.assertNotIn("10", without_total[0])
+    def test_the_map_tiles_count_the_buildings_of_all_municipalities(self):
+        units = {"done": {"351": 3, "352": 1}, "total": {"351": 10, "352": 6}}
+        job = self.job(ImportRequest.Source.TRANSFORMER, "scanning", progress_units=units)
+        lines = status.progress_lines(job, ImportRequest.Source.TRANSFORMER, NOW)
+        self.assertEqual(lines["measure"], "4 von 16 Gebäuden")
+        self.assertEqual(lines["percent"], 25)
+        self.assertEqual(lines["phase"], "Die Kartenkacheln werden gelesen")
+
+    def test_a_step_of_another_source_is_not_shown(self):
+        job = self.job(ImportRequest.Source.PLANT, "importing", progress_units={"step": [7, None]})
+        lines = status.progress_lines(job, ImportRequest.Source.ADDRESS, NOW)
+        self.assertEqual((lines["phase"], lines["measure"]), ("", ""))
+
+    def test_the_progress_object_keeps_the_start_and_the_count_of_the_step(self):
+        progress = Progress()
+        self.assertIsNone(progress.units())
+        progress.phase("pruning")
+        progress.step(0, 3000)
+        progress.step(900, 3000)
+        units = progress.units()
+        self.assertEqual(units["step"], [900, 3000])
+        self.assertEqual(units["phase_at"], progress.phase_started_at.isoformat())
+        progress.phase("finishing")
+        self.assertNotIn("step", progress.units())
 
     def test_the_progress_object_counts_buildings_and_builds_the_units(self):
         progress = Progress()

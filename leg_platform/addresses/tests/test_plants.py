@@ -21,6 +21,7 @@ from django.utils import timezone
 from leg_platform.accounts.models import SecurityEvent
 from leg_platform.addresses import importer, jobs, plant_lookup, plants, schedule, status
 from leg_platform.addresses.models import Directory, ImportRequest, Plant, PlantRegister
+from leg_platform.addresses.progress import Progress
 from leg_platform.addresses.router import DIRECTORY_MODELS, AddressRouter
 from leg_platform.addresses.storage import DIRECTORY_ALIAS
 
@@ -512,6 +513,75 @@ class PublicationTests(TestCase):
         current = PlantRegister.objects.get(pk=1).generation
         self.assertEqual(seen, [{published, current}])
         self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {current})
+
+    def test_a_publication_reports_its_steps_and_counts_the_deleted_plants(self):
+        """D-132 amendment 2026-12-19: the steps of the plant import in order; the deletion of the generation published
+        before is counted per batch, the loading step counts the rows read (stored, rejected and skipped)."""
+        self.publish([plant_line(1), plant_line(2)])
+        progress = Progress()
+        seen = []
+        original_phase, original_step = progress.phase, progress.step
+
+        def phase(name):
+            seen.append(name)
+            original_phase(name)
+
+        def step(done, total=None):
+            seen.append((progress.current_phase, done, total))
+            original_step(done, total)
+
+        progress.phase, progress.step = phase, step
+        with patch.object(plants, "PRUNE_BATCH_SIZE", 1):
+            plants._publish(archive(csv_text([plant_line(3), plant_line(4)])), "e" * 64, None, progress, self.claim)
+        self.assertEqual(
+            [entry for entry in seen if isinstance(entry, str)],
+            ["clearing", "checking", "importing", "publishing", "pruning", "finishing"],
+        )
+        self.assertEqual(
+            [entry for entry in seen if isinstance(entry, tuple) and entry[0] == "pruning"],
+            [("pruning", 0, 2), ("pruning", 1, 2), ("pruning", 2, 2)],
+        )
+        importing = [entry for entry in seen if isinstance(entry, tuple) and entry[0] == "importing"]
+        self.assertEqual(importing[-1][1], 2)
+
+    def test_a_takeover_after_the_switch_fails_the_run_but_keeps_the_new_register(self):
+        """As the address import: the claim check of "finishing" after the switch may end the run as failed and skip
+        ``_finish_file``; the new generation stays published (D-132 amendment 2026-12-19)."""
+        self.publish([plant_line(1), plant_line(2)])
+        progress = Progress()
+
+        def check():
+            if progress.current_phase == "pruning":
+                raise importer.ImportFailure(plants.LEASE_FAILURE)
+
+        progress.check = check
+        with patch.object(plants, "_finish_file") as finish, self.assertRaises(importer.ImportFailure):
+            plants._publish(archive(csv_text([plant_line(3)])), "e" * 64, None, progress, self.claim)
+        finish.assert_not_called()
+        register = PlantRegister.objects.get(pk=1)
+        self.assertEqual((register.checksum, register.row_count), ("e" * 64, 1))
+        self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {register.generation})
+
+    def test_the_rows_read_are_reported_while_rows_without_a_building_are_skipped(self):
+        """The plant load reports the rows read every ``READ_REPORT_ROWS`` rows of the file, also through a stretch of
+        rows without a building that the caller never sees (stage 2026-12-20)."""
+        progress = Progress()
+        steps = []
+        original_step = progress.step
+
+        def step(done, total=None):
+            steps.append((progress.current_phase, done, total))
+            original_step(done, total)
+
+        progress.step = step
+        lines = [plant_line(1)] + [plant_line(number, EGID="") for number in range(2, 8)]
+        with patch.object(plants, "READ_REPORT_ROWS", 2):
+            stored, counts = plants._load_generation(archive(csv_text(lines)), uuid.uuid4(), progress)
+        self.assertEqual((stored, counts["skipped"]), (1, 6))
+        self.assertEqual(
+            [(done, total) for phase, done, total in steps if phase == "importing"],
+            [(0, 7), (2, 7), (4, 7), (6, 7), (7, 7)],
+        )
 
     def test_a_run_that_lost_its_claim_never_deletes_the_published_generation(self):
         self.publish([plant_line(1), plant_line(2)])

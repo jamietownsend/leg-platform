@@ -295,8 +295,10 @@ class RunnerTests(TransactionTestCase):
             release.set()
             thread.join(30)
         self.assertEqual((job.phase, job.bytes_done, job.bytes_total), ("downloading", 25 * 1024 * 1024, 100 * 1024 * 1024))
-        # The download covers 2 to 45 percent of the whole run (D-132): a quarter of it is 12 percent.
-        self.assertEqual((page["state"], page["percent"]), ("running", 12))
+        # The percent is the one of the current step, the download (D-132 amendment 2026-12-19): a quarter of the bytes.
+        self.assertEqual((page["state"], page["percent"]), ("running", 25))
+        self.assertEqual(page["measure"], "25.0 of 100.0 MB")
+        self.assertEqual(page["phase"], "Downloading the official file")
 
     def test_the_worker_command_is_the_writer_and_the_web_process_stays_read_only(self):
         from django.core.management import call_command

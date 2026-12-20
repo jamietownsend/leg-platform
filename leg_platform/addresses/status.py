@@ -4,12 +4,14 @@ One function builds everything the page shows (texts already translated), so tha
 by the server and the JSON that the script polls say the same. Nothing here writes.
 """
 
-from datetime import timedelta
+import math
+from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from django.conf import settings
 from django.utils import timezone
 from django.utils.formats import date_format
-from django.utils.translation import gettext
+from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
 from . import jobs, published
@@ -106,14 +108,35 @@ REASONS = {
 # Shown when imports wait and no import worker looks at the queue (``jobs.worker_is_missing``, D-133).
 WORKER_MISSING = _("The import service is not running. Waiting imports start with the next run of the scheduled tasks.")
 
+# The steps of a run in words (``progress.PHASES``, D-132 amendment 2026-12-19); also the column "Step" of the import log.
 PHASES = {
     "starting": _("Starting"),
     "catalogue": _("Checking the official catalogue"),
     "downloading": _("Downloading the official file"),
+    "checking": _("Checking the downloaded file"),
+    "clearing": _("Deleting the data of an interrupted run"),
     "importing": _("Importing the addresses"),
+    "lookup": _("Completing the lookup tables"),
     "publishing": _("Publishing the new directory"),
+    "pruning": _("Deleting the previous data"),
     "finishing": _("Finishing up"),
+    "scanning": _("Reading the map tiles"),
+    "matching": _("Matching the buildings to the stations"),
 }
+# Where a source says a step in its own words (the default above is the one of the address directory).
+SOURCE_PHASES = {
+    (ImportRequest.Source.PLANT, "importing"): _("Importing the plants"),
+    (ImportRequest.Source.PLANT, "publishing"): _("Publishing the new plant register"),
+    # The key of the map tiles before 2026-12-19: old rows of the import log still carry it.
+    (ImportRequest.Source.TRANSFORMER, "downloading"): _("Reading the map tiles"),
+    (ImportRequest.Source.TRANSFORMER, "publishing"): _("Saving the transformer stations"),
+}
+
+
+def phase_label(source, phase):
+    """The words for the step ``phase`` of a run of ``source``; "" for an unknown key."""
+    label = SOURCE_PHASES.get((source, phase)) or PHASES.get(phase)
+    return str(label) if label else ""
 
 
 def reason_text(message):
@@ -192,57 +215,180 @@ def next_automatic_text(job):
     return gettext("The next refresh is due after %(date)s.") % {"date": _when(due)}
 
 
-# A running import without progress for this long is shown as stalled (D-121). Every step has a longer time-out
-# (download and scan), so the warning comes before the time-out.
+# A measured step (bytes, rows, places, buildings) whose count has not moved for this long is shown as stalled (D-121).
+# Every step has a longer time-out (download and scan), so the warning comes before the time-out.
 STALL_AFTER = timedelta(minutes=10)
+# A step that counts nothing (checking the file, the switch, the statistics of the file, the matching of the scan) is
+# alive while the heartbeat is fresh (``jobs.is_alive``; a dead job is "Interrupted" after 90 s). Only after this long in
+# one such step does the page warn (D-132 amendment 2026-12-19).
+UNMEASURED_STALL_AFTER = timedelta(minutes=60)
+# The remaining time of a step is only estimated after this much of the step and this share of its count.
+ETA_MIN_SECONDS = 30
+ETA_MIN_FRACTION = 0.05
 
 
-def _buildings_lines(units):
-    """One line per municipality and one for all, "x of y buildings"; one without a known total shows x only."""
-    units = units or {}
-    done = {str(code): int(count) for code, count in (units.get("done") or {}).items()}
-    total = {str(code): int(count) for code, count in (units.get("total") or {}).items()}
-    lines = []
-    for code in sorted(set(done) | set(total)):
-        if code in total:
-            lines.append(gettext("%(municipality)s: %(done)s of %(total)s buildings") % {
-                "municipality": code, "done": count_text(done.get(code, 0)), "total": count_text(total[code]),
-            })
-        else:
-            lines.append(gettext("%(municipality)s: %(done)s buildings") % {"municipality": code, "done": done[code]})
+class Measure(NamedTuple):
+    """The count of the current step: ``done`` of ``total`` (``total`` None: unknown) and its words."""
+
+    done: int
+    total: int | None
+    text: str
+
+
+# The steps that count something (bytes, rows, places, buildings), per source. Such a step falls under ``STALL_AFTER``
+# also before its first count (a download whose first bytes do not come, a deletion whose first batch does not end).
+COUNTING_PHASES = {
+    ImportRequest.Source.ADDRESS: frozenset({"downloading", "clearing", "importing", "lookup", "pruning"}),
+    ImportRequest.Source.PLANT: frozenset({"downloading", "clearing", "importing", "pruning"}),
+    # "downloading": the key of the map tiles before 2026-12-19.
+    ImportRequest.Source.TRANSFORMER: frozenset({"scanning", "downloading"}),
+}
+
+# The words of the count of a step: with a known total and without one.
+STEP_TEXTS = {
+    "importing": (_("%(done)s of %(total)s rows read"), _("%(done)s rows read")),
+    "clearing": (_("%(done)s of %(total)s rows deleted"), _("%(done)s rows deleted")),
+    "pruning": (_("%(done)s of %(total)s rows deleted"), _("%(done)s rows deleted")),
+    "lookup": (_("%(done)s of %(total)s places"), _("%(done)s places")),
+}
+
+
+def _building_totals(job):
+    units = job.progress_units or {}
+    done = sum(int(value) for value in (units.get("done") or {}).values())
+    total = sum(int(value) for value in (units.get("total") or {}).values())
+    return done, total
+
+
+def _count_text(texts, done, total, number=count_text):
+    with_total, alone = texts
     if total:
-        lines.append(gettext("All municipalities: %(done)s of %(total)s buildings") % {
-            "done": count_text(sum(done.get(code, 0) for code in total)), "total": count_text(sum(total.values())),
+        return str(with_total) % {"done": number(done), "total": number(total)}
+    return str(alone) % {"done": number(done)}
+
+
+def measure_of(job):
+    """The count of the step that ``job`` is in, or None when the step counts nothing (or nothing yet)."""
+    phase = job.phase
+    if job.source == ImportRequest.Source.TRANSFORMER and phase in ("scanning", "downloading"):
+        done, total = _building_totals(job)
+        if not total:
+            return None
+        return Measure(done, total, gettext("%(done)s of %(total)s buildings") % {
+            "done": count_text(done), "total": count_text(total),
         })
-    return lines
+    if phase == "downloading":
+        if job.bytes_done is None:
+            return None
+        texts = (_("%(done)s of %(total)s MB"), _("%(done)s MB"))
+        return Measure(job.bytes_done, job.bytes_total, _count_text(
+            texts, job.bytes_done, job.bytes_total, megabytes_text,
+        ))
+    step = (job.progress_units or {}).get("step")
+    if phase not in STEP_TEXTS or not isinstance(step, list) or len(step) != 2 or step[0] is None:
+        return None
+    done, total = int(step[0]), None if step[1] is None else int(step[1])
+    return Measure(done, total, _count_text(STEP_TEXTS[phase], done, total))
+
+
+def percent_of(measure):
+    """The percent of the step, 0 to 100, or None when its total is unknown. It covers the step, not the whole run: the
+    steps differ too much in length from server to server to be weighted honestly (2026-12-01)."""
+    if measure is None or not measure.total:
+        return None
+    return max(0, min(100, int(100 * measure.done / measure.total)))
+
+
+def phase_started(job):
+    """When the current step began (``progress.Progress.units``); the last progress or the start of the run for a row
+    without it."""
+    value = (job.progress_units or {}).get("phase_at")
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            pass
+    return job.progress_at or job.started_at
+
+
+def remaining_seconds(measure, started, measured_at, now):
+    """The seconds left in the current step, or None while they cannot be told.
+
+    Linear in the count of the step, as of the time of the last count (``measured_at``): the time since that count is
+    subtracted, so the estimate does not grow between two counts. None without a total, before ``ETA_MIN_SECONDS`` of
+    the step or ``ETA_MIN_FRACTION`` of its count, and at the end of the count."""
+    if measure is None or not measure.total or started is None or measured_at is None:
+        return None
+    if measure.done <= 0 or measure.done >= measure.total or measure.done / measure.total < ETA_MIN_FRACTION:
+        return None
+    spent = (measured_at - started).total_seconds()
+    if spent < ETA_MIN_SECONDS:
+        return None
+    left = spent * (measure.total - measure.done) / measure.done - (now - measured_at).total_seconds()
+    return max(0, int(left))
+
+
+def remaining_text(seconds):
+    """The remaining time of a step in whole minutes (rounded up); "" when unknown."""
+    if seconds is None:
+        return ""
+    if seconds < 60:
+        return gettext("Less than a minute left in this step.")
+    minutes = math.ceil(seconds / 60)
+    return ngettext(
+        "About %(minutes)s minute left in this step.", "About %(minutes)s minutes left in this step.", minutes,
+    ) % {"minutes": minutes}
+
+
+def _minutes(delta):
+    return max(0, int(delta.total_seconds() // 60))
 
 
 def progress_lines(job, source, now):
-    """The progress of a running job of ``source`` (D-121, D-122): the last progress and, after ``STALL_AFTER``, the stall
-    warning; the rows read (x of y, or x alone when the total is unknown); the buildings per municipality of the transformer
-    scan. A percentage is never computed here."""
+    """The progress of a running job of ``source`` (D-121, D-122, D-132 amendment 2026-12-19): the step in words, its
+    count and percent, the remaining time of the step, how long a step without a count has run, and the stall warning.
+
+    The caller passes a job that is alive (``jobs.is_alive``); a job without a heartbeat is "Interrupted" instead. A
+    step that counts (``COUNTING_PHASES``) warns after ``STALL_AFTER`` without a change of its count, also before its
+    first count (then from the start of the step); a step that never counts only after ``UNMEASURED_STALL_AFTER`` in the
+    step, because the heartbeat shows that it works."""
     result = {
-        "progress_text": "", "stall_text": "", "progress_stalled": False, "rows_text": "", "buildings_lines": [],
+        "phase": "", "percent": None, "measure": "", "remaining_seconds": None, "remaining": "", "activity": "",
+        "stall": "",
     }
     if job is None or job.state != ImportRequest.State.RUNNING or job.source != source:
         return result
-    if job.progress_at is not None:
-        silent = now - job.progress_at
-        minutes = int(silent.total_seconds() // 60)
-        result["progress_text"] = gettext("Last progress %(minutes)s minutes ago.") % {"minutes": minutes}
-        if silent > STALL_AFTER:
-            result["stall_text"] = gettext("No movement for %(minutes)s minutes.") % {"minutes": minutes}
-            result["progress_stalled"] = True
-    rows_total = getattr(job, "rows_total", None)
-    if source in (ImportRequest.Source.ADDRESS, ImportRequest.Source.PLANT) and getattr(job, "rows_done", None) is not None:
-        if rows_total:
-            result["rows_text"] = gettext("%(done)s of %(total)s rows") % {
-                "done": count_text(job.rows_done), "total": count_text(rows_total),
-            }
-        else:
-            result["rows_text"] = gettext("%(done)s rows") % {"done": count_text(job.rows_done)}
-    if source == ImportRequest.Source.TRANSFORMER:
-        result["buildings_lines"] = _buildings_lines(getattr(job, "progress_units", None))
+    measure = measure_of(job)
+    started = phase_started(job)
+    seconds = remaining_seconds(measure, started, job.progress_at, now)
+    result.update({
+        "phase": phase_label(source, job.phase),
+        "percent": percent_of(measure),
+        "measure": measure.text if measure else "",
+        "remaining_seconds": seconds,
+        "remaining": remaining_text(seconds),
+    })
+    counting = measure is not None or job.phase in COUNTING_PHASES.get(source, ())
+    if counting:
+        # The last change of the count; before the first count ``progress_at`` is the start of the step (``phase``).
+        last = job.progress_at or started
+        if last is not None and now - last > STALL_AFTER:
+            result["stall"] = gettext("No movement for %(minutes)s minutes.") % {"minutes": _minutes(now - last)}
+            return result
+        if measure is not None:
+            return result
+    if started is None:
+        return result
+    minutes = _minutes(now - started)
+    if not counting and now - started > UNMEASURED_STALL_AFTER:
+        result["stall"] = gettext(
+            "This step has been running for %(minutes)s minutes. If it does not end, check the import service."
+        ) % {"minutes": minutes}
+    elif minutes >= 1:
+        result["activity"] = ngettext(
+            "This step has been running for %(minutes)s minute.",
+            "This step has been running for %(minutes)s minutes.", minutes,
+        ) % {"minutes": minutes}
     return result
 
 
@@ -270,54 +416,6 @@ STATE_LABELS = {
 STATE_TONES = {
     "idle": "muted", "queued": "muted", "running": "warn", "succeeded": "ok", "failed": "bad", "interrupted": "bad",
 }
-# The share of the whole run that each phase covers (D-132): the percent is the start of the phase plus the part of the
-# phase that is done. The bounds only ever grow, so the percent never goes back within a run.
-PHASE_START = {"starting": 0, "catalogue": 0, "downloading": 2, "importing": 45, "publishing": 95, "finishing": 98}
-PHASE_END = {"starting": 0, "catalogue": 2, "downloading": 45, "importing": 95, "publishing": 98, "finishing": 100}
-SCAN_END = 95  # the transformer scan has no import phase: its map tiles take the whole span up to publishing
-# The remaining time is not computed before the run has some progress and some time behind it.
-ETA_MIN_PERCENT = 3
-ETA_MIN_SECONDS = 5
-
-
-def _ratio(done, total):
-    if not total or done is None:
-        return 0.0
-    return max(0.0, min(1.0, done / total))
-
-
-def _building_totals(job):
-    units = job.progress_units or {}
-    done = sum(int(value) for value in (units.get("done") or {}).values())
-    total = sum(int(value) for value in (units.get("total") or {}).values())
-    return done, total
-
-
-def percent_of(job):
-    """The percent of a running job, 0 to 100, from the phase and the counters; ``None`` when ``job`` is not running."""
-    if job is None or job.state != ImportRequest.State.RUNNING:
-        return None
-    phase = job.phase if job.phase in PHASE_START else "starting"
-    start, end = PHASE_START[phase], PHASE_END[phase]
-    if job.source == ImportRequest.Source.TRANSFORMER and phase == "downloading":
-        done, total = _building_totals(job)
-        end = SCAN_END
-        return int(start + (end - start) * _ratio(done, total))
-    if phase == "downloading":
-        return int(start + (end - start) * _ratio(job.bytes_done, job.bytes_total))
-    if phase == "importing":
-        return int(start + (end - start) * _ratio(job.rows_done, job.rows_total))
-    return start
-
-
-def remaining_seconds(job, percent, now):
-    """The seconds left, from the time spent and the percent; ``None`` while it cannot be told (too early, no progress)."""
-    if job is None or percent is None or job.started_at is None or percent < ETA_MIN_PERCENT or percent >= 100:
-        return None
-    elapsed = (now - job.started_at).total_seconds()
-    if elapsed < ETA_MIN_SECONDS:
-        return None
-    return int(elapsed * (100 - percent) / percent)
 
 
 def _result_of(job, source):
@@ -402,8 +500,7 @@ def _source_status(source, job, now, waiting):
     if not state:
         state = {"succeeded": "succeeded", "failed": "failed"}.get(last_state, "idle")
     running = state == "running"
-    percent = percent_of(job) if running else None
-    lines = progress_lines(job, source, now) if running else {}
+    lines = progress_lines(job, source, now) if running else progress_lines(None, source, now)
     if state == "interrupted":
         error = reason_text(jobs.LEASE_EXPIRED)
         finished = job.finished_at or job.heartbeat_at
@@ -422,13 +519,8 @@ def _source_status(source, job, now, waiting):
         "state_label": str(STATE_LABELS[state]),
         "tone": STATE_TONES[state],
         "position": position,
-        "percent": percent,
-        "remaining_seconds": remaining_seconds(job, percent, now) if running else None,
         "started_at": job.started_at.isoformat() if running and job.started_at else "",
-        "phase": str(PHASES.get(job.phase, "")) if running else "",
-        "stall": lines.get("stall_text", ""),
-        "rows_text": lines.get("rows_text", ""),
-        "buildings_lines": lines.get("buildings_lines", []),
+        **lines,
         "error": error,
         "last_run": _when(finished) if finished else "",
         "key_figures": key_text,

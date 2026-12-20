@@ -9615,11 +9615,81 @@ msgstr ""
 " erfolgreicher Lauf derselben Quelle ihn ablöst. Das Protokoll enthält nur "
 "Quelle, Schritt, einen festen Grund und die Zeit."
 
-msgid "Last progress %(minutes)s minutes ago."
-msgstr "Letzter Fortschritt vor %(minutes)s Minuten."
-
 msgid "No movement for %(minutes)s minutes."
 msgstr "Keine Bewegung seit %(minutes)s Minuten."
+
+msgid "Checking the downloaded file"
+msgstr "Die heruntergeladene Datei wird geprüft"
+
+msgid "Deleting the data of an interrupted run"
+msgstr "Die Daten eines abgebrochenen Laufs werden gelöscht"
+
+msgid "Completing the lookup tables"
+msgstr "Die Suchtabellen werden vervollständigt"
+
+msgid "Deleting the previous data"
+msgstr "Die bisherigen Daten werden gelöscht"
+
+msgid "Reading the map tiles"
+msgstr "Die Kartenkacheln werden gelesen"
+
+msgid "Matching the buildings to the stations"
+msgstr "Die Gebäude werden den Stationen zugeordnet"
+
+msgid "Importing the plants"
+msgstr "Die Anlagen werden importiert"
+
+msgid "Publishing the new plant register"
+msgstr "Das neue Anlagenregister wird veröffentlicht"
+
+msgid "Saving the transformer stations"
+msgstr "Die Trafostationen werden gespeichert"
+
+msgid "%(done)s of %(total)s rows read"
+msgstr "%(done)s von %(total)s Zeilen gelesen"
+
+msgid "%(done)s rows read"
+msgstr "%(done)s Zeilen gelesen"
+
+msgid "%(done)s of %(total)s rows deleted"
+msgstr "%(done)s von %(total)s Zeilen gelöscht"
+
+msgid "%(done)s rows deleted"
+msgstr "%(done)s Zeilen gelöscht"
+
+msgid "%(done)s of %(total)s places"
+msgstr "%(done)s von %(total)s Orten"
+
+msgid "%(done)s places"
+msgstr "%(done)s Orte"
+
+msgid "%(done)s of %(total)s buildings"
+msgstr "%(done)s von %(total)s Gebäuden"
+
+msgid "%(done)s of %(total)s MB"
+msgstr "%(done)s von %(total)s MB"
+
+msgid "%(done)s MB"
+msgstr "%(done)s MB"
+
+msgid "Less than a minute left in this step."
+msgstr "Noch weniger als eine Minute in diesem Schritt."
+
+msgid "About %(minutes)s minute left in this step."
+msgid_plural "About %(minutes)s minutes left in this step."
+msgstr[0] "Noch etwa %(minutes)s Minute in diesem Schritt."
+msgstr[1] "Noch etwa %(minutes)s Minuten in diesem Schritt."
+
+msgid "This step has been running for %(minutes)s minute."
+msgid_plural "This step has been running for %(minutes)s minutes."
+msgstr[0] "Dieser Schritt läuft seit %(minutes)s Minute."
+msgstr[1] "Dieser Schritt läuft seit %(minutes)s Minuten."
+
+msgid "This step has been running for %(minutes)s minutes. If it does not end, check the import service."
+msgstr "Dieser Schritt läuft seit %(minutes)s Minuten. Wenn er nicht endet, prüfen Sie den Import-Dienst."
+
+msgid "Progress of the current step"
+msgstr "Fortschritt des aktuellen Schritts"
 
 msgid "Statistic"
 msgstr "Statistik"
@@ -9808,21 +9878,6 @@ msgstr "Das Adressverzeichnis ist seit längerer Zeit unverändert."
 msgid "The downloaded file is unchanged since the last run."
 msgstr ""
 "Die heruntergeladene Datei ist seit der letzten Ausführung unverändert."
-
-msgid "%(done)s of %(total)s rows"
-msgstr "%(done)s von %(total)s Zeilen"
-
-msgid "%(done)s rows"
-msgstr "%(done)s Zeilen"
-
-msgid "%(municipality)s: %(done)s of %(total)s buildings"
-msgstr "%(municipality)s: %(done)s von %(total)s Gebäuden"
-
-msgid "%(municipality)s: %(done)s buildings"
-msgstr "%(municipality)s: %(done)s Gebäude"
-
-msgid "All municipalities: %(done)s of %(total)s buildings"
-msgstr "Alle Gemeinden: %(done)s von %(total)s Gebäuden"
 
 msgid "General"
 msgstr "Allgemein"

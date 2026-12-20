@@ -138,6 +138,18 @@ class FillTablesTests(TestCase):
         self.assertEqual((ittigen.easting, ittigen.northing), (2602500.0, 1203500.0))
         self.assertEqual((bern.easting, bern.northing), (None, None))
 
+    def test_the_centres_report_each_place_done_of_all(self):
+        """The progress of the import (D-132 amendment 2026-12-19): one call per place, done of all places."""
+        Address.objects.bulk_create([
+            address(self.generation, "Ittigenstrasse", "5", ITTIGEN, 2602000, 1203000),
+            address(self.generation, "Hauptstrasse", "1", BERN),
+        ])
+        calls = []
+
+        fill_place_centres(self.generation, on_place=lambda done, total: calls.append((done, total)))
+
+        self.assertEqual(calls, [(1, 2), (2, 2)])
+
     def test_the_centre_ignores_an_address_without_coordinates_and_other_generations(self):
         other = uuid.uuid4()
         Address.objects.bulk_create([
