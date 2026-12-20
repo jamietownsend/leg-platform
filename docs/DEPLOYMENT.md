@@ -661,7 +661,8 @@ server {
         add_header Cache-Control "no-store" always;
         add_header Retry-After "3600" always;
         add_header X-Content-Type-Options "nosniff" always;
-        add_header Content-Security-Policy "default-src 'none'" always;
+        # The one inline style of the page by its hash (leg_platform/vulnerabilities/maintenance.py, STYLE_SHA256).
+        add_header Content-Security-Policy "default-src 'none'; style-src 'sha256-ZjRXqSNG6aqGPGzP5svr6AjbCdeP6WDKVzPdj5uJZ+M='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
     }
 
     location ^~ /static/ {
@@ -1569,14 +1570,7 @@ While the file exists: nginx answers every request with 503 and the maintenance 
 
 ```bash
 sudo install -d -m 0755 -o root -g root /var/www/leg-platform/maintenance
-sudo tee /var/www/leg-platform/maintenance/leg-maintenance.html >/dev/null <<'HTML'
-<!doctype html>
-<html lang="de-CH"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title><INSTANCE_NAME></title></head>
-<body><main><h1><INSTANCE_NAME></h1><p>Das Portal ist vorübergehend geschlossen. Bitte versuchen Sie es später wieder.</p>
-<p lang="en">The portal is temporarily closed. Please try again later.</p>
-<p><a href="<INSTANCE_WEBSITE_URL>"><INSTANCE_WEBSITE_URL></a></p></main></body></html>
-HTML
+sudo /usr/bin/python3 -I /opt/leg-platform/app/scripts/server/maintenance_page.py "<INSTANCE_NAME>" "<INSTANCE_WEBSITE_URL>"
 sudo tee /etc/systemd/system/leg-lock.path >/dev/null <<'UNIT'
 [Unit]
 Description=LEG-Platform: lock request of the application (D-145)
@@ -1631,7 +1625,7 @@ sudo systemctl enable --now leg-lock.path
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-* Replace `<INSTANCE_NAME>` and `<INSTANCE_WEBSITE_URL>` in the page by the values of the instance record (O-10; HTML-escaped). The page never names the cause of the lock (the same sentence as the application's own 503).
+* The page (`scripts/server/maintenance.html`, owner decision 2026-12-20, designer variant B) gets the instance name and website of the instance record (O-10); leave the website argument out when the instance has none (the line is dropped). The script escapes both and accepts only a plain https address. It never names the cause of the lock. nginx serves it as the 503 page; the web process reads the same file (without it the process answers a short plain text). Run the command again after an update that changes the template (12.3 step 7): its style hash is in the nginx line of 7.2 (`leg_platform/vulnerabilities/maintenance.py`, `STYLE_SHA256`; a test keeps both equal).
 * Add the line `ConditionPathExists=!/var/lib/leg-platform-lock/locked` to `[Unit]` of the setup unit and the four application units if they predate D-145 (8.0, 8.1; check of 8.4), then `sudo systemctl daemon-reload` (no restart needed).
 * Why root and these lines: the unit must stop services and remove a file of the service user (`CAP_DAC_OVERRIDE`, the only capability); it talks to systemd over its local socket only (`AF_UNIX`, no network); `StateDirectory=` creates the root-owned lock folder. `leg-manage` starts the event command as the service user in its own transient unit (6.1). Python is the system interpreter in isolated mode; the scripts import only the standard library and `leg_platform/vulnerabilities/{lock,advisories,cvss,cvss4_tables}.py` from the root-owned checkout, never Django or the venv.
 * `python3` of the system must be 3.10 or newer (`/usr/bin/python3 --version`; Ubuntu 26.04 ships a newer one).

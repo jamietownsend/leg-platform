@@ -376,7 +376,9 @@ AREAS: dict[str, Area] = {
             "leg_platform/accounts/management/commands/security_lock_event.py",
             "leg_platform/templates/admin/security_updates/", "scripts/server/",
         ),
-        tests=_labels(T, "test_vulnerability_scoring", "test_vulnerability_watch", "test_server_scripts"),
+        tests=_labels(
+            T, "test_vulnerability_scoring", "test_vulnerability_watch", "test_server_scripts", "test_maintenance_page",
+        ),
     ),
     "admin": Area(
         "The administration: users, rights, email texts, Graph configuration, portal settings and the Datahub access.",

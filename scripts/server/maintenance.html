@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- The page while the portal is locked (D-145; owner decision 2026-12-20, designer variant B). Filled by
+     scripts/server/maintenance_page.py; the content of the style element is fixed: its SHA-256 is in the CSP of the gate and of
+     nginx (test leg_platform.tests.test_maintenance_page). -->
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Wartung – <INSTANCE_NAME></title>
+<style>
+:root{--bg:#F6F7F8;--warm:#E0E9F0;--panel:#FFFFFF;--fg:#1B1D20;--muted:#5A6068;--line:#DEE2E7;--accent:#005BA2;--on-accent:#FFFFFF;--yellow:#DDDD22;--yellow-2:#B8B81A;--steel:#A9B0B8;--soft:#CFE0EF;--solar:#24496E;--ink:#1B1D20;--outline:#1B1D20;--bubble:#FFFFFF}
+@media (prefers-color-scheme:dark){:root{--bg:#111315;--warm:#192127;--panel:#191C1F;--fg:#E6E9EC;--muted:#9AA2AB;--line:#2A2F35;--accent:#6AA9E0;--on-accent:#0B1520;--steel:#7C858F;--soft:#24425E;--solar:#2C5A85;--ink:#0B1520;--outline:#C3CBD3;--bubble:#3A4D5E}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{min-height:100vh;display:grid;place-items:center;padding:48px 16px;background:var(--warm);color:var(--fg);font-family:"Source Sans 3","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;font-size:16px;line-height:1.5}
+main{width:100%;max-width:560px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:48px;text-align:center}
+main>svg{display:block;width:240px;max-width:100%;height:auto;margin:0 auto 24px}
+.name{margin:0 0 8px;font-size:14px;font-weight:600;color:var(--muted);letter-spacing:.02em}
+h1{margin:0 0 16px;font-size:32px;line-height:1.2;font-weight:700;text-wrap:balance}
+p{margin:0 0 16px}
+.lead{font-size:18px}
+.en{margin-top:24px;padding-top:16px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+.web{margin:0;font-size:16px}
+a{color:var(--accent);text-underline-offset:3px}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+.l{stroke:var(--outline);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.lt{stroke:var(--outline);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.fa{fill:var(--accent)}.fy{fill:var(--yellow)}.fy2{fill:var(--yellow-2)}.fs{fill:var(--steel)}.fp{fill:var(--panel)}.fo{fill:var(--on-accent)}.fk{fill:var(--ink)}.fw{fill:var(--warm)}.fsoft{fill:var(--soft)}.fsol{fill:var(--solar)}.fb{fill:var(--bubble)}
+.so{stroke:var(--on-accent);stroke-width:4;stroke-linecap:round;fill:none}
+.n{fill:none}
+.ss{stroke:var(--steel)}.w12{stroke-width:12}.w6{stroke-width:6}
+@media (max-width:600px){body{padding:24px 16px;align-items:start}main{padding:32px 24px}h1{font-size:26px}main>svg{width:200px}}
+.sponge{animation:scrub .8s ease-in-out .3s 5}
+@keyframes scrub{0%,100%{transform:translate(0,0)}50%{transform:translate(-6px,8px)}}
+.bub{animation:rise 2s ease-out .3s 2}
+@keyframes rise{0%{transform:translateY(0);opacity:1}100%{transform:translateY(-14px);opacity:0}}
+.spark{transform-box:fill-box;transform-origin:center;animation:twinkle 1.4s ease-in-out 3}
+@keyframes twinkle{0%,100%{transform:scale(1)}50%{transform:scale(.6)}}
+@media (prefers-reduced-motion:reduce){.sponge,.bub,.spark{animation:none}}
+</style>
+</head>
+<body>
+<main>
+<svg viewBox="0 0 240 180" aria-hidden="true" focusable="false">
+  <ellipse class="fw" cx="112" cy="168" rx="70" ry="7"/>
+  <path class="l fa" d="M110 22l48 16v46c0 36-23 58-48 72c-25-14-48-36-48-72V38z"/>
+  <path class="fo" opacity=".3" d="M76 46l14-5-22 66c-3-6-4-12-4-19z"/>
+  <path class="so" d="M92 84q7-7 14 0M116 84q7-7 14 0"/>
+  <path class="so" d="M98 104q12 12 26 0"/>
+  <circle class="fo" opacity=".35" cx="88" cy="100" r="5"/>
+  <circle class="fo" opacity=".35" cx="134" cy="100" r="5"/>
+  <g class="bub">
+    <circle class="lt fb" cx="194" cy="68" r="7"/>
+    <circle class="lt fb" cx="208" cy="50" r="4.5"/>
+    <circle class="lt fb" cx="184" cy="44" r="3"/>
+    <circle class="lt fb" cx="148" cy="148" r="4"/>
+  </g>
+  <g class="sponge">
+    <g transform="rotate(-20 176 104)">
+      <rect class="l fy" x="150" y="88" width="52" height="32" rx="9"/>
+      <circle class="fy2" cx="162" cy="98" r="2.5"/><circle class="fy2" cx="176" cy="108" r="3"/>
+      <circle class="fy2" cx="190" cy="96" r="2"/><circle class="fy2" cx="166" cy="112" r="2"/>
+      <circle class="fy2" cx="192" cy="112" r="2.5"/>
+    </g>
+  </g>
+  <path class="spark lt fy" d="M50 34q2-7 9-9q-7-2-9-9q-2 7-9 9q7 2 9 9z"/>
+  <path class="spark lt fy" d="M168 30q1.5-5 6-6q-4.5-1.5-6-6q-1.5 4.5-6 6q4.5 1 6 6z"/>
+  <path class="spark lt fy" d="M42 128q1.5-5 6-6q-4.5-1.5-6-6q-1.5 4.5-6 6q4.5 1 6 6z"/>
+</svg>
+<p class="name"><INSTANCE_NAME></p>
+<h1>Das Portal wird gewartet</h1>
+<p class="lead">Wir führen gerade eine ausserplanmässige Sicherheitswartung durch. Zum Schutz Ihrer Daten ist das Portal so lange geschlossen.</p>
+<p>Bitte versuchen Sie es später wieder.</p>
+<p class="en" lang="en">We are carrying out unscheduled security maintenance. To protect your data, the portal is closed until we are done. Please try again later.</p>
+<!-- website --><p class="web">Website: <a href="<INSTANCE_WEBSITE_URL>"><INSTANCE_WEBSITE_URL></a></p><!-- /website -->
+</main>
+</body>
+</html>
