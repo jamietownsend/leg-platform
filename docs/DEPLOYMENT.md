@@ -1420,7 +1420,7 @@ sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRe
 
 The application runs the housekeeping (`addresses/housekeeping.py`): weekly from `run_scheduled_tasks` (Sunday from 04:30 instance time, once per ISO week) and by the button "Housekeeping" in the administration (right `addresses.run_housekeeping`). It never creates, deletes or changes a dump. The steps of the root units below are not run by the application. The daily dump (12.2) and its retention are not touched.
 
-* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (root, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block R of 12.2 plus `StateDirectory=leg-platform-backup`; its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; **UNVERIFIED** on stage until the owner test), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
+* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (root, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block R of 12.2 plus `StateDirectory=leg-platform-backup`; its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; observed on stage 2026-12-20), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
 
 ```bash
 #!/bin/bash
@@ -1510,7 +1510,6 @@ No secret values. Contents:
 * **F-6:** a killed import worker leaves its job `running` until the heartbeat is 90 seconds old (a run of the scheduled tasks writes one too; only a process without heartbeat keeps the 6-hour lease, N-3). The page then says "Interrupted" with the reason; the button starts a new one (8.4).
 * **F-7:** MariaDB transport encryption is not applicable on loopback; owner confirms (O-23).
 * **F-8:** Infomaniak guides contradict each other on VPS Lite snapshots. Own backups with an off-server copy are the baseline.
-* **F-9 (fixed, verification open):** on the stage rehearsal of 2026-12-19 an automatic security update took web and mail down: `needrestart` restarted them repeatedly, every restart ran the setup unit again and the sixth start hit its start limit (N-1). The setup unit now keeps `RemainAfterExit=yes` (8.0, D-076 amendment of 2026-12-19). Verify with V4c on stage.
 * The security-relevant parts (hardening, proxy headers, secrets handling) are reviewed by the `security-reviewer` and by a human before use (D-019, D-074).
 
 ## 14. Notes for the operator's privacy notice and imprint
