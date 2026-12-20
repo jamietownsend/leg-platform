@@ -69,8 +69,8 @@ def run_job(claimed):
         runner.execute_with_heartbeat(claimed)
     except jobs.WorkerStopped:
         logger.warning("The import worker was stopped while the %s import ran.", claimed.source)
-    except Exception:  # noqa: BLE001 - recorded by ``jobs.execute``; here only the log line with the trace
-        logger.exception("The %s import ended with an error.", claimed.source)
+    except Exception:  # noqa: BLE001 - recorded by ``jobs.execute``, traced by ``runner`` when unexpected; the worker goes on
+        pass
     finally:
         _interruptible.clear()
 
