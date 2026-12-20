@@ -21,12 +21,18 @@ from django.http import HttpResponseNotAllowed, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 
 from leg_platform import log_views
 from leg_platform.accounts import security_log
 from leg_platform.accounts.models import SecurityEvent, SecurityWatch
 from leg_platform.accounts.second_factor import is_second_factor_complete
 from leg_platform.vulnerabilities import lock, watch
+
+LOCK_NOT_SET_UP = gettext_lazy(
+    "The emergency lock is not set up on this server. Whoever runs the server sets it up (operating guide "
+    "docs/DEPLOYMENT.md, section 12.6). Until then the portal cannot be locked, neither by hand nor automatically."
+)
 
 
 def require_system_administrator(request):
@@ -57,6 +63,8 @@ def _context(request, form):
         "failing_since": _time(state.get("failing_since")),
         "locked": lock.is_locked(),
         "lock_unavailable": bool(state.get("lock_unavailable")),
+        "lock_not_set_up": LOCK_NOT_SET_UP,
+        "lock_when_exploited": row.lock_when_exploited,
         "lock_available": lock.can_request(),
         "recipient": watch.recipient(),
         "logmenu_url": reverse("admin:logmenu") + "#logmenu-notify",
@@ -103,6 +111,7 @@ def lock_view(request):
         "title": _("Lock the portal"),
         "recipient": watch.recipient(),
         "lock_available": lock.can_request(),
+        "lock_not_set_up": LOCK_NOT_SET_UP,
         "back_url": reverse("admin:security_updates"),
     }
     if request.method == "GET":
@@ -112,6 +121,6 @@ def lock_view(request):
     try:
         mailed = watch.request_lock(cause={"kind": "manual"}, actor=request.user)
     except lock.LockUnavailable:
-        messages.error(request, _("The lock is not set up on this server. Ask the operator (runbook, section 12.6)."))
+        messages.error(request, LOCK_NOT_SET_UP)
         return HttpResponseRedirect(reverse("admin:security_updates"))
     return TemplateResponse(request, "admin/security_updates/locked.html", {**context, "mailed": mailed})

@@ -14,7 +14,7 @@ class Migration(migrations.Migration):
             name='SecurityWatch',
             fields=[
                 ('id', models.PositiveSmallIntegerField(default=1, editable=False, primary_key=True, serialize=False)),
-                ('lock_when_exploited', models.BooleanField(default=False, help_text='Only for a severe vulnerability that is being exploited (CISA list) and for which no update can be installed automatically. Off: you receive an email only.', verbose_name='Lock the portal automatically')),
+                ('lock_when_exploited', models.BooleanField(default=False, help_text='When on: if a severe vulnerability is known to be exploited (list of the US agency CISA) and no update can be installed automatically, the portal is locked for everyone until it is unlocked on the server. When off: you receive an email only.', verbose_name='Lock the portal automatically')),
                 ('state', models.JSONField(blank=True, default=dict, editable=False)),
             ],
             options={

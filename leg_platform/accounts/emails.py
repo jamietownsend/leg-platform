@@ -168,58 +168,75 @@ def send_log_notification(address, notices):
     _deliver(address, subject, "\n".join(lines))
 
 
-def _finding_line(notice):
-    """One line of a vulnerability mail: package, version, advisory, score, fix, KEV. No personal data (D-145)."""
+def _finding_block(notice):
+    """One advisory as a labelled block (DESIGN section 8: the link alone on its line). No personal data (D-145)."""
     names = [notice["advisory"], *[a for a in notice.get("aliases", []) if a.startswith("CVE-")]]
     score = notice.get("score")
-    score_text = gettext("CVSS %(score)s") % {"score": score} if score is not None else gettext("no CVSS score yet")
+    if score is not None:
+        score_line = gettext("Severity score: %(score)s of 10") % {"score": score}
+    else:
+        score_line = gettext("Severity score: none yet")
     if notice.get("line_fix"):
-        fix_text = gettext("fixed in %(version)s") % {"version": notice["line_fix"]}
+        update_line = gettext("Update: %(version)s") % {"version": notice["line_fix"]}
     else:
-        fix_text = gettext("no update in this release line")
+        update_line = gettext("Update: none that can be installed automatically")
     if not notice.get("kev_known", True):
-        kev_text = gettext("actively exploited (CISA): unknown")
+        kev_line = gettext("Known to be exploited: unknown")
     elif notice.get("kev"):
-        kev_text = gettext("actively exploited (CISA): yes")
+        kev_line = gettext("Known to be exploited: yes")
     else:
-        kev_text = gettext("actively exploited (CISA): no")
-    line = " | ".join([
-        f"{notice['package']} {notice['installed']}", ", ".join(names), score_text, fix_text, kev_text,
+        kev_line = gettext("Known to be exploited: no")
+    lines = [
+        gettext("Package: %(package)s %(installed)s") % {"package": notice["package"], "installed": notice["installed"]},
+        gettext("Advisory: %(advisory)s") % {"advisory": ", ".join(names)},
+        score_line,
+        update_line,
+        kev_line,
+        gettext("Details:"),
         f"https://osv.dev/vulnerability/{notice['advisory']}",
-    ])
+    ]
     if notice.get("lock_failed"):
-        line += "\n" + gettext(
+        lines.append(gettext(
             "The automatic lock is switched on but not set up on this server: the portal was not locked."
-        )
-    return line
+        ))
+    return "\n".join(lines)
 
 
 def send_vulnerability_notice(address, notices):
-    """The warnings about vulnerabilities of the installed packages (D-145): one sentence per kind, then one line per
-    advisory. Package names, versions, advisory IDs and scores only."""
+    """The warnings about vulnerabilities of the installed packages (D-145): one paragraph per kind, then one labelled
+    block per advisory. Package names, versions, advisory IDs and scores only."""
+    from leg_platform.accounts.models import SecurityWatch
     from leg_platform.vulnerabilities import watch
 
-    sentences = {
-        watch.URGENT: gettext(
-            "URGENT: a severe vulnerability affects installed software and no update exists in the same release line. "
-            "Plan a manual update."
-        ),
-        watch.PATCH: gettext(
-            "A severe vulnerability affects installed software. An update in the same release line exists. If the "
-            "automatic update is set up on the server, it installs it within the hour and reports the result by email; "
-            "otherwise install it by hand (runbook, section 12.3)."
-        ),
-        watch.INFO: gettext(
-            "A vulnerability below the severe threshold affects installed software. Nothing is done automatically."
-        ),
-        watch.CHECK_FAILED: gettext(
-            "The check for published vulnerabilities has not succeeded for 24 hours. The portal stays online. "
-            "Please check the application log on the server."
-        ),
-    }
+    lock_on = SecurityWatch.load().lock_when_exploited
     order = (watch.URGENT, watch.PATCH, watch.INFO, watch.CHECK_FAILED)
     kinds = {notice["category"] for notice in notices}
     with translation.override(settings.LANGUAGE_CODE):
+        sentences = {
+            watch.URGENT: " ".join([
+                gettext(
+                    "URGENT: a severe vulnerability affects installed software and there is no update that can be "
+                    "installed automatically. Install an update by hand as soon as one appears (operating guide "
+                    "docs/DEPLOYMENT.md, section 12.3)."
+                ),
+                gettext("The automatic lock is on: if the vulnerability is known to be exploited, the portal is locked.")
+                if lock_on else gettext("The automatic lock is off: the portal stays online."),
+            ]),
+            watch.PATCH: gettext(
+                "A severe vulnerability affects installed software. An update is available. If the automatic update "
+                "is set up, it is installed within an hour and you receive an email with the result. If no such "
+                "email arrives, install it by hand (operating guide docs/DEPLOYMENT.md, section 12.3)."
+            ),
+            watch.INFO: gettext(
+                "A vulnerability below the severe threshold affects installed software. You need to do nothing; the "
+                "update comes with the next regular update."
+            ),
+            watch.CHECK_FAILED: gettext(
+                "The check for published vulnerabilities has not succeeded for 24 hours. The portal stays online. "
+                "Usually the internet connection of the server to OSV.dev is missing; the check runs again every "
+                "hour. If it keeps failing, check the application log on the server."
+            ),
+        }
         if watch.URGENT in kinds:
             subject = gettext("URGENT: severe vulnerability without an update")
         elif watch.PATCH in kinds:
@@ -228,15 +245,15 @@ def send_vulnerability_notice(address, notices):
             subject = gettext("Vulnerability notice")
         else:
             subject = gettext("Check for vulnerabilities failed")
-        lines = []
+        paragraphs = []
         for kind in order:
             chosen = [notice for notice in notices if notice["category"] == kind]
             if not chosen:
                 continue
-            lines += [sentences[kind], ""]
-            lines += [_finding_line(notice) for notice in chosen if kind != watch.CHECK_FAILED]
-            lines.append("")
-    _deliver(address, subject, "\n".join(lines).strip())
+            paragraphs.append(sentences[kind])
+            if kind != watch.CHECK_FAILED:
+                paragraphs += [_finding_block(notice) for notice in chosen]
+    _deliver(address, subject, "\n\n".join(paragraphs))
 
 
 def send_security_lock(address, cause, actor=None):
@@ -247,25 +264,34 @@ def send_security_lock(address, cause, actor=None):
 def security_lock_message(address, cause, actor=None):
     """The lock mail, built but not sent: ``watch.request_lock`` sends it with a hard deadline (security review M-1)."""
     with translation.override(settings.LANGUAGE_CODE):
-        subject = gettext("The portal is being locked")
+        subject = gettext("Urgent: the portal is being locked")
         if cause.get("kind") == "automatic":
             reason = gettext(
-                "Cause: %(package)s %(installed)s, %(advisory)s, CVSS %(score)s, actively exploited (CISA): yes. "
-                "No update in the same release line could be installed."
+                "Cause: %(package)s %(installed)s, %(advisory)s, severity score %(score)s of 10, known to be "
+                "exploited (CISA). No update could be installed automatically."
             ) % {
                 "package": cause["package"], "installed": cause["installed"],
                 "advisory": ", ".join([cause["advisory"], *[a for a in cause.get("aliases", []) if a.startswith("CVE-")]]),
                 "score": cause["score"],
             }
         else:
-            reason = gettext("Cause: manual kill switch by %(user)s.") % {"user": getattr(actor, "email", "") or "-"}
+            reason = gettext(
+                "%(user)s locked the portal by hand (emergency lock on the page «Security updates»)."
+            ) % {"user": getattr(actor, "email", "") or "-"}
+        steps = "\n".join([
+            gettext("How to unlock the portal:"),
+            gettext("1. Sign in to the server over SSH."),
+            gettext("2. If a vulnerability is the cause: install the update (operating guide docs/DEPLOYMENT.md, "
+                    "section 12.6)."),
+            gettext("3. Run: sudo leg-unlock"),
+            gettext("A false alarm: sudo leg-unlock --accept-advisory <ID>"),
+            gettext("The unlock refuses while an installed package still has a severe vulnerability."),
+        ])
         body = "\n\n".join([
-            gettext("Nobody can sign in or use the portal now. The web, mail and import services are stopped; the "
-                    "database keeps running."),
+            gettext("Nobody can sign in or use the portal now. The portal sends no emails and runs no imports. All "
+                    "data is kept."),
             reason,
-            gettext("How to come back: sign in to the server over SSH, install the update, then run: sudo leg-unlock. "
-                    "The unlock refuses while an installed package still has a severe vulnerability (runbook "
-                    "docs/DEPLOYMENT.md, section 12.6)."),
+            steps,
         ])
     return _message(address, subject, body)
 

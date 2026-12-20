@@ -22,7 +22,7 @@ HEADERS = [
 
 def _body():
     with translation.override(settings.LANGUAGE_CODE):
-        return gettext("The portal is closed for maintenance. Please try again later.").encode("utf-8")
+        return gettext("The portal is temporarily closed. Please try again later.").encode("utf-8")
 
 
 class LockGate:

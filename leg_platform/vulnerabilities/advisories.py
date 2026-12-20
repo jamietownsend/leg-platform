@@ -58,7 +58,7 @@ def normalize_name(name):
 
 def release(version):
     """The release numbers of a plain release version (``6.1.4`` -> (6, 1, 4)), else None."""
-    if not isinstance(version, str) or not RELEASE_VERSION.match(version):
+    if not isinstance(version, str) or not RELEASE_VERSION.fullmatch(version):
         return None
     return tuple(int(part) for part in version.split("."))
 
@@ -81,7 +81,7 @@ def installed_packages(paths=None):
         if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
             continue
         name = normalize_name(name)
-        if name in OWN_DISTRIBUTIONS or not PACKAGE_NAME.match(name) or not ANY_VERSION.match(version):
+        if name in OWN_DISTRIBUTIONS or not PACKAGE_NAME.fullmatch(name) or not ANY_VERSION.fullmatch(version):
             continue
         found.setdefault(name, version)
     return dict(sorted(found.items()))
@@ -153,7 +153,7 @@ class Finding:
 
     @property
     def cves(self):
-        return tuple(name for name in (self.advisory, *self.aliases) if CVE_ID.match(name))
+        return tuple(name for name in (self.advisory, *self.aliases) if CVE_ID.fullmatch(name))
 
     def with_kev(self, kev_ids):
         return Finding(**{**self.__dict__, "kev": any(cve in kev_ids for cve in self.cves)})
@@ -196,10 +196,10 @@ def parse_record(record, package, installed):
     if record.get("withdrawn"):
         return None
     advisory = record.get("id")
-    if not isinstance(advisory, str) or not ADVISORY_ID.match(advisory):
+    if not isinstance(advisory, str) or not ADVISORY_ID.fullmatch(advisory):
         raise CheckError(UNREADABLE)
     aliases = tuple(
-        sorted(a for a in _list(record.get("aliases")) if isinstance(a, str) and ADVISORY_ID.match(a))
+        sorted(a for a in _list(record.get("aliases")) if isinstance(a, str) and ADVISORY_ID.fullmatch(a))
     )
     vectors = []
     fixed = set()
@@ -224,7 +224,7 @@ def parse_record(record, package, installed):
                 continue
             for event in _list(version_range.get("events")):
                 value = event.get("fixed") if isinstance(event, dict) else None
-                if isinstance(value, str) and ANY_VERSION.match(value):
+                if isinstance(value, str) and ANY_VERSION.fullmatch(value):
                     fixed.add(value)
     if not matched:
         return None
@@ -300,7 +300,7 @@ def _read_json(request, limit, opener):
 def query_ids(packages, opener=None):
     """{package: set of advisory ids} for {normalized name: version} (``POST /v1/querybatch``, with pagination)."""
     opener = opener or _opener()
-    names = [name for name in packages if PACKAGE_NAME.match(name)]
+    names = [name for name in packages if PACKAGE_NAME.fullmatch(name)]
     result = {name: set() for name in names}
     pending = {index: None for index in range(len(names))}
     for _page in range(MAX_PAGES):
@@ -327,7 +327,7 @@ def query_ids(packages, opener=None):
             item = _dict(item)
             for vuln in _list(item.get("vulns")):
                 advisory = vuln.get("id") if isinstance(vuln, dict) else None
-                if isinstance(advisory, str) and ADVISORY_ID.match(advisory):
+                if isinstance(advisory, str) and ADVISORY_ID.fullmatch(advisory):
                     result[names[index]].add(advisory)
             token = item.get("next_page_token")
             if isinstance(token, str) and token:
@@ -336,7 +336,7 @@ def query_ids(packages, opener=None):
 
 
 def fetch_record(advisory, opener=None):
-    if not ADVISORY_ID.match(advisory):
+    if not ADVISORY_ID.fullmatch(advisory):
         raise CheckError("An advisory identifier is not valid.")
     request = urllib.request.Request(
         OSV_RECORD_URL + urllib.request.quote(advisory, safe=""),
@@ -374,5 +374,5 @@ def parse_kev(feed):
         raise CheckError("The catalogue of exploited vulnerabilities is not readable.")
     return frozenset(
         entry["cveID"] for entry in entries
-        if isinstance(entry, dict) and isinstance(entry.get("cveID"), str) and CVE_ID.match(entry["cveID"])
+        if isinstance(entry, dict) and isinstance(entry.get("cveID"), str) and CVE_ID.fullmatch(entry["cveID"])
     )

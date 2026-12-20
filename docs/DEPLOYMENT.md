@@ -1572,9 +1572,10 @@ sudo install -d -m 0755 -o root -g root /var/www/leg-platform/maintenance
 sudo tee /var/www/leg-platform/maintenance/leg-maintenance.html >/dev/null <<'HTML'
 <!doctype html>
 <html lang="de-CH"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wartung / Maintenance</title></head>
-<body><main><h1>Wartungsarbeiten</h1><p>Das Portal ist vorübergehend geschlossen. Bitte versuchen Sie es später wieder.</p>
-<h2 lang="en">Maintenance</h2><p lang="en">The portal is closed for maintenance. Please try again later.</p></main></body></html>
+<title><INSTANCE_NAME></title></head>
+<body><main><h1><INSTANCE_NAME></h1><p>Das Portal ist vorübergehend geschlossen. Bitte versuchen Sie es später wieder.</p>
+<p lang="en">The portal is temporarily closed. Please try again later.</p>
+<p><a href="<INSTANCE_WEBSITE_URL>"><INSTANCE_WEBSITE_URL></a></p></main></body></html>
 HTML
 sudo tee /etc/systemd/system/leg-lock.path >/dev/null <<'UNIT'
 [Unit]
@@ -1630,6 +1631,7 @@ sudo systemctl enable --now leg-lock.path
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+* Replace `<INSTANCE_NAME>` and `<INSTANCE_WEBSITE_URL>` in the page by the values of the instance record (O-10; HTML-escaped). The page never names the cause of the lock (the same sentence as the application's own 503).
 * Add the line `ConditionPathExists=!/var/lib/leg-platform-lock/locked` to `[Unit]` of the setup unit and the four application units if they predate D-145 (8.0, 8.1; check of 8.4), then `sudo systemctl daemon-reload` (no restart needed).
 * Why root and these lines: the unit must stop services and remove a file of the service user (`CAP_DAC_OVERRIDE`, the only capability); it talks to systemd over its local socket only (`AF_UNIX`, no network); `StateDirectory=` creates the root-owned lock folder. `leg-manage` starts the event command as the service user in its own transient unit (6.1). Python is the system interpreter in isolated mode; the scripts import only the standard library and `leg_platform/vulnerabilities/{lock,advisories,cvss,cvss4_tables}.py` from the root-owned checkout, never Django or the venv.
 * `python3` of the system must be 3.10 or newer (`/usr/bin/python3 --version`; Ubuntu 26.04 ships a newer one).

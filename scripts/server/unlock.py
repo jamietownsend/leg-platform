@@ -66,7 +66,7 @@ def main(argv=None, runner=subprocess.run, finder=None, packages=None, state=Non
     request = Path(request or lock.REQUEST_FLAG)
     accepted_file = Path(accepted_file or lock.ACCEPTED_FILE)
     for advisory in options.accept_advisory:
-        if not lock.ADVISORY_LINE.match(advisory):
+        if not lock.ADVISORY_LINE.fullmatch(advisory):
             print(f"Not an advisory identifier: {advisory!r}", file=sys.stderr)
             return 2
     if not os.path.lexists(state) and not os.path.lexists(request):

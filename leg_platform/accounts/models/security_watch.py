@@ -17,8 +17,9 @@ class SecurityWatch(models.Model):
         default=False,
         verbose_name=_("Lock the portal automatically"),
         help_text=_(
-            "Only for a severe vulnerability that is being exploited (CISA list) and for which no update can be "
-            "installed automatically. Off: you receive an email only."
+            "When on: if a severe vulnerability is known to be exploited (list of the US agency CISA) and no update "
+            "can be installed automatically, the portal is locked for everyone until it is unlocked on the server. "
+            "When off: you receive an email only."
         ),
     )
     state = models.JSONField(default=dict, blank=True, editable=False)

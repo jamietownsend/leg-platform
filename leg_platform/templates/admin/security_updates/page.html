@@ -4,50 +4,61 @@
 {% block content %}
 <div class="data-import-blocks">
 
-<section class="data-import-block" id="security-status" aria-labelledby="security-status-heading">
-  <h2 id="security-status-heading">{% translate "State" %}</h2>
-  {% if lock_unavailable %}<p class="errornote">{% translate "The automatic lock is switched on but not set up on this server: the portal was not locked." %}</p>{% endif %}
+<section class="data-import-block security-wide" id="security-status" aria-labelledby="security-status-heading">
+  <h2 id="security-status-heading">{% translate "Automatic check" %}</h2>
   {% if locked %}<p class="errornote">{% translate "The portal is locked. It is unlocked on the server only: sudo leg-unlock." %}</p>{% endif %}
+  {% if not lock_available %}<p class="errornote">{{ lock_not_set_up }}</p>{% endif %}
   <p>{% translate "The installed software is checked every hour against the public list of vulnerabilities (OSV.dev). Only the names and versions of the installed packages are sent." %}</p>
-  <p>{% translate "Last successful check:" %} {% if last_success %}{{ last_success|date:"DATETIME_FORMAT" }}{% else %}{% translate "none yet" %}{% endif %}</p>
-  {% if failing_since %}<p class="errornote">{% blocktranslate with since=failing_since|date:"DATETIME_FORMAT" %}The check fails since {{ since }}. The portal stays online; after 24 hours you receive an email.{% endblocktranslate %}</p>{% endif %}
+  <p>{% if last_success %}{% translate "Last successful check:" %} {{ last_success|date:"d.m.Y H:i" }}{% else %}{% translate "No check has succeeded yet." %}{% endif %}</p>
+  {% if failing_since %}<p class="errornote">{% blocktranslate with since=failing_since|date:"d.m.Y H:i" %}The check has been failing since {{ since }}. The portal stays online; after 24 hours you receive an email.{% endblocktranslate %} {% translate "Usually the internet connection to OSV.dev is missing; the check runs again every hour." %}</p>{% endif %}
   <p>{% if recipient %}{% blocktranslate %}Warnings go to {{ recipient }}.{% endblocktranslate %}{% else %}<strong>{% translate "No address for the warnings is stored." %}</strong>{% endif %}
-    <a href="{{ logmenu_url }}">{% translate "Change the address (log menu)" %}</a></p>
+    <a href="{{ logmenu_url }}">{% translate "Change the address (under «Log menu»)" %}</a></p>
 </section>
 
-<section class="data-import-block" id="security-findings" aria-labelledby="security-findings-heading">
+<section class="data-import-block security-wide" id="security-findings" aria-labelledby="security-findings-heading">
   <h2 id="security-findings-heading">{% translate "Vulnerabilities of the installed software" %}</h2>
   {% if findings %}
-  <table>
+  <table class="phone-table security-findings">
     <thead><tr>
-      <th scope="col">{% translate "Package" %}</th><th scope="col">{% translate "Installed" %}</th>
-      <th scope="col">{% translate "Advisory" %}</th><th scope="col">{% translate "CVSS" %}</th>
-      <th scope="col">{% translate "Assessment" %}</th><th scope="col">{% translate "Update in the same release line" %}</th>
-      <th scope="col">{% translate "Exploited (CISA)" %}</th>
+      <th scope="col">{% translate "Software package" %}</th>
+      <th scope="col">{% translate "Installed version" %}</th>
+      <th scope="col">{% translate "Advisory" %}</th>
+      <th scope="col">{% translate "Severity score (0–10)" %}</th>
+      <th scope="col">{% translate "Rating" %}</th>
+      <th scope="col">{% translate "Update available" %}</th>
+      <th scope="col">{% translate "Known to be exploited" %}</th>
+      <th scope="col">{% translate "What happens" %}</th>
     </tr></thead>
     <tbody>
     {% for finding in findings %}
       <tr>
-        <td>{{ finding.package }}</td><td>{{ finding.installed }}</td>
-        <td><a href="https://osv.dev/vulnerability/{{ finding.advisory|urlencode }}" target="_blank" rel="noopener noreferrer">{{ finding.advisory }}</a></td>
-        <td>{% if finding.score is not None %}{{ finding.score }}{% else %}{% translate "no CVSS score yet" %}{% endif %}</td>
-        <td>{% if finding.category == "accepted" %}{% translate "accepted as false alarm" %}{% elif finding.severe %}<strong>{% translate "severe" %}</strong>{% else %}{% translate "below severe" %}{% endif %}</td>
-        <td>{{ finding.line_fix|default:"–" }}</td>
-        <td>{% if not finding.kev_known %}{% translate "unknown" %}{% elif finding.kev %}{% translate "yes" %}{% else %}{% translate "no" %}{% endif %}</td>
+        <td data-label="{% translate 'Software package' %}">{{ finding.package }}</td>
+        <td data-label="{% translate 'Installed version' %}">{{ finding.installed }}</td>
+        <td data-label="{% translate 'Advisory' %}"><a href="https://osv.dev/vulnerability/{{ finding.advisory|urlencode }}" target="_blank" rel="noopener noreferrer">{{ finding.advisory }}<span class="visually-hidden"> {% translate "(opens in a new tab)" %}</span></a></td>
+        <td data-label="{% translate 'Severity score (0–10)' %}">{% if finding.score is not None %}{{ finding.score }}{% else %}{% translate "no score yet" %}{% endif %}</td>
+        <td data-label="{% translate 'Rating' %}">{% if finding.severe %}<strong>{% translate "Severe" %}</strong>{% else %}{% translate "Less severe" %}{% endif %}</td>
+        <td data-label="{% translate 'Update available' %}">{{ finding.line_fix|default:_("none") }}</td>
+        <td data-label="{% translate 'Known to be exploited' %}">{% if not finding.kev_known %}{% translate "unknown" %}{% elif finding.kev %}{% translate "yes" %}{% else %}{% translate "no" %}{% endif %}</td>
+        <td data-label="{% translate 'What happens' %}">{% if finding.category == "accepted" %}{% translate "False alarm, confirmed on the server" %}{% elif finding.category == "patch" %}{% translate "The update is installed automatically" %}{% elif finding.category == "urgent" %}{% translate "Manual update needed" %}{% if lock_when_exploited and finding.kev %}; {% translate "the portal is locked" %}{% endif %}{% else %}{% translate "Nothing to do" %}{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  {% else %}
+  <p class="help">{% translate "Severe = severity score from 9, or from 7 if data of the portal could be read. The list of exploited vulnerabilities is kept by the US agency CISA." %}</p>
+  {% elif last_success %}
   <p>{% translate "No known vulnerability at the last check." %}</p>
+  {% else %}
+  <p>{% translate "No check has succeeded yet." %}</p>
   {% endif %}
 </section>
 
 <section class="data-import-block" id="security-option" aria-labelledby="security-option-heading">
   <h2 id="security-option-heading">{% translate "Automatic lock" %}</h2>
+  <p>{% if lock_when_exploited %}{% translate "Currently: on" %}{% else %}{% translate "Currently: off" %}{% endif %}</p>
   <form method="post" action="{% url 'admin:security_updates_settings' %}" class="import-form" novalidate>{% csrf_token %}
-    <p><label>{{ form.lock_when_exploited }} {{ form.lock_when_exploited.label }}</label></p>
-    <p class="help">{{ form.lock_when_exploited.help_text }}</p>
+    <p><label><input type="checkbox" name="lock_when_exploited" id="id_lock_when_exploited" aria-describedby="security-lock-help"{% if form.lock_when_exploited.value %} checked{% endif %}> {{ form.lock_when_exploited.label }}</label></p>
+    <p class="help" id="security-lock-help">{{ form.lock_when_exploited.help_text }}</p>
+    {% if not lock_available %}<p class="help">{% translate "Not available on this server (see «Automatic check»)." %}</p>{% endif %}
     <button type="submit" class="button default">{% translate "Save" %}</button>
   </form>
 </section>
@@ -56,8 +67,8 @@
   <h2 id="security-lock-heading">{% translate "Lock the portal now" %}</h2>
   <p>{% translate "For an emergency: nobody can sign in or use the portal until it is unlocked on the server." %}</p>
   {% if locked %}<p>{% translate "The portal is already locked." %}</p>
-  {% elif not lock_available %}<p class="errornote">{% translate "The lock is not set up on this server." %}</p>
-  {% else %}<p><a class="button" href="{% url 'admin:security_updates_lock' %}">{% translate "Lock the portal" %}</a></p>{% endif %}
+  {% elif not lock_available %}<p class="help">{% translate "Not available on this server (see «Automatic check»)." %}</p>
+  {% else %}<p><a class="button security-lock-button" href="{% url 'admin:security_updates_lock' %}">{% translate "Lock the portal" %}</a></p>{% endif %}
 </section>
 
 </div>

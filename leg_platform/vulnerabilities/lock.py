@@ -81,4 +81,4 @@ def accepted_advisories(path=None):
             lines = handle.read(65536).splitlines()
     except (OSError, UnicodeDecodeError):
         return frozenset()
-    return frozenset(line.strip() for line in lines if ADVISORY_LINE.match(line.strip()))
+    return frozenset(line.strip() for line in lines if ADVISORY_LINE.fullmatch(line.strip()))
