@@ -234,7 +234,62 @@ class RunnerTests(TransactionTestCase):
         self.assertEqual((job.state, job.last_error), (State.FAILED, jobs.UNEXPECTED_FAILURE))
         self.assertNotIn("secret detail", job.last_error)
         self.assertTrue(any("ended with an error" in line for line in logs.output))
+        traced = [record for record in logs.records if record.exc_info]
+        self.assertEqual(len(traced), 1)
+        self.assertIsInstance(traced[0].exc_info[1], ValueError)
         self.assertNotIn("secret detail", english_build()["error"])
+
+    def test_an_expected_failure_is_logged_with_its_sentence_and_without_a_trace(self):
+        with patch(
+            "leg_platform.addresses.importer.import_directory",
+            side_effect=importer.ImportFailure("Not enough free disk space for an import."),
+        ), self.assertLogs("leg_platform.addresses", "DEBUG") as logs, \
+                self.assertLogs("leg_platform.security", "WARNING") as security:
+            job = self.start_and_wait()
+        self.assertEqual((job.state, job.last_error), (State.FAILED, "Not enough free disk space for an import."))
+        self.assertEqual([record for record in logs.records if record.exc_info], [])
+        self.assertFalse(any("ended with an error" in line for line in logs.output))
+        errors = [record for record in logs.records if record.levelname == "ERROR"]
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0].name, "leg_platform.addresses.jobs")
+        self.assertIn("Not enough free disk space for an import.", errors[0].getMessage())
+        self.assertTrue(SecurityEvent.objects.filter(event=SecurityEvent.Event.ADDRESS_IMPORT_FAILED).exists())
+        self.assertTrue(any("(manual, Not enough free disk space for an import.)" in line for line in security.output))
+
+    def test_an_expected_scan_failure_is_logged_without_a_trace(self):
+        """The case of the stage journal of 2026-12-19: a scan without chosen municipalities."""
+        from leg_platform.addresses import transformers
+
+        with patch.object(
+            transformers, "run_scan", side_effect=transformers.ScanFailure(jobs.SCAN_NO_MUNICIPALITIES),
+        ), self.assertLogs("leg_platform.addresses", "DEBUG") as logs, \
+                self.assertLogs("leg_platform.security", "WARNING") as security:
+            jobs.enqueue([ImportRequest.Source.TRANSFORMER])
+            self.assertEqual(worker.drain(), 1)
+        job = ImportRequest.objects.get(pk=1)
+        self.assertEqual((job.state, job.last_error), (State.FAILED, jobs.SCAN_NO_MUNICIPALITIES))
+        self.assertEqual(job.last_transformer_error, jobs.SCAN_NO_MUNICIPALITIES)
+        self.assertEqual([record for record in logs.records if record.exc_info], [])
+        self.assertTrue(any(jobs.SCAN_NO_MUNICIPALITIES in line for line in logs.output))
+        self.assertTrue(SecurityEvent.objects.filter(event=SecurityEvent.Event.TRANSFORMER_SCAN_FAILED).exists())
+        self.assertTrue(any(f"{jobs.SCAN_NO_MUNICIPALITIES})" in line for line in security.output))
+
+    def test_an_import_failure_with_an_unknown_text_keeps_its_trace(self):
+        with patch(
+            "leg_platform.addresses.importer.import_directory",
+            side_effect=importer.ImportFailure("upstream text 4711"),
+        ), self.assertLogs("leg_platform.addresses", "DEBUG") as logs, \
+                self.assertLogs("leg_platform.security", "WARNING") as security:
+            job = self.start_and_wait()
+        self.assertEqual((job.state, job.last_error), (State.FAILED, jobs.UNEXPECTED_FAILURE))
+        traced = [record for record in logs.records if record.exc_info]
+        self.assertEqual(len(traced), 1)
+        self.assertEqual(traced[0].name, "leg_platform.addresses.runner")
+        # The text reaches only the trace, never the stored row, a log message or the security log.
+        self.assertFalse(any("4711" in record.getMessage() for record in logs.records))
+        self.assertTrue(SecurityEvent.objects.filter(event=SecurityEvent.Event.ADDRESS_IMPORT_FAILED).exists())
+        self.assertTrue(any(f"(manual, {jobs.UNEXPECTED_FAILURE})" in line for line in security.output))
+        self.assertFalse(any("4711" in line for line in security.output))
 
     def test_only_one_import_runs_and_a_second_request_is_refused(self):
         release = threading.Event()
@@ -344,6 +399,72 @@ class RunnerTests(TransactionTestCase):
 
 
 @tag("mariadb")
+class FailureTraceTests(SimpleTestCase):
+    """Only an unexpected failure is logged with its traceback (``runner.execute_with_heartbeat``), on every path that
+    runs a job: the import worker and the scheduled tasks (``schedule._execute_with_heartbeat``)."""
+
+    Source = ImportRequest.Source
+
+    def claim(self, source):
+        return jobs.Claim(uuid.uuid4(), True, False, source)
+
+    def test_the_rule_for_expected_is_the_one_of_the_stored_failure(self):
+        from leg_platform.addresses import transformers
+
+        cases = [
+            (self.Source.ADDRESS, importer.ImportFailure("Official download failed."), True),
+            (self.Source.PLANT, importer.ImportFailure("The plant register contains no plants."), True),
+            (self.Source.TRANSFORMER, transformers.ScanFailure(jobs.SCAN_NO_MUNICIPALITIES), True),
+            (self.Source.TRANSFORMER, importer.ImportFailure(jobs.MAP_UNREACHABLE), True),
+            # A sentence of another source, an unknown text, or another class is unexpected.
+            (self.Source.ADDRESS, importer.ImportFailure("The plant register contains no plants."), False),
+            (self.Source.PLANT, transformers.ScanFailure(jobs.SCAN_NO_MUNICIPALITIES), False),
+            (self.Source.TRANSFORMER, importer.ImportFailure("The plant register contains no plants."), False),
+            (self.Source.ADDRESS, importer.ImportFailure("upstream text"), False),
+            (self.Source.ADDRESS, ValueError("Official download failed."), False),
+        ]
+        for source, exc, expected in cases:
+            with self.subTest(source=source, exc=repr(exc)):
+                self.assertIs(jobs.is_expected_failure(source, exc), expected)
+
+    def run_failing(self, call, source, exc):
+        with patch.object(runner, "_execute", side_effect=exc), \
+                self.assertLogs("leg_platform.addresses", "DEBUG") as logs, self.assertRaises(type(exc)):
+            # assertLogs needs at least one record: a marker line, so that "no record" can be checked.
+            runner.logger.debug("start")
+            call(self.claim(source))
+        return logs.records
+
+    def test_both_paths_log_no_trace_for_an_expected_failure(self):
+        from leg_platform.addresses import schedule, transformers
+
+        for call in (runner.execute_with_heartbeat, schedule._execute_with_heartbeat):
+            with self.subTest(call=call.__module__):
+                records = self.run_failing(
+                    call, self.Source.TRANSFORMER, transformers.ScanFailure(jobs.SCAN_NO_MUNICIPALITIES),
+                )
+                self.assertEqual([record for record in records if record.exc_info], [])
+
+    def test_both_paths_log_the_trace_of_an_unexpected_failure(self):
+        from leg_platform.addresses import schedule
+
+        for call in (runner.execute_with_heartbeat, schedule._execute_with_heartbeat):
+            for exc in (RuntimeError("boom"), importer.ImportFailure("upstream text")):
+                with self.subTest(call=call.__module__, exc=repr(exc)):
+                    records = self.run_failing(call, self.Source.ADDRESS, exc)
+                    traced = [record for record in records if record.exc_info]
+                    self.assertEqual(len(traced), 1)
+                    self.assertIs(traced[0].exc_info[1], exc)
+                    self.assertEqual(traced[0].levelname, "ERROR")
+
+    def test_a_stop_is_not_traced(self):
+        with patch.object(runner, "_execute", side_effect=jobs.WorkerStopped), \
+                self.assertLogs("leg_platform.addresses", "DEBUG") as logs, self.assertRaises(jobs.WorkerStopped):
+            runner.logger.debug("start")
+            runner.execute_with_heartbeat(self.claim(self.Source.ADDRESS))
+        self.assertEqual([record for record in logs.records if record.exc_info], [])
+
+
 class AutomaticRefreshTextTests(TestCase):
     """The refresh is the daily run of the scheduled tasks (KONZEPT 3a); the page says so."""
 

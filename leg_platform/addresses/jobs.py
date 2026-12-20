@@ -475,16 +475,29 @@ def record_success(claimed, count, *, downloaded=None, transformer=None):
         )
 
 
+def _known_failures(source):
+    """The fixed sentences a failure of this source may carry."""
+    if source == ImportRequest.Source.PLANT:
+        return SAFE_FAILURES | PLANT_FAILURES
+    if source == ImportRequest.Source.TRANSFORMER:
+        return SAFE_FAILURES | TRANSFORMER_FAILURES
+    return SAFE_FAILURES
+
+
+def is_expected_failure(source, exc):
+    """True when ``exc`` is an ``ImportFailure`` (or a subclass) whose text is one of the fixed sentences of ``source``:
+    it is stored and logged with that sentence and without a traceback. Anything else is unexpected: stored as
+    ``UNEXPECTED_FAILURE`` and logged with its traceback (``runner.execute_with_heartbeat``, D-090)."""
+    from .importer import ImportFailure  # imported here: request-reachable modules must not load the importer
+
+    return isinstance(exc, ImportFailure) and str(exc) in _known_failures(source)
+
+
 def record_failure(claimed, exc):
     """Store and log a failed import: only the fixed text of an ``ImportFailure``, never upstream data."""
-    from .importer import ImportFailure  # the web process reaches this only through the runner's thread
-
     plant = claimed.source == ImportRequest.Source.PLANT
     scan = claimed.source == ImportRequest.Source.TRANSFORMER
-    known = (SAFE_FAILURES | PLANT_FAILURES) if plant else SAFE_FAILURES
-    if scan:
-        known = SAFE_FAILURES | TRANSFORMER_FAILURES
-    reason = str(exc) if isinstance(exc, ImportFailure) and str(exc) in known else UNEXPECTED_FAILURE
+    reason = str(exc) if is_expected_failure(claimed.source, exc) else UNEXPECTED_FAILURE
     now = timezone.now()
     step = ImportRequest.objects.filter(pk=1).values_list("phase", flat=True).first() or ""
     finished = ImportRequest.objects.filter(pk=1, claim_token=claimed.token).update(
