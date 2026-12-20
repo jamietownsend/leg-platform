@@ -11017,3 +11017,7 @@ msgstr "L'e-mail n'a pas pu être envoyé. Le portail est verrouillé malgré to
 
 msgid "To unlock: install the update on the server, then run sudo leg-unlock."
 msgstr "Pour déverrouiller : installez la mise à jour sur le serveur, puis exécutez sudo leg-unlock."
+
+# The automatic lock is not set up (D-145, security review L-6)
+msgid "The automatic lock is switched on but not set up on this server: the portal was not locked."
+msgstr "Le verrouillage automatique est activé mais n'est pas installé sur ce serveur : le portail n'a pas été verrouillé."

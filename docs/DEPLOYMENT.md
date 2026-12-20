@@ -660,6 +660,8 @@ server {
         internal;
         add_header Cache-Control "no-store" always;
         add_header Retry-After "3600" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'none'" always;
     }
 
     location ^~ /static/ {
@@ -1634,19 +1636,24 @@ sudo nginx -t && sudo systemctl reload nginx
 
 **Lock from the server** (no button needed): `sudo systemctl start leg-lock.service`. No mail is sent on this path.
 
+**`leg-lock.path` failed** (for example a folder planted as request flag hit its trigger limit): remove what is at `/var/lib/leg-platform/lock-request`, then `sudo systemctl reset-failed leg-lock.path leg-lock.service && sudo systemctl start leg-lock.path`. `leg-lock.service` stops the services also when it cannot write the lock state, and removes an empty folder at the flag path itself.
+
 **Unlock (only over SSH, after the update):**
 
 1. Install the fixed version: 12.3 (code with raised minimum) or, for a patch release, the automatic update (PR B of D-145) or `sudo /opt/leg-platform/venv/bin/python -m pip install --no-deps '<package>==<fixed version>'` followed by `pip check` (record it in the hand-over). The services stay stopped; the lock does not prevent this.
 2. `sudo leg-unlock`. It asks OSV.dev again for every package of `/opt/leg-platform/venv` and refuses (exit code 1, the list on standard error) while one is severe. On success it removes the request and the lock file, starts web, mail and importer (the setup runs first when it is not active, 8.0) and records `security_lock_released`; the scheduled tasks run at the next tick of the timer.
 3. False alarm (the advisory does not apply, verified against its text): `sudo leg-unlock --accept-advisory <ID>` (repeatable; only an advisory that is severe now). The ID is kept in `/var/lib/leg-platform-lock/accepted-advisories`; the hourly check then neither mails it as severe nor locks for it. Remove a line there (as root) to undo. Record the reason in the hand-over.
-4. OSV.dev not reachable: exit code 2. `sudo leg-unlock --without-check` only after checking the advisories yourself; it is recorded.
+4. OSV.dev not reachable: exit code 2; an unexpected error of the check: exit code 3 (the portal stays locked in both cases). `sudo leg-unlock --without-check` only after checking the advisories yourself; it is recorded. Exit code 2 also when the request flag is a folder with content (remove it by hand).
 5. Check: `systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports`; the login page answers; the page "Security updates" shows a fresh check after the next tick.
 
 **Verification (V70 to V75, stage; results into the hand-over):**
 
 * V70 `systemctl is-active leg-lock.path` prints `active`; `systemd-analyze security leg-lock.service` rating recorded.
 * V71 Kill switch on stage: the mail arrives (cause, way back), within seconds `/var/lib/leg-platform-lock/locked` exists, the four services are inactive, `curl -sI https://<HOST>/` gives 503 and the maintenance page, the request file is gone, the security log has `security_lock_requested` and `security_lock_executed`.
-* V72 `sudo -u leg-platform rm /var/lib/leg-platform-lock/locked` fails (permission denied); `sudo -u leg-platform touch /var/lib/leg-platform-lock/x` fails.
+* V72 `sudo -u leg-platform rm /var/lib/leg-platform-lock/locked` fails (permission denied); `sudo -u leg-platform touch /var/lib/leg-platform-lock/x` fails; `sudo -u leg-platform test -r /var/lib/leg-platform-lock && echo readable` prints `readable` (the web process checks the lock fail-closed: an unreadable folder makes it answer 503 to everything).
+* V72a `sudo -u leg-platform ln -s /etc/shadow /var/lib/leg-platform/lock-request`: the portal locks, `/etc/shadow` is unchanged (`ls -l`, checksum before and after), the link is gone. Unlock.
+* V72b `sudo -u leg-platform mkdir /var/lib/leg-platform/lock-request`: the portal locks and the empty folder is removed; with a file inside it the folder stays, `leg-lock.service` reports it, `leg-lock.path` may end `failed` (trigger limit): remove the folder, `sudo systemctl reset-failed leg-lock.path leg-lock.service`, `sudo systemctl start leg-lock.path`.
+* V72c Kill switch while the mail server does not answer (a stage `app.env` with an unreachable SMTP host, or Graph blocked by `ufw` for the test): the page answers within about 15 s, the portal locks, `security_lock_requested` is recorded.
 * V73 Reboot while locked: the four services and the setup stay inactive (`systemctl status` shows "skipped" for the condition), nginx still answers 503; `sudo systemctl restart leg-platform-web` starts nothing.
 * V74 `sudo leg-unlock` with no severe advisory: services active, login page answers, `security_lock_released` recorded. With a severe one (if any): refused with the list.
 * V75 `sudo systemctl start leg-lock.service` locks without a request file; `sudo leg-unlock` unlocks.

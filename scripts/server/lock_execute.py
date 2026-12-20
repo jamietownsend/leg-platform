@@ -18,7 +18,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 import server_common  # noqa: E402
 
@@ -43,25 +43,22 @@ def write_state(path, cause, now=None):
     return True
 
 
-def remove_request(request):
-    """Remove the request flag without following a link (``unlink`` removes a link itself)."""
-    try:
-        os.unlink(request)
-    except FileNotFoundError:
-        pass
-
-
 def main(argv=None, runner=subprocess.run, state=None, request=None):
     state = Path(state or lock.LOCK_STATE)
     request = Path(request or lock.REQUEST_FLAG)
     cause = "application request" if os.path.lexists(request) else "root"
-    created = write_state(state, cause)
+    try:
+        created = write_state(state, cause)
+    except OSError as error:
+        # The services are stopped all the same (security review L-5); the lock state is reported missing.
+        print(f"The lock state could not be written ({type(error).__name__}).", file=sys.stderr)
+        created = False
     stopped = server_common.run([server_common.SYSTEMCTL, "stop", *server_common.STOPPED_UNITS], runner)
-    remove_request(request)
+    server_common.remove_flag(request)
     if created:
         server_common.record_event("executed", runner=runner)
     print(f"Portal locked ({cause}); services stopped: {'yes' if stopped == 0 else 'NO, exit code %d' % stopped}.")
-    return 0 if stopped == 0 else 1
+    return 0 if stopped == 0 and os.path.lexists(state) else 1
 
 
 if __name__ == "__main__":

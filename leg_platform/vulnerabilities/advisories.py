@@ -16,13 +16,16 @@ https://ossf.github.io/osv-schema/ (``severity``, ``affected[].ranges[].events``
 (normalized names); CISA KEV https://www.cisa.gov/known-exploited-vulnerabilities-catalog (JSON feed, field ``cveID``).
 """
 
+import http.client
 import json
 import re
 import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from email.parser import HeaderParser
 from importlib import metadata
+from pathlib import Path
 
 from leg_platform.vulnerabilities import cvss
 
@@ -74,17 +77,54 @@ def installed_packages(paths=None):
     """{normalized name: version} of the distributions on ``paths`` (default: the running interpreter), without this
     project. Names and versions are checked against strict patterns; anything else is left out."""
     found = {}
-    distributions = metadata.distributions(path=paths) if paths is not None else metadata.distributions()
-    for distribution in distributions:
-        name = distribution.metadata.get("Name") if distribution.metadata else None
-        version = distribution.version
-        if not name or not version:
+    for name, version in _distributions(paths):
+        if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
             continue
         name = normalize_name(name)
         if name in OWN_DISTRIBUTIONS or not PACKAGE_NAME.match(name) or not ANY_VERSION.match(version):
             continue
         found.setdefault(name, version)
     return dict(sorted(found.items()))
+
+
+def _distributions(paths):
+    """(name, version) pairs. For the running interpreter ``importlib.metadata``; for named folders (the venv the root
+    tools inspect) the ``METADATA`` headers of each ``*.dist-info`` are read directly: ``importlib.metadata`` caches the
+    listing of a folder by its modification time, which can be stale right after an installation into it."""
+    if paths is None:
+        for distribution in metadata.distributions():
+            meta = distribution.metadata
+            yield (meta.get("Name") if meta else None), (meta.get("Version") if meta else None)
+        return
+    for folder in paths:
+        for info in sorted(Path(folder).glob("*.dist-info")):
+            try:
+                with open(info / "METADATA", encoding="utf-8") as handle:
+                    headers = HeaderParser().parse(handle, headersonly=True)
+            except (OSError, UnicodeDecodeError):
+                continue
+            yield headers.get("Name"), headers.get("Version")
+
+
+UNREADABLE = "The answer of the vulnerability database is not readable."
+
+
+def _list(value):
+    """A JSON value that must be a list (missing: empty). A wrongly typed value fails the check, never silently counts
+    as "no vulnerability" (security review L-1)."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise CheckError(UNREADABLE)
+    return value
+
+
+def _dict(value):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise CheckError(UNREADABLE)
+    return value
 
 
 @dataclass(frozen=True)
@@ -134,46 +174,55 @@ def is_severe(score, confidentiality_high):
     return score >= SEVERE_SCORE or (score >= SEVERE_CONFIDENTIALITY_SCORE and confidentiality_high)
 
 
+def _rank(base, confidentiality_high):
+    """The order of the decisive vector: any vector that meets the rule wins, then the higher score, then C:H
+    (security review L-2, coordinator decision 2026-12-20)."""
+    return (is_severe(base, confidentiality_high), base if base is not None else -1.0, confidentiality_high)
+
+
 def _best_score(vectors):
-    """The decisive vector: the highest base score; among equal scores one with confidentiality High."""
+    """The decisive vector of a record (``_rank``)."""
     scored = [s for s in (cvss.score(vector) for vector in vectors) if s is not None]
     if not scored:
         return None
-    return max(scored, key=lambda s: (s.base, s.confidentiality_high))
+    return max(scored, key=lambda s: _rank(s.base, s.confidentiality_high))
 
 
 def parse_record(record, package, installed):
-    """A ``Finding`` for ``package`` from one OSV record, or None (withdrawn, other package, malformed)."""
-    if not isinstance(record, dict) or record.get("withdrawn"):
+    """A ``Finding`` for ``package`` from one OSV record, or None (withdrawn, other package). A malformed record raises
+    ``CheckError``: the check fails instead of missing an advisory."""
+    if not isinstance(record, dict):
+        raise CheckError(UNREADABLE)
+    if record.get("withdrawn"):
         return None
     advisory = record.get("id")
     if not isinstance(advisory, str) or not ADVISORY_ID.match(advisory):
-        return None
+        raise CheckError(UNREADABLE)
     aliases = tuple(
-        sorted(a for a in record.get("aliases") or [] if isinstance(a, str) and ADVISORY_ID.match(a))
+        sorted(a for a in _list(record.get("aliases")) if isinstance(a, str) and ADVISORY_ID.match(a))
     )
     vectors = []
     fixed = set()
     matched = False
-    for severity in record.get("severity") or []:
+    for severity in _list(record.get("severity")):
         if isinstance(severity, dict) and severity.get("type") in ("CVSS_V3", "CVSS_V4"):
             vectors.append(severity.get("score"))
-    for affected in record.get("affected") or []:
-        if not isinstance(affected, dict):
+    for affected in _list(record.get("affected")):
+        affected = _dict(affected)
+        package_info = _dict(affected.get("package"))
+        name = package_info.get("name")
+        if package_info.get("ecosystem") != "PyPI" or not isinstance(name, str):
             continue
-        package_info = affected.get("package") or {}
-        if package_info.get("ecosystem") != "PyPI":
-            continue
-        if normalize_name(str(package_info.get("name", ""))) != package:
+        if normalize_name(name) != package:
             continue
         matched = True
-        for severity in affected.get("severity") or []:
+        for severity in _list(affected.get("severity")):
             if isinstance(severity, dict) and severity.get("type") in ("CVSS_V3", "CVSS_V4"):
                 vectors.append(severity.get("score"))
-        for version_range in affected.get("ranges") or []:
+        for version_range in _list(affected.get("ranges")):
             if not isinstance(version_range, dict) or version_range.get("type") != "ECOSYSTEM":
                 continue
-            for event in version_range.get("events") or []:
+            for event in _list(version_range.get("events")):
                 value = event.get("fixed") if isinstance(event, dict) else None
                 if isinstance(value, str) and ANY_VERSION.match(value):
                     fixed.add(value)
@@ -194,7 +243,8 @@ def parse_record(record, package, installed):
 
 def merge_aliases(findings):
     """One finding per vulnerability and package: records that name each other as aliases (for example a GHSA and a
-    PYSEC record) are merged; the GHSA identifier is preferred, the higher score kept."""
+    PYSEC record) are merged; the GHSA identifier is preferred, the decisive vector of all of them kept (``_rank``: a
+    vector that meets the rule in any of the records makes the merged finding severe)."""
     result = []
     for finding in sorted(findings, key=lambda f: (not f.advisory.startswith("GHSA-"), f.advisory)):
         names = {finding.advisory, *finding.aliases}
@@ -207,7 +257,10 @@ def merge_aliases(findings):
             result.append(finding)
             continue
         kept = result[duplicate]
-        better = finding if (finding.score or -1) > (kept.score or -1) else kept
+        better = (
+            finding if _rank(finding.score, finding.confidentiality_high) > _rank(kept.score, kept.confidentiality_high)
+            else kept
+        )
         result[duplicate] = Finding(
             package=kept.package, installed=kept.installed, advisory=kept.advisory,
             aliases=tuple(sorted(({*kept.aliases, *finding.aliases, finding.advisory}) - {kept.advisory})),
@@ -234,13 +287,13 @@ def _read_json(request, limit, opener):
             body = response.read(limit + 1)
     except CheckError:
         raise
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
         raise CheckError("The vulnerability database could not be reached.") from error
     if len(body) > limit:
         raise CheckError("The answer of the vulnerability database is too large.")
     try:
         return json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise CheckError("The answer of the vulnerability database is not readable.") from error
 
 
@@ -271,8 +324,8 @@ def query_ids(packages, opener=None):
             raise CheckError("The answer of the vulnerability database is not readable.")
         pending = {}
         for index, item in zip(order, results):
-            item = item if isinstance(item, dict) else {}
-            for vuln in item.get("vulns") or []:
+            item = _dict(item)
+            for vuln in _list(item.get("vulns")):
                 advisory = vuln.get("id") if isinstance(vuln, dict) else None
                 if isinstance(advisory, str) and ADVISORY_ID.match(advisory):
                     result[names[index]].add(advisory)

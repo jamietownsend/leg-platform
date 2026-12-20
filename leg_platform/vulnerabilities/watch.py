@@ -13,9 +13,10 @@ A category that rises (information -> severe) is mailed again. The mail goes to 
 """
 
 import logging
+import threading
 from datetime import datetime, timedelta
 
-from django.db import transaction
+from django.db import connections, transaction
 from django.utils import timezone
 
 from leg_platform.accounts import security_log
@@ -25,6 +26,10 @@ from leg_platform.vulnerabilities import advisories, lock
 logger = logging.getLogger(__name__)
 
 CHECK_INTERVAL = timedelta(minutes=55)
+# The lock mail is sent in a helper thread that is waited for this long at most: well below the 30 s worker timeout of
+# Gunicorn (docs/DEPLOYMENT.md 8.1), so the request flag is always written (security review M-1).
+LOCK_MAIL_DEADLINE_SECONDS = 12
+UNEXPECTED_FAILURE = "The check failed unexpectedly."
 FAILURE_WARNING_AFTER = timedelta(hours=24)
 INFO, PATCH, URGENT, ACCEPTED, CHECK_FAILED = "info", "patch", "urgent", "accepted", "check_failed"
 RANK = {INFO: 1, PATCH: 2, URGENT: 3}
@@ -83,6 +88,10 @@ def run(now=None, force=False, packages=None, finder=None, kev=None):
     except advisories.CheckError as error:
         _failed(now, str(error))
         return "failed"
+    except Exception as error:  # noqa: BLE001 - any other error is a failed check too (security review L-1)
+        logger.error("The check for published vulnerabilities failed unexpectedly (%s).", type(error).__name__)
+        _failed(now, UNEXPECTED_FAILURE)
+        return "failed"
     _succeeded(now, findings, accepted, kev_known)
     return "checked"
 
@@ -106,6 +115,8 @@ def _failed(now, reason):
 
 def _succeeded(now, findings, accepted, kev_known):
     to_lock = []
+    # The automatic lock needs the request folder (docs/DEPLOYMENT.md 12.6); without it the urgent mail says so.
+    lock_possible = lock.can_request()
     with transaction.atomic():
         row = SecurityWatch.objects.select_for_update().get(pk=1)
         state = _state(row)
@@ -123,19 +134,29 @@ def _succeeded(now, findings, accepted, kev_known):
             snapshot.append({**finding.as_dict(), "category": kind, "kev_known": kev_known})
             if kind == ACCEPTED:
                 continue
+            lock_failed = False
             if kind == URGENT and finding.kev and row.lock_when_exploited:
                 to_lock.append(finding)
+                lock_failed = not lock_possible
+                snapshot[-1]["lock_failed"] = lock_failed
             if address and RANK[kind] > RANK.get(mailed.get(key), 0):
-                state["pending"].append({**finding.as_dict(), "category": kind, "kev_known": kev_known})
+                state["pending"].append(
+                    {**finding.as_dict(), "category": kind, "kev_known": kev_known, "lock_failed": lock_failed}
+                )
                 current[key] = kind
         # Advisories that are gone (fixed) are forgotten; one that comes back is mailed again.
         state["mailed"] = {key: value for key, value in current.items() if value}
         state["findings"] = snapshot
+        state["lock_unavailable"] = bool(to_lock) and not lock_possible
         row.state = state
         row.save(update_fields=["state"])
         _queue_mail(state)
-    if to_lock and not lock.is_locked():
-        request_lock(cause=automatic_cause(to_lock[0]), actor=None)
+    if to_lock and lock_possible and not lock.is_locked():
+        try:
+            request_lock(cause=automatic_cause(to_lock[0]), actor=None)
+        except lock.LockUnavailable:
+            # Not set up on this server (security review L-6): logged, shown on the page; the task does not fail.
+            logger.warning("The automatic lock is switched on but not set up on this server.")
 
 
 def _queue_mail(state):
@@ -171,12 +192,42 @@ def automatic_cause(finding):
     }
 
 
-def request_lock(cause, actor):
-    """Ask for the lock: the mail first (before the services stop, owner decision), then the request flag, then the
-    security event. Raises ``lock.LockUnavailable`` when the lock is not set up on this server (nothing is sent).
+def _send_with_deadline(message):
+    """Send ``message`` in a helper thread, waiting at most ``LOCK_MAIL_DEADLINE_SECONDS``. True sent, False failed or
+    still running (the thread may still deliver it later; nothing waits for it)."""
+    outcome = {}
 
-    A failed mail does not stop the lock (security first); it is logged by class only. Returns True (sent), False
-    (failed) or None (no address stored).
+    def send():
+        try:
+            message.send(fail_silently=False)
+            outcome["sent"] = True
+        except Exception as error:  # noqa: BLE001 - reported by class only
+            outcome["error"] = type(error).__name__
+        finally:
+            # The thread's own database connections (a backend may read its configuration).
+            connections.close_all()
+
+    worker = threading.Thread(target=send, name="lock-mail", daemon=True)
+    worker.start()
+    worker.join(LOCK_MAIL_DEADLINE_SECONDS)
+    if worker.is_alive():
+        logger.error("The lock mail did not finish within %d seconds; the lock goes on.", LOCK_MAIL_DEADLINE_SECONDS)
+        return False
+    if "error" in outcome:
+        logger.error("The lock mail could not be sent (%s).", outcome["error"])
+        return False
+    return True
+
+
+def request_lock(cause, actor):
+    """Ask for the lock (owner order: the mail first, before the services stop):
+
+    1. the lock mail, with a hard deadline well below the worker timeout (security review M-1);
+    2. the security event, committed on its own (security review L-4: the scheduled tasks get SIGTERM from the lock);
+    3. the request flag.
+
+    Raises ``lock.LockUnavailable`` when the lock is not set up on this server (nothing is sent or recorded). A failed
+    or late mail does not stop the lock. Returns True (sent), False (failed or late) or None (no address stored).
     """
     from leg_platform.accounts import emails
 
@@ -186,15 +237,17 @@ def request_lock(cause, actor):
     mailed = None
     if address:
         try:
-            emails.send_security_lock(address, cause, actor)
-            mailed = True
+            message = emails.security_lock_message(address, cause, actor)
         except Exception as error:  # noqa: BLE001 - whatever stops the mail must not stop the lock
+            logger.error("The lock mail could not be built (%s).", type(error).__name__)
             mailed = False
-            logger.error("The lock mail could not be sent (%s).", type(error).__name__)
-    lock.request_lock()
+        else:
+            mailed = _send_with_deadline(message)
     if cause.get("kind") == "automatic":
         detail = f"automatic: {cause['package']} {cause['installed']}, {cause['advisory']}, score {cause['score']}"
     else:
         detail = "kill switch"
-    security_log.record(SecurityEvent.Event.SECURITY_LOCK_REQUESTED, actor=actor, detail=detail)
+    with transaction.atomic():
+        security_log.record(SecurityEvent.Event.SECURITY_LOCK_REQUESTED, actor=actor, detail=detail)
+    lock.request_lock()
     return mailed

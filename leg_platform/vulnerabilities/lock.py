@@ -29,11 +29,23 @@ class LockUnavailable(Exception):
     """The lock is not set up on this server (the folder of the request flag is missing or not writable)."""
 
 
+def _present(path):
+    """Whether ``path`` exists (a link counts). Fails closed: a path that cannot be checked (for example a lock folder
+    the service user may not read) counts as present (security review)."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def is_locked(state=None, request=None):
     """True while the portal is locked or a lock was asked for (the request flag counts at once)."""
     state = state or LOCK_STATE
     request = request or REQUEST_FLAG
-    return os.path.lexists(state) or os.path.lexists(request)
+    return _present(state) or _present(request)
 
 
 def can_request(request=None):

@@ -10817,3 +10817,7 @@ msgstr "Non è stato possibile inviare l'e-mail. Il portale viene bloccato comun
 
 msgid "To unlock: install the update on the server, then run sudo leg-unlock."
 msgstr "Per sbloccare: installi l'aggiornamento sul server, poi esegua sudo leg-unlock."
+
+# The automatic lock is not set up (D-145, security review L-6)
+msgid "The automatic lock is switched on but not set up on this server: the portal was not locked."
+msgstr "Il blocco automatico è attivato ma non è configurato su questo server: il portale non è stato bloccato."

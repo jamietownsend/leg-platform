@@ -10,7 +10,8 @@
 4. Remove the request flag and the lock state, start web, mail worker and import worker (the setup runs first if it is
    not active), record ``security_lock_released``.
 
-Exit codes: 0 unlocked (or not locked), 1 refused (severe advisory), 2 refused (check failed or wrong use).
+Exit codes: 0 unlocked (or not locked), 1 refused (severe advisory), 2 refused (check failed, request flag not
+removable, or wrong use), 3 refused (unexpected error of the check). The portal stays locked on every refusal.
 """
 
 import argparse
@@ -19,7 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 import server_common  # noqa: E402
 
@@ -84,6 +85,10 @@ def main(argv=None, runner=subprocess.run, finder=None, packages=None, state=Non
         except (advisories.CheckError, RuntimeError) as error:
             print(f"Refused: the check could not run ({error}). Try again, or see --without-check.", file=sys.stderr)
             return 2
+        except Exception as error:  # noqa: BLE001 - never "severe" for an unexpected error (security review L-1)
+            print(f"Refused: the check failed unexpectedly ({type(error).__name__}). The portal stays locked; "
+                  "try again, or see --without-check.", file=sys.stderr)
+            return 3
         accepted_now = set(options.accept_advisory)
         severe_ids = {name for f in findings if f.severe for name in (f.advisory, *f.aliases)}
         unknown = accepted_now - severe_ids
@@ -105,11 +110,12 @@ def main(argv=None, runner=subprocess.run, finder=None, packages=None, state=Non
             write_accepted(accepted_file, accepted_now)
             detail = "accepted-advisories"
             print("Accepted as false alarm: " + ", ".join(sorted(accepted_now)))
-    for path in (request, state):
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
+    if not server_common.remove_flag(request):
+        return 2
+    try:
+        os.unlink(state)
+    except FileNotFoundError:
+        pass
     started = server_common.run([server_common.SYSTEMCTL, "start", *server_common.STARTED_UNITS], runner)
     server_common.record_event("released", detail, runner=runner)
     if started != 0:

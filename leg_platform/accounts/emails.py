@@ -74,6 +74,11 @@ def _send(address, key, values, greeting_name=""):
 def _deliver(address, subject, body, html=None, framed=True):
     """Send one email. ``body`` is the plain text; unless ``html`` is given or ``framed`` is False, the text is
     embedded into the HTML frame of the system emails (D-137) and sent as the HTML alternative."""
+    _message(address, subject, body, html, framed).send(fail_silently=False)
+
+
+def _message(address, subject, body, html=None, framed=True):
+    """The message of ``_deliver``, built (database reads included) but not sent."""
     if html is None and framed:
         html = mail_frame.build_html(subject, body)
     # An automatic message that answers no email (RFC 3834, section 5.2).
@@ -87,7 +92,7 @@ def _deliver(address, subject, body, html=None, framed=True):
     )
     if html:
         message.attach_alternative(html, "text/html")
-    message.send(fail_silently=False)
+    return message
 
 
 # The personal links of a preview and of a test email carry a token that does not exist.
@@ -178,10 +183,15 @@ def _finding_line(notice):
         kev_text = gettext("actively exploited (CISA): yes")
     else:
         kev_text = gettext("actively exploited (CISA): no")
-    return " | ".join([
+    line = " | ".join([
         f"{notice['package']} {notice['installed']}", ", ".join(names), score_text, fix_text, kev_text,
         f"https://osv.dev/vulnerability/{notice['advisory']}",
     ])
+    if notice.get("lock_failed"):
+        line += "\n" + gettext(
+            "The automatic lock is switched on but not set up on this server: the portal was not locked."
+        )
+    return line
 
 
 def send_vulnerability_notice(address, notices):
@@ -231,6 +241,11 @@ def send_vulnerability_notice(address, notices):
 
 def send_security_lock(address, cause, actor=None):
     """The lock mail (D-145): sent before the services stop. The cause and the way back."""
+    security_lock_message(address, cause, actor).send(fail_silently=False)
+
+
+def security_lock_message(address, cause, actor=None):
+    """The lock mail, built but not sent: ``watch.request_lock`` sends it with a hard deadline (security review M-1)."""
     with translation.override(settings.LANGUAGE_CODE):
         subject = gettext("The portal is being locked")
         if cause.get("kind") == "automatic":
@@ -252,7 +267,7 @@ def send_security_lock(address, cause, actor=None):
                     "The unlock refuses while an installed package still has a severe vulnerability (runbook "
                     "docs/DEPLOYMENT.md, section 12.6)."),
         ])
-    _deliver(address, subject, body)
+    return _message(address, subject, body)
 
 
 def graph_test_message(address, sender_address):

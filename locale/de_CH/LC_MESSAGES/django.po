@@ -11069,3 +11069,7 @@ msgstr "Die E-Mail konnte nicht gesendet werden. Das Portal wird trotzdem gesper
 
 msgid "To unlock: install the update on the server, then run sudo leg-unlock."
 msgstr "Zum Entsperren: Installieren Sie das Update auf dem Server und führen Sie dann sudo leg-unlock aus."
+
+# The automatic lock is not set up (D-145, security review L-6)
+msgid "The automatic lock is switched on but not set up on this server: the portal was not locked."
+msgstr "Die automatische Sperre ist eingeschaltet, aber auf diesem Server nicht eingerichtet: Das Portal wurde nicht gesperrt."

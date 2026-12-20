@@ -371,7 +371,7 @@ AREAS: dict[str, Area] = {
         "The response to published vulnerabilities (D-145): the hourly check, the CVSS rule, the mails, the lock, the "
         "kill switch, the page and the root tools of the server.",
         paths=(
-            "leg_platform/vulnerabilities/", "leg_platform/wsgi.py", "leg_platform/tests/osv_fixtures/",
+            "leg_platform/vulnerabilities/", "leg_platform/wsgi.py", "leg_platform/asgi.py", "leg_platform/tests/osv_fixtures/",
             "leg_platform/accounts/management/commands/check_vulnerabilities.py",
             "leg_platform/accounts/management/commands/security_lock_event.py",
             "leg_platform/templates/admin/security_updates/", "scripts/server/",

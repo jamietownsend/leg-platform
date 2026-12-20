@@ -148,3 +148,43 @@ class UnlockTests(Paths):
         self.lock()
         code, _runner = self.run_unlock([], runner=Runner(code=1))
         self.assertEqual(code, 1)
+
+
+class ReviewFindingScriptTests(Paths):
+    """Security review L-5: the services are stopped even when the state cannot be written; a folder at the flag path."""
+
+    def test_services_are_stopped_when_the_state_cannot_be_written(self):
+        runner = Runner()
+        broken_state = self.folder / "missing-folder" / "locked"
+        self.assertEqual(lock_execute.main([], runner, broken_state, self.request), 1)
+        self.assertEqual(runner.calls[0], [server_common.SYSTEMCTL, "stop", *server_common.STOPPED_UNITS])
+
+    def test_an_empty_folder_at_the_flag_path_is_removed(self):
+        self.request.mkdir()
+        self.assertEqual(lock_execute.main([], Runner(), self.state, self.request), 0)
+        self.assertFalse(self.request.exists())
+
+    def test_a_folder_with_content_stays_and_unlock_refuses(self):
+        self.request.mkdir()
+        (self.request / "x").write_text("x", encoding="utf-8")
+        lock_execute.main([], Runner(), self.state, self.request)
+        self.assertTrue(self.request.exists())
+        code = unlock.main([], Runner(), lambda packages: [], {"django": "6.1.4"}, self.state, self.request,
+                           self.accepted)
+        self.assertEqual(code, 2)
+        self.assertTrue(self.state.exists())
+
+    def test_an_unexpected_check_error_is_not_the_severe_code(self):
+        self.state.write_text("{}", encoding="utf-8")
+
+        def broken(packages):
+            raise TypeError("unexpected")
+
+        code = unlock.main([], Runner(), broken, {"django": "6.1.4"}, self.state, self.request, self.accepted)
+        self.assertEqual(code, 3)
+        self.assertTrue(self.state.exists())
+
+    def test_root_scripts_append_to_the_path(self):
+        for name in ("lock_execute.py", "unlock.py", "server_common.py"):
+            text = (SCRIPTS / name).read_text(encoding="utf-8")
+            self.assertNotIn("sys.path.insert(0", text, name)

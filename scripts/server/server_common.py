@@ -13,7 +13,8 @@ from pathlib import Path
 
 APP = Path("/opt/leg-platform/app")
 if str(APP) not in sys.path and APP.is_dir():
-    sys.path.insert(0, str(APP))
+    # Appended: the standard library always comes first (security review).
+    sys.path.append(str(APP))
 
 VENV = Path("/opt/leg-platform/venv")
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -41,6 +42,27 @@ def site_packages(venv=VENV):
     if len(found) != 1:
         raise RuntimeError("The virtual environment has no single site-packages folder.")
     return found[0]
+
+
+def remove_flag(path):
+    """Remove the request flag of the application without following it: a file or link is unlinked, an empty
+    folder removed, a folder with content left in place and reported (security review L-5). True when gone."""
+    try:
+        os.unlink(path)
+        return True
+    except FileNotFoundError:
+        return True
+    except (IsADirectoryError, PermissionError):
+        # Linux reports a folder with EISDIR; Windows and macOS with EPERM/EACCES.
+        if not os.path.isdir(path) or os.path.islink(path):
+            raise
+    try:
+        os.rmdir(path)
+        return True
+    except OSError as error:
+        print(f"The request flag {path} is a folder that could not be removed ({type(error).__name__}); "
+              "remove it by hand, then: systemctl reset-failed leg-lock.path", file=sys.stderr)
+        return False
 
 
 def run(arguments, runner=subprocess.run, timeout=COMMAND_TIMEOUT):

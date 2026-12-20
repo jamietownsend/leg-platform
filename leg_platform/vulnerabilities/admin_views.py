@@ -56,6 +56,7 @@ def _context(request, form):
         "last_success": _time(state.get("last_success")),
         "failing_since": _time(state.get("failing_since")),
         "locked": lock.is_locked(),
+        "lock_unavailable": bool(state.get("lock_unavailable")),
         "lock_available": lock.can_request(),
         "recipient": watch.recipient(),
         "logmenu_url": reverse("admin:logmenu") + "#logmenu-notify",

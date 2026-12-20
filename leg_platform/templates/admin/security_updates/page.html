@@ -6,6 +6,7 @@
 
 <section class="data-import-block" id="security-status" aria-labelledby="security-status-heading">
   <h2 id="security-status-heading">{% translate "State" %}</h2>
+  {% if lock_unavailable %}<p class="errornote">{% translate "The automatic lock is switched on but not set up on this server: the portal was not locked." %}</p>{% endif %}
   {% if locked %}<p class="errornote">{% translate "The portal is locked. It is unlocked on the server only: sudo leg-unlock." %}</p>{% endif %}
   <p>{% translate "The installed software is checked every hour against the public list of vulnerabilities (OSV.dev). Only the names and versions of the installed packages are sent." %}</p>
   <p>{% translate "Last successful check:" %} {% if last_success %}{{ last_success|date:"DATETIME_FORMAT" }}{% else %}{% translate "none yet" %}{% endif %}</p>
