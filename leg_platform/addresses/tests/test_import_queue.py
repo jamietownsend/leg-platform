@@ -609,40 +609,85 @@ class StatusPayloadTests(TestCase):
         jobs.enqueue([Source.PLANT])
         self.assertIn("The import service is not running", english_status()["worker_notice"])
 
-    def test_the_percent_follows_the_phase_and_never_goes_back_across_phases(self):
-        values = []
+    def test_the_percent_covers_the_current_step_only(self):
+        """D-132 amendment 2026-12-19: no weighted percent of the whole run; the percent of a step with a count."""
+        def job(phase, **fields):
+            return ImportRequest(state=State.RUNNING, source=Source.ADDRESS, phase=phase, **fields)
+
+        self.assertEqual(status.percent_of(status.measure_of(job("downloading", bytes_done=50, bytes_total=100))), 50)
+        self.assertEqual(
+            status.percent_of(status.measure_of(job("importing", progress_units={"step": [250, 1000]}))), 25,
+        )
+        self.assertEqual(
+            status.percent_of(status.measure_of(job("pruning", progress_units={"step": [999, 1000]}))), 99,
+        )
+        # A step without a count, or a count without a total, has no percent.
         for phase, fields in (
-            ("starting", {}),
-            ("downloading", {"bytes_done": 50, "bytes_total": 100}),
-            ("downloading", {"bytes_done": 100, "bytes_total": 100}),
-            ("importing", {"rows_done": 0, "rows_total": 100}),
-            ("importing", {"rows_done": 100, "rows_total": 100}),
-            ("publishing", {}),
-            ("finishing", {}),
+            ("starting", {}), ("checking", {}), ("publishing", {}), ("finishing", {}),
+            ("downloading", {"bytes_done": 50, "bytes_total": None}),
+            ("importing", {"progress_units": {"step": [5, None]}}),
         ):
-            job = ImportRequest(state=State.RUNNING, source=Source.ADDRESS, phase=phase, **fields)
-            values.append(status.percent_of(job))
-        self.assertEqual(values, sorted(values))
-        self.assertEqual((values[0], values[-1]), (0, 98))
+            self.assertIsNone(status.percent_of(status.measure_of(job(phase, **fields))), phase)
+        # A count above its total (a damaged old generation) is capped.
+        self.assertEqual(status.percent_of(status.Measure(12, 10, "")), 100)
 
     def test_the_percent_is_none_when_nothing_runs(self):
-        self.assertIsNone(status.percent_of(ImportRequest(state=State.SUCCEEDED)))
         self.assertIsNone(status.percent_of(None))
+        self.assertIsNone(english_status()["sources"][0]["percent"])
 
-    def test_the_remaining_time_is_hidden_early_and_computed_later(self):
+    def test_the_remaining_time_of_a_step_is_linear_and_hidden_early(self):
         now = timezone.now()
-        job = ImportRequest(state=State.RUNNING, started_at=now - timedelta(seconds=2))
-        self.assertIsNone(status.remaining_seconds(job, 50, now))  # too little time spent
-        job.started_at = now - timedelta(seconds=60)
-        self.assertIsNone(status.remaining_seconds(job, 1, now))  # too little progress
-        self.assertIsNone(status.remaining_seconds(job, 100, now))
-        self.assertEqual(status.remaining_seconds(job, 50, now), 60)
+        started = now - timedelta(seconds=100)
+        half = status.Measure(500, 1000, "")
+        self.assertEqual(status.remaining_seconds(half, started, now, now), 100)
+        # The time since the last count is subtracted: no growth between two counts (100 s for half the count, counted
+        # 10 s ago: 90 s left; counted 150 s ago: none left, never below zero).
+        self.assertEqual(status.remaining_seconds(half, started - timedelta(seconds=10), now - timedelta(seconds=10), now), 90)
+        self.assertEqual(status.remaining_seconds(half, started - timedelta(seconds=150), now - timedelta(seconds=150), now), 0)
+        # Too early in the step, too little of its count, at the end, or without a total: nothing.
+        self.assertIsNone(status.remaining_seconds(half, now - timedelta(seconds=20), now, now))
+        self.assertIsNone(status.remaining_seconds(status.Measure(10, 1000, ""), started, now, now))
+        self.assertIsNone(status.remaining_seconds(status.Measure(1000, 1000, ""), started, now, now))
+        self.assertIsNone(status.remaining_seconds(status.Measure(500, None, ""), started, now, now))
+        self.assertIsNone(status.remaining_seconds(None, started, now, now))
 
-    def test_a_running_job_shows_percent_and_the_clock_data_without_an_estimate_label(self):
-        self.running(Source.ADDRESS, phase="importing", rows_done=500, rows_total=1000)
+    def test_the_remaining_time_is_said_in_whole_minutes(self):
+        with translation.override("en"):
+            self.assertEqual(status.remaining_text(None), "")
+            self.assertEqual(status.remaining_text(59), "Less than a minute left in this step.")
+            self.assertEqual(status.remaining_text(60), "About 1 minute left in this step.")
+            self.assertEqual(status.remaining_text(61), "About 2 minutes left in this step.")
+            self.assertEqual(status.remaining_text(12 * 60), "About 12 minutes left in this step.")
+
+    def test_the_remaining_time_follows_the_step_not_the_whole_run(self):
+        """2026-12-01: the old estimate (time of the whole run times the weighted percent) jumped between steps. The new
+        one only uses the time and the count of the current step, so a long earlier step does not change it."""
+        now = timezone.now()
+        phase_at = (now - timedelta(seconds=120)).isoformat()
+        for started in (timedelta(minutes=2), timedelta(hours=3)):
+            ImportRequest.objects.update_or_create(pk=1, defaults={
+                "state": State.RUNNING, "source": Source.ADDRESS, "started_at": now - started,
+                "claim_token": uuid.uuid4(), "heartbeat_at": now, "phase": "importing", "progress_at": now,
+                "progress_units": {"phase_at": phase_at, "step": [400, 1000]},
+            })
+            row = english_status()["sources"][0]
+            # 120 s for 40 %: 180 s left (less the milliseconds between ``now`` and the build).
+            self.assertIn(row["remaining_seconds"], (179, 180))
+            self.assertEqual(row["remaining"], "About 3 minutes left in this step.")
+
+    def test_a_running_job_shows_the_step_its_count_and_percent(self):
+        now = timezone.now()
+        self.running(
+            Source.ADDRESS, phase="importing", rows_done=500, rows_total=1000, progress_at=now,
+            progress_units={"phase_at": (now - timedelta(seconds=120)).isoformat(), "step": [500, 1000]},
+        )
         row = english_status()["sources"][0]
-        self.assertEqual((row["state"], row["percent"]), ("running", 70))
-        self.assertEqual(row["remaining_seconds"], 25)
+        self.assertEqual((row["state"], row["percent"]), ("running", 50))
+        self.assertEqual(row["phase"], "Importing the addresses")
+        self.assertEqual(row["measure"], "500 of 1’000 rows read")
+        self.assertIn(row["remaining_seconds"], (119, 120))
+        self.assertEqual(row["remaining"], "About 2 minutes left in this step.")
+        self.assertEqual((row["activity"], row["stall"]), ("", ""))
         self.assertTrue(row["started_at"])
 
     def test_a_failure_shows_the_fixed_reason_and_a_success_shows_up_to_date(self):
@@ -752,8 +797,25 @@ class ScriptAssetTests(TestCase):
         for dead in ("directory-imported-at", "directory-file-size", "import-leave"):
             self.assertNotIn(dead, script)
 
+    def test_the_script_asks_at_the_interval_of_the_page(self):
+        """Every 3 s (stage test 2026-12-20; was 5 s, D-133): the script takes the page's value, 3 s only as a fallback."""
+        from leg_platform.addresses import admin as address_admin
+
+        self.assertEqual(address_admin.POLL_SECONDS, 3)
+        script = self.source()
+        self.assertIn("parseInt(box.dataset.pollSeconds, 10) || 3", script)
+        self.assertNotIn("|| 5", script)
+
     def test_the_script_shows_and_hides_the_worker_notice(self):
         self.assertIn("import-worker-notice", self.source())
 
-    def test_the_script_formats_the_remaining_time_as_minutes_and_seconds(self):
-        self.assertIn("function clock(", self.source())
+    def test_the_script_shows_the_step_and_keeps_the_remaining_time_from_jumping_back(self):
+        """D-132 amendment 2026-12-19: the step in words, no countdown per second, no moving average, and a larger
+        remaining time only after a real slowdown."""
+        script = self.source()
+        for field in ('"phase"', '"measure"', '"remaining"', '"activity"'):
+            self.assertIn(field, script)
+        self.assertNotIn("setInterval", script)
+        self.assertNotIn("function clock(", script)
+        self.assertIn("RISE_FACTOR", script)
+        self.assertIn("seconds <= mem.remaining", script)

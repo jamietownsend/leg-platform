@@ -3,9 +3,11 @@
    elements of the page. Only textContent and attributes are set (never markup); the
    texts come from the server. Without this script the page shows the status of the last load.
 
-   Rules: a published figure that is filled is never overwritten by a dash or an empty value (only the "In progress"
-   column may show a dash); the percent of a run never goes back; the remaining time is smoothed, counted down every
-   second and hidden while the server cannot tell it. */
+   Rules (D-132, amendment 2026-12-19): a published figure that is filled is never overwritten by a dash or an empty
+   value (only the "In progress" column may show a dash). The progress belongs to the current step of the run: its
+   words, its bar and percent (never back within the step), its count, and the time left in the step in whole minutes as
+   the server says it. Within one step the minutes never go up again unless the server's value is clearly higher (a
+   real slowdown), so the text never jumps back and forth. The live region says the state and each new step. */
 (function () {
   "use strict";
 
@@ -14,11 +16,14 @@
     return;
   }
   var url = box.dataset.statusUrl;
-  var seconds = parseInt(box.dataset.pollSeconds, 10) || 5;
+  var seconds = parseInt(box.dataset.pollSeconds, 10) || 3;
   var DASH = "\u2013";
   var failures = 0;
-  var memory = {}; // per source: run, percent, remaining (seconds, counted down here), state, announced step
-  var timer = null;
+  // A larger remaining time replaces the shown one only when it exceeds it by both of these (a real slowdown).
+  var RISE_SECONDS = 120;
+  var RISE_FACTOR = 1.25;
+  var memory = {}; // per source: run, step, percent, remaining (seconds and text shown), state
+  var active = false; // the page asks the server while an import waits or runs
   var next = null; // the timer of the next poll
   var inflight = false;
 
@@ -60,30 +65,26 @@
     }
   }
 
-  function clock(total) {
-    var s = Math.max(0, Math.round(total));
-    var h = Math.floor(s / 3600);
-    var m = Math.floor((s % 3600) / 60);
-    var r = s % 60;
-    var tail = (r < 10 ? "0" : "") + r;
-    if (h > 0) {
-      return h + ":" + (m < 10 ? "0" : "") + m + ":" + tail;
+  function showLine(root, field, text) {
+    var element = find(root, field);
+    if (element) {
+      setText(element, text || "");
+      element.hidden = !text;
     }
-    return (m < 10 ? "0" : "") + m + ":" + tail;
   }
 
-  function showRemaining(root, mem) {
-    var element = find(root, "remaining");
-    if (!element) {
-      return;
+  function remainingOf(mem, source) {
+    // The time left in the step: the server's value, unless it would raise the shown one only a little.
+    var seconds = source.remaining_seconds;
+    if (seconds === null || seconds === undefined || !source.remaining) {
+      mem.remaining = null;
+      mem.remainingText = "";
+    } else if (mem.remaining === null || seconds <= mem.remaining ||
+        (seconds > mem.remaining * RISE_FACTOR && seconds > mem.remaining + RISE_SECONDS)) {
+      mem.remaining = seconds;
+      mem.remainingText = source.remaining;
     }
-    if (mem.remaining === null) {
-      element.hidden = true;
-      element.textContent = "";
-      return;
-    }
-    element.hidden = false;
-    setText(element, clock(mem.remaining));
+    return mem.remainingText;
   }
 
   function renderButton(root, source) {
@@ -112,14 +113,19 @@
     if (!root) {
       return;
     }
-    var mem = memory[source.key] || (memory[source.key] = { run: "", percent: 0, remaining: null, state: "", step: -1 });
+    var mem = memory[source.key] || (memory[source.key] = {
+      run: "", step: "", percent: 0, remaining: null, remainingText: "", state: ""
+    });
     var running = source.state === "running";
     var started = running && mem.state !== "running";
-    if (!running || mem.run !== source.started_at) {
+    var phase = running ? source.phase || "" : "";
+    var newStep = running && phase !== "" && phase !== mem.step;
+    if (!running || mem.run !== source.started_at || phase !== mem.step) {
       mem.run = running ? source.started_at : "";
+      mem.step = phase;
       mem.percent = 0;
       mem.remaining = null;
-      mem.step = -1;
+      mem.remainingText = "";
     }
     root.dataset.state = source.state;
     var dot = find(root, "dot");
@@ -133,6 +139,7 @@
       setText(position, source.position ? "(" + source.position + ")" : "");
     }
 
+    showLine(root, "phase", phase);
     var progress = find(root, "progress");
     if (progress) {
       progress.hidden = !running || source.percent === null || source.percent === undefined;
@@ -145,12 +152,9 @@
         setText(find(root, "percent"), mem.percent + " %");
       }
     }
-    if (running && source.remaining_seconds !== null && source.remaining_seconds !== undefined) {
-      mem.remaining = mem.remaining === null ? source.remaining_seconds : 0.7 * mem.remaining + 0.3 * source.remaining_seconds;
-    } else {
-      mem.remaining = null;
-    }
-    showRemaining(root, mem);
+    showLine(root, "measure", running ? source.measure : "");
+    showLine(root, "remaining", running ? remainingOf(mem, source) : "");
+    showLine(root, "activity", running ? source.activity : "");
 
     var error = find(root, "error");
     if (error) {
@@ -198,14 +202,11 @@
     }
     renderButton(root, source);
 
-    // The live region says the state words and every 25 percent, not every number.
+    // The live region says the state words and each new step, never a number (polite, not chatty).
     if (mem.state !== source.state) {
-      announce(source.name + ": " + source.state_label);
-    } else if (running && Math.floor(mem.percent / 25) > mem.step && mem.step >= 0) {
-      announce(source.name + ": " + mem.percent + " %");
-    }
-    if (running) {
-      mem.step = Math.max(mem.step, Math.floor(mem.percent / 25));
+      announce(source.name + ": " + source.state_label + (running && phase ? ", " + phase : ""));
+    } else if (newStep) {
+      announce(source.name + ": " + phase);
     }
     mem.state = source.state;
   }
@@ -226,20 +227,6 @@
       }
     }
     (status.sources || []).forEach(renderSource);
-  }
-
-  function tick() {
-    // Once a second: count the remaining time down without asking the server.
-    Object.keys(memory).forEach(function (key) {
-      var mem = memory[key];
-      if (mem.remaining !== null && mem.remaining > 0) {
-        mem.remaining -= 1;
-        var root = box.querySelector('tbody[data-source="' + key + '"]');
-        if (root) {
-          showRemaining(root, mem);
-        }
-      }
-    });
   }
 
   function later(delay) {
@@ -278,9 +265,8 @@
         render(status);
         if (status.active) {
           later(seconds * 1000);
-        } else if (timer !== null) {
-          window.clearInterval(timer);
-          timer = null;
+        } else {
+          active = false;
         }
       })
       .catch(function (error) {
@@ -296,13 +282,13 @@
   }
 
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && timer !== null && !inflight && next === null) {
+    if (document.visibilityState === "visible" && active && !inflight && next === null) {
       poll();
     }
   });
 
   if (box.dataset.active === "1") {
-    timer = window.setInterval(tick, 1000);
+    active = true;
     window.setTimeout(poll, 0);
   }
 })();

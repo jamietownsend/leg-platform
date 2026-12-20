@@ -91,6 +91,10 @@ DOWNLOAD_POLL_SECONDS = 1.0
 BATCH_SIZE = 2000
 # One transaction per chunk: the write lock is held briefly.
 CHUNK_ROWS = 20_000
+# The loading step reports the rows read every this many rows of the file, apart from the chunks: with a canton filter
+# only a few rows are kept, so a chunk fills rarely (stage 2026-12-20: about every 140,000 rows read, 12 s on one core;
+# nothing after the last kept row). Memory only; the heartbeat writes it every 2 s (D-132 amendment 2026-12-19).
+READ_REPORT_ROWS = 10_000
 # Unpublished generations are deleted in batches of primary keys; at most 900 (SQLite < 3.32 allows 999
 # host parameters per statement, D-075).
 PRUNE_BATCH_SIZE = 900
@@ -464,12 +468,13 @@ def _guard_batch(generation, token):
         raise _PublishedGeneration
 
 
-def _delete_generation(generation, token=None):
+def _delete_generation(generation, token=None, on_batch=None):
     """Delete an unpublished generation in short write transactions, each over a bounded list of primary keys.
 
     Every transaction first checks that ``generation`` is not the published one and, with ``token``, that the lease
     is still ours (``_guard_batch``): a taken-over import never deletes the published generation, and a lost lease
-    stops the deletion. Returns the number of deleted addresses."""
+    stops the deletion. ``on_batch(count)`` is called after each committed batch with the addresses it deleted (the
+    progress of the page, D-132 amendment 2026-12-19). Returns the number of deleted addresses."""
     deleted = 0
     try:
         while True:
@@ -485,7 +490,10 @@ def _delete_generation(generation, token=None):
                     AddressPlace.objects.filter(generation=generation).delete()
                     Municipality.objects.filter(generation=generation).delete()
                     return deleted
-                deleted += Address.objects.filter(pk__in=pks).delete()[0]
+                batch = Address.objects.filter(pk__in=pks).delete()[0]
+            deleted += batch
+            if on_batch is not None:
+                on_batch(batch)
     except _PublishedGeneration:
         logger.warning("The published address directory generation was not deleted.")
         return deleted
@@ -502,12 +510,30 @@ def _unpublished_generations():
     return found
 
 
-def prune_generations(token):
+def prune_generations(token, progress=None, known=None):
     """Delete every generation except the published one while ``token`` holds the lease (D-075).
 
     Called before a new generation is loaded (what stopped or failed runs left) and after the switch (the generation
-    that was published before). Returns the number of deleted addresses."""
-    return sum(_delete_generation(generation, token) for generation in _unpublished_generations())
+    that was published before). With ``progress`` the deleted addresses are counted against the addresses of these
+    generations (``progress.step``, once per batch); ``known`` maps a generation to its address count when the caller
+    knows it (the row count of the generation published before), the others are counted first. Returns the number of
+    deleted addresses."""
+    generations = _unpublished_generations()
+    if progress is None or not generations:
+        return sum(_delete_generation(generation, token) for generation in generations)
+    known = known or {}
+    total = sum(
+        known[generation] if generation in known else Address.objects.filter(generation=generation).count()
+        for generation in generations
+    )
+    deleted = [0]
+    progress.step(0, total)
+
+    def counted(batch):
+        deleted[0] += batch
+        progress.step(deleted[0], max(total, deleted[0]))
+
+    return sum(_delete_generation(generation, token, on_batch=counted) for generation in generations)
 
 
 def _acquire_lease(token=None):
@@ -607,10 +633,20 @@ def _load_generation(archive, generation, token, progress=None, cantons=""):
     count = 0
     read = 0
     municipalities = _Municipalities(generation)
+    total = None
     if progress is not None:
-        progress.set_rows_total(count_rows(archive, CSV_NAME, MAX_ROWS))
+        # One pass over the file to count its rows (D-122): the total of the loading step.
+        progress.phase("checking")
+        total = count_rows(archive, CSV_NAME, MAX_ROWS)
+        progress.set_rows_total(total)
+        progress.phase("importing")
+        progress.step(0, total)
     for values in address_rows(archive):
         read += 1
+        if progress is not None and read % READ_REPORT_ROWS == 0:
+            # The rows written so far (the chunk in memory is not yet stored) and the rows read.
+            progress.rows(count - len(chunk))
+            progress.step(read, total)
         pair = values.pop("municipality")
         if kept_cantons is not None and (pair is None or pair[1] not in kept_cantons):
             continue
@@ -622,11 +658,15 @@ def _load_generation(archive, generation, token, progress=None, cantons=""):
             _insert_chunk(chunk, token)
             chunk = []
             if progress is not None:
-                progress.rows(read)
+                # The rows kept (the in-progress figure) and the rows read of the file (the measure of the step): with a
+                # canton filter far fewer are kept than read.
+                progress.rows(count)
+                progress.step(read, total)
     if chunk:
         _insert_chunk(chunk, token)
     if progress is not None:
-        progress.rows(read)
+        progress.rows(count)
+        progress.step(read, total)
     if count == 0:
         # The file holds no address of the chosen cantons.
         raise ImportFailure("Empty directory.")
@@ -763,14 +803,16 @@ def _publish(archive, checksum, data_date, *, repair=False, progress=None):
         changed = directory.checksum != checksum or directory.cantons != cantons
         content_changed_at = timezone.localdate() if changed else directory.content_changed_at
         if progress is not None:
-            progress.phase("importing")
+            progress.phase("clearing")
         # What stopped or failed runs left (D-075, D-133): only the published generation stays while this one loads.
         # A database error fails the import before anything is loaded; the published generation keeps serving.
-        prune_generations(token)
+        prune_generations(token, progress)
         try:
             count = _load_generation(archive, generation, token, progress, cantons)
             # The centres of the places (distance ranking of the address check), before the generation is published.
-            fill_place_centres(generation)
+            if progress is not None:
+                progress.phase("lookup")
+            fill_place_centres(generation, on_place=None if progress is None else progress.step)
             if progress is not None:
                 progress.phase("publishing")
             with transaction.atomic(using=DIRECTORY_ALIAS):
@@ -787,15 +829,18 @@ def _publish(archive, checksum, data_date, *, repair=False, progress=None):
         # Only the new generation stays (D-075). A lookup that read the old generation just before the switch may find
         # nothing once (accepted: the check is advisory).
         if progress is not None:
-            progress.phase("finishing")
+            progress.phase("pruning")
         try:
-            prune_generations(token)
+            # The generation published before has ``directory.row_count`` addresses: no count is needed for it.
+            prune_generations(token, progress, known={directory.generation: directory.row_count})
         except (DatabaseError, ImportFailure):
             # The import itself succeeded; the next import deletes what is left before it loads.
             logger.warning("Old address directory generations could not be deleted.")
     finally:
         _release_lease_surely(token)
     # After the lease is released, so that no write follows the checkpoint.
+    if progress is not None:
+        progress.phase("finishing")
     _finish_file()
     return count
 

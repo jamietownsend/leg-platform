@@ -42,6 +42,7 @@ from leg_platform.addresses.admin import SERVICE_AREA_PERMISSION, ServiceMunicip
 from leg_platform.addresses.models import (
     Address, Directory, ImportRequest, Municipality, ServiceMunicipality, TransformerStation,
 )
+from leg_platform.addresses.progress import Progress
 from leg_platform.addresses.router import AddressRouter
 
 ZURICH = ZoneInfo("Europe/Zurich")
@@ -1321,10 +1322,23 @@ class StoreTests(TestCase):
         zoomed, _canvas = tile_png(transformers.ZOOM_PX, dots=((centre, centre),), bars=((centre + 11, centre - 6, 130, 12),))
         session = MapSession(png, {"Ittigen": boundary_answer("Ittigen")}, zoomed=[zoomed])
         pauses = []
+        progress = Progress()
+        phases = []
+        original_phase = progress.phase
+
+        def phase(name):
+            phases.append(name)
+            original_phase(name)
+
+        progress.phase = phase
         result = transformers.run_scan(
             self.claim.token, session=session, reader=FakeReader(["Ittigen_TRA12", "Ittigen_TRA13"]),
-            sleep=pauses.append, clock=lambda: 0.0,
+            sleep=pauses.append, clock=lambda: 0.0, progress=progress,
         )
+        # The steps of the scan in words on the page (D-132 amendment 2026-12-19): the tiles, the second reading and the
+        # matching, the saving.
+        self.assertEqual(phases, ["scanning", "matching", "publishing"])
+        self.assertEqual(progress.units()["done"], progress.units()["total"])
         self.assertEqual(
             [(call["url"], call.get("params", {}).get("WIDTH")) for call in session.calls],
             [(boundaries.FIND_URL, None), (transformers.WMS_URL, px), (transformers.WMS_URL, transformers.ZOOM_PX)],

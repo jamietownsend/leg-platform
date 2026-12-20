@@ -26,8 +26,8 @@ PERMISSION = "addresses.request_directory_import"
 # The municipalities of the service area of the transformer station scan (D-118); its own right, like the one above.
 SERVICE_AREA_PERMISSION = "addresses.manage_service_areas"
 # How often the page asks for the status while an import is queued or running (seconds); a hidden tab asks not at all
-# (D-133).
-POLL_SECONDS = 5
+# (D-133; 3 s since the stage test of 2026-12-20, D-132 amendment 2026-12-19).
+POLL_SECONDS = 3
 
 
 def directory_municipalities():
@@ -292,7 +292,7 @@ def import_log_entries(source, count):
         {
             "time": f"{timezone.localtime(row.occurred_at):%d.%m.%Y %H:%M:%S}",
             "source": str(IMPORT_LOG_SOURCES[row.source]),
-            "step": str(status.PHASES.get(row.step, "")) if row.step else "",
+            "step": status.phase_label(row.source, row.step) if row.step else "",
             "reason": redact_personal_data(redact_tokens(str(_(row.reason)))),
         }
         for row in list(import_log_queryset(source))[:count]

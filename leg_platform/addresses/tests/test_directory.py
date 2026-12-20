@@ -42,6 +42,7 @@ from leg_platform.addresses.limits import allow_request
 from leg_platform.addresses.models import (
     Address, AddressStreet, Directory, ImportQueueEntry, ImportRequest, Municipality, PlantRegister,
 )
+from leg_platform.addresses.progress import Progress
 from leg_platform.addresses.router import AddressRouter
 from leg_platform.addresses.services import approximate_matches, clean_input, directory_status, lookup
 
@@ -740,6 +741,179 @@ class DirectoryDatabaseTests(TestCase):
         ]
         self.assertEqual(len(deletes), 3)  # 3 + 3 + 1 rows
         self.assertEqual(list(Address.objects.values_list("generation", flat=True)), [self.generation])
+
+    def test_the_deletion_counts_the_deleted_rows_once_per_batch(self):
+        """D-132 amendment 2026-12-19: the deletion of a generation reports its progress (rows deleted of the rows of the
+        generation), once per batch, never per row."""
+        old = uuid.uuid4()
+        Address.objects.bulk_create([
+            Address(generation=old, street=f"Old {number}", house_number="1",
+                    postal_code="9999", locality="Example Town")
+            for number in range(7)
+        ])
+        progress = Progress()
+        steps = []
+        original = progress.step
+
+        def recording(done, total=None):
+            steps.append((done, total))
+            original(done, total)
+
+        progress.step = recording
+        token = importer._acquire_lease()
+        with patch.object(importer, "PRUNE_BATCH_SIZE", 3):
+            self.assertEqual(importer.prune_generations(token, progress), 7)
+        self.assertEqual(steps, [(0, 7), (3, 7), (6, 7), (7, 7)])
+
+    def test_a_known_count_of_a_generation_is_not_counted_again(self):
+        old = uuid.uuid4()
+        Address.objects.bulk_create([
+            Address(generation=old, street=f"Old {number}", house_number="1",
+                    postal_code="9999", locality="Example Town")
+            for number in range(4)
+        ])
+        progress = Progress()
+        token = importer._acquire_lease()
+        with CaptureQueriesContext(connections["addresses"]) as queries:
+            importer.prune_generations(token, progress, known={old: 4})
+        self.assertFalse([query for query in queries if "COUNT(" in query["sql"]])
+        self.assertEqual((progress.step_done, progress.step_total), (4, 4))
+        # A count that was too low (a damaged generation) never makes the done count exceed the total.
+        Address.objects.bulk_create([
+            Address(generation=old, street=f"Old {number}", house_number="1", postal_code="9999", locality="Example Town")
+            for number in range(3)
+        ])
+        importer.prune_generations(token, progress, known={old: 1})
+        self.assertEqual((progress.step_done, progress.step_total), (3, 3))
+
+    def test_an_import_reports_every_step_in_order_and_counts_the_deleted_old_generation(self):
+        """The steps of ``_publish`` (D-132 amendment 2026-12-19): clearing, checking, importing, lookup, publishing,
+        pruning (the generation published before: its known row count, deleted per batch) and finishing."""
+        leftover = uuid.uuid4()
+        Address.objects.create(
+            generation=leftover, street="Leftover", house_number="1", postal_code="9999", locality="Example Town",
+        )
+        progress = Progress()
+        seen = []
+        original_phase, original_step = progress.phase, progress.step
+
+        def phase(name):
+            seen.append(name)
+            original_phase(name)
+
+        def step(done, total=None):
+            seen.append((progress.current_phase, done, total))
+            original_step(done, total)
+
+        progress.phase, progress.step = phase, step
+        with patch.object(importer, "_finish_file"):
+            importer._publish(io.BytesIO(archive_bytes()), "1" * 64, timezone.localdate(), progress=progress)
+        phases = [entry for entry in seen if isinstance(entry, str)]
+        self.assertEqual(
+            phases, ["clearing", "checking", "importing", "lookup", "publishing", "pruning", "finishing"],
+        )
+        self.assertIn(("clearing", 1, 1), seen)  # the leftover, counted
+        self.assertIn(("pruning", 0, 1), seen)  # the published generation: its row count, not counted again
+        self.assertIn(("pruning", 1, 1), seen)
+        lookup = [entry for entry in seen if isinstance(entry, tuple) and entry[0] == "lookup"]
+        self.assertTrue(lookup)
+        self.assertEqual(lookup[-1][1], lookup[-1][2])
+        importing = [entry for entry in seen if isinstance(entry, tuple) and entry[0] == "importing"]
+        self.assertEqual(importing[-1][1:], (importing[-1][2], importing[-1][2]))
+        # The in-progress figure is the rows kept, the step counts the rows read.
+        self.assertEqual(progress.rows_done, Directory.objects.get(pk=1).row_count)
+
+    def test_a_takeover_after_the_switch_fails_the_job_but_keeps_the_published_generation(self):
+        """The claim check of the step "finishing" runs after the switch and the release of the lease: a job taken over
+        meanwhile ends as failed ("The import lease was lost.") and skips ``_finish_file``; the new generation stays
+        published and the lease is free (D-132 amendment 2026-12-19: safe direction, not a regression)."""
+        progress = Progress()
+
+        def check():
+            if progress.current_phase == "pruning":  # the next step is "finishing"
+                raise importer.ImportFailure("The import lease was lost.")
+
+        progress.check = check
+        with patch.object(importer, "_finish_file") as finish, \
+                self.assertRaisesMessage(importer.ImportFailure, "The import lease was lost."):
+            importer._publish(io.BytesIO(archive_bytes()), "1" * 64, timezone.localdate(), progress=progress)
+        finish.assert_not_called()
+        directory = Directory.objects.get(pk=1)
+        self.assertNotEqual(directory.generation, self.generation)
+        self.assertEqual(directory.checksum, "1" * 64)
+        self.assertIsNone(directory.import_token)
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {directory.generation})
+
+    def test_the_rows_read_are_reported_at_a_fixed_cadence_also_after_the_last_kept_row(self):
+        """Stage 2026-12-20 (canton BE, one row in seven kept): the count of the loading step only moved when a chunk of
+        kept rows was written, and not at all after the last kept row. Now every ``READ_REPORT_ROWS`` rows read."""
+        head = "BDG_EGID;ADR_EDID;STN_LABEL;ADR_NUMBER;ZIP_LABEL;ADR_EASTING;ADR_NORTHING;COM_NAME;COM_CANTON\n"
+        row = "5;0;Example;1;9999 Town;2600001;1200001;"
+        text = head + row + "Kept;BE\n" + "".join(row + "Other;ZH\n" for _ in range(6))
+        progress = Progress()
+        steps, kept = [], []
+        original_step, original_rows = progress.step, progress.rows
+
+        def step(done, total=None):
+            steps.append((progress.current_phase, done, total))
+            original_step(done, total)
+
+        def rows(count):
+            kept.append(count)
+            original_rows(count)
+
+        progress.step, progress.rows = step, rows
+        token = importer._acquire_lease()
+        with patch.object(importer, "READ_REPORT_ROWS", 2):
+            count = importer._load_generation(io.BytesIO(archive_bytes(text)), uuid.uuid4(), token, progress, "BE")
+        self.assertEqual(count, 1)
+        self.assertEqual(
+            [(done, total) for phase, done, total in steps if phase == "importing"],
+            [(0, 7), (2, 7), (4, 7), (6, 7), (7, 7)],
+        )
+        # The kept rows: none written while the chunk is in memory, then the one row.
+        self.assertEqual(kept, [0, 0, 0, 1])
+
+    def test_the_read_cadence_is_ten_thousand_rows(self):
+        self.assertEqual(importer.READ_REPORT_ROWS, 10_000)
+        self.assertLess(importer.READ_REPORT_ROWS, importer.CHUNK_ROWS)
+
+    def test_a_known_count_never_deletes_the_published_generation(self):
+        """``known`` only sizes the count: the published generation is never listed and never deleted."""
+        old = uuid.uuid4()
+        Address.objects.create(
+            generation=old, street="Old", house_number="1", postal_code="9999", locality="Example Town",
+        )
+        progress = Progress()
+        token = importer._acquire_lease()
+        deleted = importer.prune_generations(token, progress, known={self.generation: 1, old: 1})
+        self.assertEqual(deleted, 1)
+        self.assertEqual(list(Address.objects.values_list("generation", flat=True)), [self.generation])
+        self.assertEqual((progress.step_done, progress.step_total), (1, 1))
+
+    def test_a_lost_lease_with_progress_deletes_nothing_and_counts_nothing(self):
+        leftover = uuid.uuid4()
+        Address.objects.create(
+            generation=leftover, street="Leftover", house_number="1", postal_code="9999", locality="Example Town",
+        )
+        token = importer._acquire_lease()
+        Directory.objects.filter(pk=1).update(import_token=uuid.uuid4())
+        progress = Progress()
+        with self.assertRaisesMessage(importer.ImportFailure, "The import lease was lost."):
+            importer.prune_generations(token, progress)
+        self.assertEqual(progress.step_done, 0)
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {self.generation, leftover})
+
+    def test_with_a_canton_filter_the_figure_counts_the_kept_rows_and_the_step_the_read_rows(self):
+        head = "BDG_EGID;ADR_EDID;STN_LABEL;ADR_NUMBER;ZIP_LABEL;ADR_EASTING;ADR_NORTHING;COM_NAME;COM_CANTON\n"
+        row = "5;0;Example;1;9999 Town;2600001;1200001;"
+        text = head + row + "Example Municipality;BE\n" + row + "Other Municipality;ZH\n" + row + "Third;ZH\n"
+        progress = Progress()
+        token = importer._acquire_lease()
+        count = importer._load_generation(io.BytesIO(archive_bytes(text)), uuid.uuid4(), token, progress, "BE")
+        self.assertEqual(count, 1)
+        self.assertEqual(progress.rows_done, 1)
+        self.assertEqual((progress.step_done, progress.step_total), (3, 3))
 
     def test_nothing_is_deleted_when_only_the_published_generation_exists(self):
         token = importer._acquire_lease()
