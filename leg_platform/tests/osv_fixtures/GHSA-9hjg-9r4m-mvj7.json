@@ -1,0 +1,35 @@
+{
+ "id": "GHSA-9hjg-9r4m-mvj7",
+ "modified": "2026-10-19T20:00:04.716114530Z",
+ "aliases": [
+  "CVE-2024-47081",
+  "PYSEC-2026-1872"
+ ],
+ "severity": [
+  {
+   "type": "CVSS_V3",
+   "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N"
+  }
+ ],
+ "affected": [
+  {
+   "package": {
+    "name": "requests",
+    "ecosystem": "PyPI"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "2.32.4"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

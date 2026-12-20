@@ -10815,3 +10815,205 @@ msgstr "Cette adhésion est déjà terminée."
 
 msgid "This change can no longer be taken back."
 msgstr "Ce changement ne peut plus être annulé."
+
+# Security updates and the lock of the portal (D-145)
+msgid "Lock the portal automatically"
+msgstr "Verrouiller automatiquement le portail"
+
+msgid "Only for a severe vulnerability that is being exploited (CISA list) and for which no update can be installed automatically. Off: you receive an email only."
+msgstr "Uniquement pour une faille grave exploitée activement (liste de la CISA) et pour laquelle aucune mise à jour ne peut être installée automatiquement. Désactivé : vous recevez seulement un e-mail."
+
+msgid "Security updates"
+msgstr "Mises à jour de sécurité"
+
+msgid "Lock of the portal requested"
+msgstr "Verrouillage du portail demandé"
+
+msgid "Portal locked"
+msgstr "Portail verrouillé"
+
+msgid "Portal unlocked"
+msgstr "Portail déverrouillé"
+
+msgid "Setting of the security updates changed"
+msgstr "Réglage des mises à jour de sécurité modifié"
+
+msgid "Check for vulnerabilities failed"
+msgstr "Échec de la vérification des failles"
+
+msgid "CVSS %(score)s"
+msgstr "CVSS %(score)s"
+
+msgid "no CVSS score yet"
+msgstr "pas encore de score CVSS"
+
+msgid "fixed in %(version)s"
+msgstr "corrigé dans %(version)s"
+
+msgid "no update in this release line"
+msgstr "aucune mise à jour dans cette ligne de versions"
+
+msgid "actively exploited (CISA): unknown"
+msgstr "exploitée activement (CISA) : inconnu"
+
+msgid "actively exploited (CISA): yes"
+msgstr "exploitée activement (CISA) : oui"
+
+msgid "actively exploited (CISA): no"
+msgstr "exploitée activement (CISA) : non"
+
+msgid "URGENT: a severe vulnerability affects installed software and no update exists in the same release line. Plan a manual update."
+msgstr "URGENT : une faille grave touche un logiciel installé et aucune mise à jour n'existe dans la même ligne de versions. Planifiez une mise à jour manuelle."
+
+msgid "A severe vulnerability affects installed software. An update in the same release line exists. If the automatic update is set up on the server, it installs it within the hour and reports the result by email; otherwise install it by hand (runbook, section 12.3)."
+msgstr "Une faille grave touche un logiciel installé. Une mise à jour existe dans la même ligne de versions. Si la mise à jour automatique est installée sur le serveur, elle l'installe dans l'heure et communique le résultat par e-mail ; sinon, installez-la à la main (guide, section 12.3)."
+
+msgid "A vulnerability below the severe threshold affects installed software. Nothing is done automatically."
+msgstr "Une faille en dessous du seuil « grave » touche un logiciel installé. Rien n'est fait automatiquement."
+
+msgid "The check for published vulnerabilities has not succeeded for 24 hours. The portal stays online. Please check the application log on the server."
+msgstr "La vérification des failles publiées n'a pas abouti depuis 24 heures. Le portail reste en ligne. Veuillez consulter le journal de l'application sur le serveur."
+
+msgid "URGENT: severe vulnerability without an update"
+msgstr "URGENT : faille grave sans mise à jour"
+
+msgid "Severe vulnerability: update available"
+msgstr "Faille grave : mise à jour disponible"
+
+msgid "Vulnerability notice"
+msgstr "Avis de faille"
+
+msgid "The portal is being locked"
+msgstr "Le portail est verrouillé"
+
+msgid "Cause: %(package)s %(installed)s, %(advisory)s, CVSS %(score)s, actively exploited (CISA): yes. No update in the same release line could be installed."
+msgstr "Cause : %(package)s %(installed)s, %(advisory)s, CVSS %(score)s, exploitée activement (CISA) : oui. Aucune mise à jour de la même ligne de versions n'a pu être installée."
+
+msgid "Cause: manual kill switch by %(user)s."
+msgstr "Cause : interrupteur d'urgence actionné par %(user)s."
+
+msgid "Nobody can sign in or use the portal now. The web, mail and import services are stopped; the database keeps running."
+msgstr "Personne ne peut maintenant se connecter ni utiliser le portail. Les services web, e-mail et import sont arrêtés ; la base de données continue de fonctionner."
+
+msgid "How to come back: sign in to the server over SSH, install the update, then run: sudo leg-unlock. The unlock refuses while an installed package still has a severe vulnerability (runbook docs/DEPLOYMENT.md, section 12.6)."
+msgstr "Pour revenir : connectez-vous au serveur par SSH, installez la mise à jour, puis exécutez : sudo leg-unlock. Le déverrouillage est refusé tant qu'un paquet installé présente encore une faille grave (guide docs/DEPLOYMENT.md, section 12.6)."
+
+msgid "The portal is closed for maintenance. Please try again later."
+msgstr "Le portail est fermé pour maintenance. Veuillez réessayer plus tard."
+
+msgid "The setting was saved."
+msgstr "Le réglage a été enregistré."
+
+msgid "Lock the portal"
+msgstr "Verrouiller le portail"
+
+msgid "The lock is not set up on this server. Ask the operator (runbook, section 12.6)."
+msgstr "Le verrouillage n'est pas installé sur ce serveur. Demandez à l'exploitant (guide, section 12.6)."
+
+msgid "The portal is locked. It is unlocked on the server only: sudo leg-unlock."
+msgstr "Le portail est verrouillé. Il ne se déverrouille que sur le serveur : sudo leg-unlock."
+
+msgid "The installed software is checked every hour against the public list of vulnerabilities (OSV.dev). Only the names and versions of the installed packages are sent."
+msgstr "Le logiciel installé est comparé chaque heure à la liste publique des failles (OSV.dev). Seuls les noms et versions des paquets installés sont envoyés."
+
+msgid "Last successful check:"
+msgstr "Dernière vérification réussie :"
+
+msgid "none yet"
+msgstr "aucune pour l'instant"
+
+msgid "The check fails since %(since)s. The portal stays online; after 24 hours you receive an email."
+msgstr "La vérification échoue depuis %(since)s. Le portail reste en ligne ; après 24 heures, vous recevez un e-mail."
+
+msgid "Warnings go to %(recipient)s."
+msgstr "Les avertissements sont envoyés à %(recipient)s."
+
+msgid "No address for the warnings is stored."
+msgstr "Aucune adresse n'est enregistrée pour les avertissements."
+
+msgid "Change the address (log menu)"
+msgstr "Modifier l'adresse (journaux)"
+
+msgid "Vulnerabilities of the installed software"
+msgstr "Failles du logiciel installé"
+
+msgid "Package"
+msgstr "Paquet"
+
+msgid "Installed"
+msgstr "Installé"
+
+msgid "Advisory"
+msgstr "Avis"
+
+msgid "CVSS"
+msgstr "CVSS"
+
+msgid "Assessment"
+msgstr "Évaluation"
+
+msgid "Update in the same release line"
+msgstr "Mise à jour dans la même ligne de versions"
+
+msgid "Exploited (CISA)"
+msgstr "Exploitée (CISA)"
+
+msgid "accepted as false alarm"
+msgstr "acceptée comme fausse alerte"
+
+msgid "severe"
+msgstr "grave"
+
+msgid "below severe"
+msgstr "en dessous de « grave »"
+
+msgid "No known vulnerability at the last check."
+msgstr "Aucune faille connue lors de la dernière vérification."
+
+msgid "Automatic lock"
+msgstr "Verrouillage automatique"
+
+msgid "Lock the portal now"
+msgstr "Verrouiller le portail maintenant"
+
+msgid "For an emergency: nobody can sign in or use the portal until it is unlocked on the server."
+msgstr "Pour une urgence : personne ne peut se connecter ni utiliser le portail jusqu'à son déverrouillage sur le serveur."
+
+msgid "The portal is already locked."
+msgstr "Le portail est déjà verrouillé."
+
+msgid "The lock is not set up on this server."
+msgstr "Le verrouillage n'est pas installé sur ce serveur."
+
+msgid "Do you really want to lock the portal?"
+msgstr "Voulez-vous vraiment verrouiller le portail ?"
+
+msgid "Nobody can sign in or use the portal, you neither."
+msgstr "Personne ne peut se connecter ni utiliser le portail, vous non plus."
+
+msgid "The web, mail and import services stop; the database keeps running."
+msgstr "Les services web, e-mail et import s'arrêtent ; la base de données continue de fonctionner."
+
+msgid "Unlocking is possible on the server only (sudo leg-unlock), after the update."
+msgstr "Le déverrouillage n'est possible que sur le serveur (sudo leg-unlock), après la mise à jour."
+
+msgid "An email with the cause goes to %(recipient)s first."
+msgstr "Un e-mail avec la cause est d'abord envoyé à %(recipient)s."
+
+msgid "No address for the warnings is stored: no email is sent."
+msgstr "Aucune adresse n'est enregistrée pour les avertissements : aucun e-mail n'est envoyé."
+
+msgid "The portal is being locked."
+msgstr "Le portail est en cours de verrouillage."
+
+msgid "It closes within a few seconds."
+msgstr "Il se ferme en quelques secondes."
+
+msgid "The email with the cause was sent."
+msgstr "L'e-mail avec la cause a été envoyé."
+
+msgid "The email could not be sent. The portal is locked anyway."
+msgstr "L'e-mail n'a pas pu être envoyé. Le portail est verrouillé malgré tout."
+
+msgid "To unlock: install the update on the server, then run sudo leg-unlock."
+msgstr "Pour déverrouiller : installez la mise à jour sur le serveur, puis exécutez sudo leg-unlock."

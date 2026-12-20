@@ -1,0 +1,10 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+{% block content %}
+<div id="content-main">
+  <p><strong>{% translate "The portal is being locked." %}</strong> {% translate "It closes within a few seconds." %}</p>
+  {% if mailed is True %}<p>{% translate "The email with the cause was sent." %}</p>
+  {% elif mailed is False %}<p class="errornote">{% translate "The email could not be sent. The portal is locked anyway." %}</p>{% endif %}
+  <p>{% translate "To unlock: install the update on the server, then run sudo leg-unlock." %}</p>
+</div>
+{% endblock %}

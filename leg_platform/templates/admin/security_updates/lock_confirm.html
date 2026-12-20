@@ -1,0 +1,23 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+{# The kill switch (D-145): the lock happens only on the POST of this form, never on a GET. #}
+{% block content %}
+<div id="content-main">
+  <p><strong>{% translate "Do you really want to lock the portal?" %}</strong></p>
+  <ul>
+    <li>{% translate "Nobody can sign in or use the portal, you neither." %}</li>
+    <li>{% translate "The web, mail and import services stop; the database keeps running." %}</li>
+    <li>{% translate "Unlocking is possible on the server only (sudo leg-unlock), after the update." %}</li>
+    <li>{% if recipient %}{% blocktranslate %}An email with the cause goes to {{ recipient }} first.{% endblocktranslate %}{% else %}{% translate "No address for the warnings is stored: no email is sent." %}{% endif %}</li>
+  </ul>
+  {% if lock_available %}
+  <form method="post" action="{% url 'admin:security_updates_lock' %}">{% csrf_token %}
+    <input type="submit" class="default" value="{% translate 'Lock the portal now' %}">
+    <a href="{{ back_url }}" class="button cancel-link">{% translate "Cancel" %}</a>
+  </form>
+  {% else %}
+  <p class="errornote">{% translate "The lock is not set up on this server." %}</p>
+  <p><a href="{{ back_url }}">{% translate "Back" %}</a></p>
+  {% endif %}
+</div>
+{% endblock %}

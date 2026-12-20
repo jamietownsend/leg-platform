@@ -72,6 +72,8 @@ class MailJob(models.Model):
         APPLICATION_REJECTED_OPERATOR = "application_rejected_operator", "Application not accepted by the grid operator"
         # The error mail of the housekeeping of the databases (D-119): no payload, the lines are read when it is made.
         LOG_NOTIFICATION = "log_notification", "Log notification"
+        # The warnings about vulnerabilities of the installed packages (D-145): the notices are read when it is made.
+        VULNERABILITY_NOTICE = "vulnerability_notice", "Vulnerability notice"
 
     # Notifications about a change of the account, as opposed to the requests of a person who
     # may have no account (D-038, D-040).

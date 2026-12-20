@@ -10867,3 +10867,205 @@ msgstr "Diese Mitgliedschaft ist schon beendet."
 
 msgid "This change can no longer be taken back."
 msgstr "Dieser Wechsel kann nicht mehr zurückgenommen werden."
+
+# Security updates and the lock of the portal (D-145)
+msgid "Lock the portal automatically"
+msgstr "Portal automatisch sperren"
+
+msgid "Only for a severe vulnerability that is being exploited (CISA list) and for which no update can be installed automatically. Off: you receive an email only."
+msgstr "Nur bei einer schweren Sicherheitslücke, die ausgenutzt wird (Liste der CISA), und für die kein Update automatisch installiert werden kann. Aus: Sie erhalten nur eine E-Mail."
+
+msgid "Security updates"
+msgstr "Sicherheitsupdates"
+
+msgid "Lock of the portal requested"
+msgstr "Sperre des Portals angefordert"
+
+msgid "Portal locked"
+msgstr "Portal gesperrt"
+
+msgid "Portal unlocked"
+msgstr "Portal entsperrt"
+
+msgid "Setting of the security updates changed"
+msgstr "Einstellung der Sicherheitsupdates geändert"
+
+msgid "Check for vulnerabilities failed"
+msgstr "Prüfung auf Sicherheitslücken fehlgeschlagen"
+
+msgid "CVSS %(score)s"
+msgstr "CVSS %(score)s"
+
+msgid "no CVSS score yet"
+msgstr "noch kein CVSS-Wert"
+
+msgid "fixed in %(version)s"
+msgstr "behoben in %(version)s"
+
+msgid "no update in this release line"
+msgstr "kein Update in dieser Versionslinie"
+
+msgid "actively exploited (CISA): unknown"
+msgstr "aktiv ausgenutzt (CISA): unbekannt"
+
+msgid "actively exploited (CISA): yes"
+msgstr "aktiv ausgenutzt (CISA): ja"
+
+msgid "actively exploited (CISA): no"
+msgstr "aktiv ausgenutzt (CISA): nein"
+
+msgid "URGENT: a severe vulnerability affects installed software and no update exists in the same release line. Plan a manual update."
+msgstr "DRINGEND: Eine schwere Sicherheitslücke betrifft installierte Software, und in derselben Versionslinie gibt es kein Update. Planen Sie ein Update von Hand."
+
+msgid "A severe vulnerability affects installed software. An update in the same release line exists. If the automatic update is set up on the server, it installs it within the hour and reports the result by email; otherwise install it by hand (runbook, section 12.3)."
+msgstr "Eine schwere Sicherheitslücke betrifft installierte Software. Ein Update in derselben Versionslinie gibt es. Ist das automatische Update auf dem Server eingerichtet, installiert es dieses innerhalb einer Stunde und meldet das Ergebnis per E-Mail; sonst installieren Sie es von Hand (Anleitung, Abschnitt 12.3)."
+
+msgid "A vulnerability below the severe threshold affects installed software. Nothing is done automatically."
+msgstr "Eine Sicherheitslücke unterhalb der Schwelle «schwer» betrifft installierte Software. Automatisch geschieht nichts."
+
+msgid "The check for published vulnerabilities has not succeeded for 24 hours. The portal stays online. Please check the application log on the server."
+msgstr "Die Prüfung auf veröffentlichte Sicherheitslücken ist seit 24 Stunden nicht gelungen. Das Portal bleibt online. Bitte prüfen Sie das Anwendungsprotokoll auf dem Server."
+
+msgid "URGENT: severe vulnerability without an update"
+msgstr "DRINGEND: schwere Sicherheitslücke ohne Update"
+
+msgid "Severe vulnerability: update available"
+msgstr "Schwere Sicherheitslücke: Update verfügbar"
+
+msgid "Vulnerability notice"
+msgstr "Hinweis auf eine Sicherheitslücke"
+
+msgid "The portal is being locked"
+msgstr "Das Portal wird gesperrt"
+
+msgid "Cause: %(package)s %(installed)s, %(advisory)s, CVSS %(score)s, actively exploited (CISA): yes. No update in the same release line could be installed."
+msgstr "Ursache: %(package)s %(installed)s, %(advisory)s, CVSS %(score)s, aktiv ausgenutzt (CISA): ja. Kein Update in derselben Versionslinie konnte installiert werden."
+
+msgid "Cause: manual kill switch by %(user)s."
+msgstr "Ursache: Notschalter von Hand durch %(user)s."
+
+msgid "Nobody can sign in or use the portal now. The web, mail and import services are stopped; the database keeps running."
+msgstr "Niemand kann sich jetzt anmelden oder das Portal nutzen. Die Dienste für Web, E-Mail und Importe sind gestoppt; die Datenbank läuft weiter."
+
+msgid "How to come back: sign in to the server over SSH, install the update, then run: sudo leg-unlock. The unlock refuses while an installed package still has a severe vulnerability (runbook docs/DEPLOYMENT.md, section 12.6)."
+msgstr "So geht es weiter: Melden Sie sich per SSH auf dem Server an, installieren Sie das Update und führen Sie dann aus: sudo leg-unlock. Die Entsperrung wird verweigert, solange ein installiertes Paket noch eine schwere Sicherheitslücke hat (Anleitung docs/DEPLOYMENT.md, Abschnitt 12.6)."
+
+msgid "The portal is closed for maintenance. Please try again later."
+msgstr "Das Portal ist wegen Wartungsarbeiten geschlossen. Bitte versuchen Sie es später wieder."
+
+msgid "The setting was saved."
+msgstr "Die Einstellung wurde gespeichert."
+
+msgid "Lock the portal"
+msgstr "Portal sperren"
+
+msgid "The lock is not set up on this server. Ask the operator (runbook, section 12.6)."
+msgstr "Die Sperre ist auf diesem Server nicht eingerichtet. Fragen Sie den Betreiber (Anleitung, Abschnitt 12.6)."
+
+msgid "The portal is locked. It is unlocked on the server only: sudo leg-unlock."
+msgstr "Das Portal ist gesperrt. Entsperrt wird es nur auf dem Server: sudo leg-unlock."
+
+msgid "The installed software is checked every hour against the public list of vulnerabilities (OSV.dev). Only the names and versions of the installed packages are sent."
+msgstr "Die installierte Software wird jede Stunde mit der öffentlichen Liste der Sicherheitslücken (OSV.dev) verglichen. Gesendet werden nur die Namen und Versionen der installierten Pakete."
+
+msgid "Last successful check:"
+msgstr "Letzte erfolgreiche Prüfung:"
+
+msgid "none yet"
+msgstr "noch keine"
+
+msgid "The check fails since %(since)s. The portal stays online; after 24 hours you receive an email."
+msgstr "Die Prüfung schlägt seit %(since)s fehl. Das Portal bleibt online; nach 24 Stunden erhalten Sie eine E-Mail."
+
+msgid "Warnings go to %(recipient)s."
+msgstr "Warnungen gehen an %(recipient)s."
+
+msgid "No address for the warnings is stored."
+msgstr "Es ist keine Adresse für die Warnungen gespeichert."
+
+msgid "Change the address (log menu)"
+msgstr "Adresse ändern (Protokolle)"
+
+msgid "Vulnerabilities of the installed software"
+msgstr "Sicherheitslücken der installierten Software"
+
+msgid "Package"
+msgstr "Paket"
+
+msgid "Installed"
+msgstr "Installiert"
+
+msgid "Advisory"
+msgstr "Meldung"
+
+msgid "CVSS"
+msgstr "CVSS"
+
+msgid "Assessment"
+msgstr "Einstufung"
+
+msgid "Update in the same release line"
+msgstr "Update in derselben Versionslinie"
+
+msgid "Exploited (CISA)"
+msgstr "Ausgenutzt (CISA)"
+
+msgid "accepted as false alarm"
+msgstr "als Fehlalarm akzeptiert"
+
+msgid "severe"
+msgstr "schwer"
+
+msgid "below severe"
+msgstr "unter «schwer»"
+
+msgid "No known vulnerability at the last check."
+msgstr "Bei der letzten Prüfung keine bekannte Sicherheitslücke."
+
+msgid "Automatic lock"
+msgstr "Automatische Sperre"
+
+msgid "Lock the portal now"
+msgstr "Portal jetzt sperren"
+
+msgid "For an emergency: nobody can sign in or use the portal until it is unlocked on the server."
+msgstr "Für einen Notfall: Niemand kann sich anmelden oder das Portal nutzen, bis es auf dem Server entsperrt wird."
+
+msgid "The portal is already locked."
+msgstr "Das Portal ist bereits gesperrt."
+
+msgid "The lock is not set up on this server."
+msgstr "Die Sperre ist auf diesem Server nicht eingerichtet."
+
+msgid "Do you really want to lock the portal?"
+msgstr "Wollen Sie das Portal wirklich sperren?"
+
+msgid "Nobody can sign in or use the portal, you neither."
+msgstr "Niemand kann sich anmelden oder das Portal nutzen, auch Sie nicht."
+
+msgid "The web, mail and import services stop; the database keeps running."
+msgstr "Die Dienste für Web, E-Mail und Importe stoppen; die Datenbank läuft weiter."
+
+msgid "Unlocking is possible on the server only (sudo leg-unlock), after the update."
+msgstr "Entsperren geht nur auf dem Server (sudo leg-unlock), nach dem Update."
+
+msgid "An email with the cause goes to %(recipient)s first."
+msgstr "Zuerst geht eine E-Mail mit der Ursache an %(recipient)s."
+
+msgid "No address for the warnings is stored: no email is sent."
+msgstr "Es ist keine Adresse für die Warnungen gespeichert: Es wird keine E-Mail gesendet."
+
+msgid "The portal is being locked."
+msgstr "Das Portal wird gesperrt."
+
+msgid "It closes within a few seconds."
+msgstr "Es schliesst in wenigen Sekunden."
+
+msgid "The email with the cause was sent."
+msgstr "Die E-Mail mit der Ursache wurde gesendet."
+
+msgid "The email could not be sent. The portal is locked anyway."
+msgstr "Die E-Mail konnte nicht gesendet werden. Das Portal wird trotzdem gesperrt."
+
+msgid "To unlock: install the update on the server, then run sudo leg-unlock."
+msgstr "Zum Entsperren: Installieren Sie das Update auf dem Server und führen Sie dann sudo leg-unlock aus."

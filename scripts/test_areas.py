@@ -367,6 +367,17 @@ AREAS: dict[str, Area] = {
                "leg_platform/accounts/management/commands/notify_log_events.py"),
         tests=("leg_platform.tests.test_log_menu",),
     ),
+    "security-updates": Area(
+        "The response to published vulnerabilities (D-145): the hourly check, the CVSS rule, the mails, the lock, the "
+        "kill switch, the page and the root tools of the server.",
+        paths=(
+            "leg_platform/vulnerabilities/", "leg_platform/wsgi.py", "leg_platform/tests/osv_fixtures/",
+            "leg_platform/accounts/management/commands/check_vulnerabilities.py",
+            "leg_platform/accounts/management/commands/security_lock_event.py",
+            "leg_platform/templates/admin/security_updates/", "scripts/server/",
+        ),
+        tests=_labels(T, "test_vulnerability_scoring", "test_vulnerability_watch", "test_server_scripts"),
+    ),
     "admin": Area(
         "The administration: users, rights, email texts, Graph configuration, portal settings and the Datahub access.",
         paths=("leg_platform/accounts/admin/", "leg_platform/admin_site.py", "leg_platform/community/admin.py",
