@@ -725,8 +725,10 @@ All application units share one hardening (block H, 8.0); the three root units o
 
 * Change the code only through 12.3 (maintenance, **backup at step 4**, code swap, then start).
 * Never `git pull`, `git checkout` or copy files into the checkout outside 12.3. Never restart a service while the checkout holds code that has not passed 12.3.
-* Code changed or services restarted outside 12.3: a restart runs the new code on the **old schema** without migrating (the setup unit stays active) until the next boot; at the next boot the setup applies the migrations **without a backup**. Both are avoided only by following 12.3.
-* No technical gate exists (D-076). The discipline is the protection.
+* Code changed outside 12.3: the setup unit stays active, so a restart does not migrate. The **start lock** (below) then refuses to start web, mail, importer and scheduled tasks while a migration of the default database is pending; they stay down until 12.3 steps 3 to 8 are done. At the next boot the setup applies the migrations **without a backup**. Both are avoided only by following 12.3.
+* **Start lock (D-076, amendment of 2026-12-20):** web (8.1), mail (8.2), scheduled tasks (8.3) and importer (8.4) run `ExecStartPre=/opt/leg-platform/venv/bin/python manage.py migrate --check --database=default` before their command. It applies nothing; exit status 1 while a migration of the default database is pending, 0 otherwise. A failed `ExecStartPre=` fails the start, `ExecStart=` does not run. Details: 8.1.
+  * The address directory (`--database=addresses`) is not checked: the setup may skip its in-place migrations on purpose (too little disk, live import; `addresses/setup.py`) and the services must still run (D-075).
+  * It locks against code that is newer than the schema. It does not protect against a schema newer than the code (a rollback without restore, 12.3 "Recovery").
 
 `manage.py setup_instance` is idempotent:
 
@@ -802,7 +804,7 @@ WantedBy=multi-user.target
 * **Start rate limit (N-1):** never set `StartLimitIntervalSec=15min` / `StartLimitBurst=5` to 0. They stop a **failing** setup (refused migration, database down) from being run again and again by a crash loop of web or mail or by the failing importer.
   * A crash-looping web or mail no longer runs the migrations at all while the setup unit is active; only a failed setup unit is started again by their restarts, and those starts count.
   * Hit after five failed runs within 15 minutes: `leg-setup` `failed` with `start-limit-hit`, web and mail do not start. Fix: correct the cause, then `sudo systemctl reset-failed leg-setup.service` (or wait 15 minutes) and `sudo systemctl start leg-platform-web leg-platform-mail leg-platform-imports`.
-  * A failing importer pulls a failed setup in every time (hence its `RestartSec=300`). If V4b shows the coupling matters, drop its `Wants=` and keep `After=`.
+  * A failing importer pulls a failed setup in every time (its `RestartSec=10`, 8.4); after five runs the start limit refuses further setup runs. A setup that failed on a migration leaves it pending, so the importer's start lock fails too and the importer keeps retrying every 10 seconds without running its command (8.1, start lock). If V4b shows the coupling matters, drop its `Wants=` and keep `After=`.
 * **Never `systemctl stop` or `restart leg-setup.service` while web or mail run** (`Requires=` stops or restarts them with it). The one place it is stopped is 12.3 step 3, after web, mail and the importer were stopped: the next start (12.3 step 7) then runs it again. `systemctl start leg-setup.service` is a no-op while the unit is active; when it is inactive or failed it applies the pending migrations of the checked-out code without a backup (12.3).
 * **UNVERIFIED on a server:** the behaviour above (V4a, V4c); the hardening allows the migration and the SQLite file (`sudo journalctl -u leg-setup -n 40 --no-pager`).
 * A `System administrator: NONE EXISTS, but accounts exist ...` line (exit 0): **STOP and tell the owner**, section 9.
@@ -830,6 +832,7 @@ RuntimeDirectory=leg-platform
 StateDirectory=leg-platform
 LogsDirectory=leg-platform
 LogsDirectoryMode=0700
+ExecStartPre=/opt/leg-platform/venv/bin/python manage.py migrate --check --database=default
 ExecStart=/opt/leg-platform/venv/bin/gunicorn leg_platform.wsgi:application \
     --bind 127.0.0.1:8000 --workers 3 --timeout 30 --graceful-timeout 30 \
     --max-requests 2000 --max-requests-jitter 200 --worker-tmp-dir /run/leg-platform --no-control-socket
@@ -845,6 +848,14 @@ WantedBy=multi-user.target
 ```
 
 * No Gunicorn access log (it would log token URLs).
+* **Start lock (`ExecStartPre=`, 8.0; D-076):** the same line in web, mail, scheduled tasks and importer.
+  * It runs with the unit's `User=`, `EnvironmentFile=`, `WorkingDirectory=` and block H (`systemd.exec(5)`: the options define the execution environment of the processes a unit spawns). It needs only the database connection, no state folder (the mail unit has none). `migrate` runs Django's system checks for the default database first: an error-level check refuses the start, as it already fails the setup.
+  * Exit status: "Makes `migrate` exit with a non-zero status when unapplied migrations are detected" (django-admin `migrate --check`, Django 6.0 and 6.1 documentation). Installed source (Django 6.1.4, `django/core/management/commands/migrate.py`): `sys.exit(1)` when the plan is not empty, before anything is applied and without creating the `django_migrations` table. It prints nothing; `systemctl status` shows `ExecStartPre=... (code=exited, status=1/FAILURE)`. The pending ones: `sudo leg-manage web migrate --database=default --plan`. The project's `migrate` override only marks the process as directory writer (`addresses/management/commands/migrate.py`); test `addresses/tests/test_migrate_check.py`.
+  * It also fails while MariaDB is unreachable (before, Gunicorn started and answered with errors).
+  * Order: at boot and in 12.3 step 7 the setup runs first (`Before=`/`After=`), so the check runs after the migrations and passes. Restarts by `needrestart` (2.5) or by hand: the check passes and adds one Python start per service start (a few seconds, **UNVERIFIED** on the VPS; counted in `TimeoutStartSec=`).
+  * A failed check and `Restart=always`: `Restart=` also covers a failed `ExecStartPre=` (`systemd.service(5)`, `Restart=`). Web retries every 5 s, mail and importer every 10 s (`RestartSec=`). The default start limit (5 starts within 10 s, `DefaultStartLimitIntervalSec=`, `DefaultStartLimitBurst=`, `systemd-system.conf(5)`) is not reached at these intervals: they retry without end, one Python start per retry, no fast loop, state `activating (auto-restart)` (`systemctl is-active` prints `activating`, not in `systemctl --failed`; 12.4). They come up by themselves once MariaDB answers again; a pending migration needs 12.3 steps 3 to 8. The scheduled tasks (oneshot, no `Restart=`) end `failed` and stay in `systemctl --failed` until a timer run passes.
+  * Why the scheduled tasks carry it too: their cleanups and imports write to the default database, and the unit has no `Requires=` on the setup (8.3), so the lock is its only protection against new code on the old schema. Cost: one Python start every 15 minutes.
+  * **UNVERIFIED on a server:** all of the above (V4d).
 * `--no-control-socket`: Gunicorn 25.1 and newer open a control socket for `gunicornc` (show, add and kill workers, reload, shut down) in `$XDG_RUNTIME_DIR` or `$HOME/.gunicorn/` (Gunicorn 27.0.1, `gunicorn/config.py`, `ControlSocket`). systemd manages the service, so the interface is not needed; without the flag Gunicorn logs `Control server error: [Errno 30] Read-only file system: '/nonexistent'` (home of the service user under `ProtectSystem=strict`) and runs without it. An older Gunicorn refuses the unknown flag: 4.2 installs the newest release.
 * `LogsDirectory=leg-platform` with `LogsDirectoryMode=0700` creates `/var/log/leg-platform`. The portal writes `application.log` and `security.log` there (`LOG_DIRECTORY`, default outside local; D-099). Units 8.2 to 8.4 keep both lines, so several processes write one file.
 * `LOG_DIRECTORY=off` in `app.env`: journald only (`sudo journalctl -u leg-platform-web -u leg-platform-mail --since today`).
@@ -860,7 +871,7 @@ WantedBy=multi-user.target
 
 Registration, password reset and email change only queue mail. Without this service no email is sent (D-038, D-041).
 
-**Creating the units of 8.2 to 8.4:** copy the complete unit file of 8.1 (with `# <block H>` replaced by block H of 8.0). Keep the line order. Apply **exactly** the listed changes. Every other line stays as in 8.1, in particular `After=`, `User=`, `Group=`, `EnvironmentFile=`, `Environment=`, `WorkingDirectory=` and block H. Never drop or alter a hardening line (0.2 rule 8).
+**Creating the units of 8.2 to 8.4:** copy the complete unit file of 8.1 (with `# <block H>` replaced by block H of 8.0). Keep the line order. Apply **exactly** the listed changes. Every other line stays as in 8.1, in particular `After=`, `User=`, `Group=`, `EnvironmentFile=`, `Environment=`, `WorkingDirectory=`, `ExecStartPre=` (start lock, 8.1) and block H. Never drop or alter a hardening line (0.2 rule 8).
 
 `/etc/systemd/system/leg-platform-mail.service` differs from 8.1 in:
 
@@ -887,7 +898,7 @@ Outbound HTTPS to `login.microsoftonline.com` and `graph.microsoft.com` is neede
 * delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform`, `ExecReload=...`, `KillMode=mixed`, `TimeoutStopSec=40`, `Restart=always`, `RestartSec=5`
 * `StateDirectory=leg-platform` stays (the daily run writes the address directory file; at least 3 GiB free, 10.2)
 * `TimeoutStartSec=2h` (a longer run is stopped)
-* `ExecStart=/opt/leg-platform/venv/bin/python manage.py run_scheduled_tasks` (one line)
+* `ExecStart=/opt/leg-platform/venv/bin/python manage.py run_scheduled_tasks` (one line); `ExecStartPre=` stays (start lock, 8.1)
 * delete the whole `[Install]` section (the timer starts the unit)
 
 * **The daily address run** (`scheduled_address_import`) does nothing before the configured time of day (default 03:00, instance time zone; `schedule.import_run_time()`), once the day's check is done, or when nothing is due. It downloads the directory when the update flag is set (an address was found neither locally nor at swisstopo), when the published directory has no building numbers yet, or when the regular refresh is due (every 90 days; 24 hours while the directory is missing). At most one download per day; the administrator's button starts at once. `ADDRESS_IMPORT_AUTOMATIC=False` in `app.env` turns the run off.
@@ -927,16 +938,17 @@ Check with `systemd-analyze calendar '*:0/15'`.
 * `Type=simple` (instead of `Type=notify`)
 * delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform`, `ExecReload=...`, `KillMode=mixed`
 * `StateDirectory=leg-platform` stays (at least 3 GiB free there, as in 8.1 before D-133). Outbound HTTPS to `data.geo.admin.ch` (address directory, PV plants), `qgisserver-extern.bkw.ch` (map tiles of the transformer scan) and `api3.geo.admin.ch` (municipality boundaries of the transformer scan, D-118)
-* `ExecStart=/opt/leg-platform/venv/bin/python manage.py process_import_queue --loop` (one line)
+* `ExecStart=/opt/leg-platform/venv/bin/python manage.py process_import_queue --loop` (one line); `ExecStartPre=` stays (start lock, 8.1)
 * `TimeoutStopSec=60` (instead of deleting it: time to record an interrupted job)
 * `Restart=always`, `RestartSec=10` (instead of `RestartSec=5`)
 * `User=`, `Group=`, `EnvironmentFile=` and block H stay as in 8.1, in particular `ProtectSystem`, `PrivateTmp=yes` (the address SQLite import needs it: without it the import fails with "disk I/O error") and the writable `StateDirectory`
 * `[Install]` stays as in 8.1
 
-After creating the files, both commands must print nothing:
+After creating the files, the three commands must print nothing:
 
 ```bash
 sudo grep -L '^SystemCallErrorNumber=EPERM' /etc/systemd/system/leg-platform-*.service /etc/systemd/system/leg-setup.service
+sudo grep -L '^ExecStartPre=/opt/leg-platform/venv/bin/python manage.py migrate --check --database=default$' /etc/systemd/system/leg-platform-*.service
 sudo grep -l 'block H' /etc/systemd/system/leg-*.service
 ```
 
@@ -1104,7 +1116,7 @@ sudo ls -l /var/lib/leg-platform/
 
 **Repair: `no such table: addresses_directory`** (the import or the page fails). The file exists but has no tables: the setup unit never ran (missing, or the units differ from 8.0 to 8.3). Any process that opens the directory may create an empty file (`INSTALLATION.md`, "Address Directory"). There is no separate importer migration step and no manual `migrate addresses` on a server.
 
-1. Compare the units with 8.0 to 8.3 (`systemctl cat <unit>`; do not dump files with inline credentials). Create `leg-setup.service` as in 8.0 with the **same** `User=`, `Group=`, `EnvironmentFile=` and `WorkingDirectory=` as the web unit. Add `StateDirectory=leg-platform` to the web unit and to the scheduled-tasks unit (and the import worker). **Remove** any hand-added `ReadWritePaths=` for `/var/lib/leg-platform`. Web and mail name the setup unit with `Requires=` and `After=` (8.1, 8.2).
+1. Compare the units with 8.0 to 8.3 (`systemctl cat <unit>`; do not dump files with inline credentials). Create `leg-setup.service` as in 8.0 with the **same** `User=`, `Group=`, `EnvironmentFile=` and `WorkingDirectory=` as the web unit. Add `StateDirectory=leg-platform` to the web unit and to the scheduled-tasks unit (and the import worker). **Remove** any hand-added `ReadWritePaths=` for `/var/lib/leg-platform`. Web and mail name the setup unit with `Requires=` and `After=` (8.1, 8.2). Web, mail, scheduled tasks and importer carry the start lock `ExecStartPre=` (8.1; the check after 8.4).
 2. `sudo systemctl daemon-reload`, `sudo systemctl enable leg-setup.service`. Check `ls -ld /var/lib/leg-platform /var/lib/leg-platform/*`: directory and file must belong to the service user and group. If the file is owned by someone else (for example a hand-run `migrate` as root) or holds no tables and no import ran, treat it as rebuildable: stop the web service when no import runs (state not `running`), delete the file and its `-wal`/`-shm` as in the recovery above.
 3. If `systemctl is-active leg-setup.service` prints `active`, stop web, mail and the import worker (when no import runs) and then `sudo systemctl stop leg-setup.service` (8.0: an active setup unit does not run again on start). `sudo systemctl start leg-setup.service`, then `sudo journalctl -u leg-setup -n 20 --no-pager` must show `Address directory: file prepared, N migration(s) applied.` (or `file ready`), no `NOT set up`. Start web, mail and the import worker again and run V3 and V3a.
 4. Setup has queued the import; the import worker (8.4) or the next scheduled-task tick (8.3) processes it. If no consumer runs it remains queued. Do not reset the MariaDB job/account database to repair the catalogue.
@@ -1160,6 +1172,7 @@ Run after sections 2 to 10 and after every update. Report command and observed r
 | V4a | (**once**, first deployment) `sudo systemctl restart leg-platform-web`; `systemctl show -p InvocationID,ActiveState,SubState leg-setup.service` before and after; `sudo journalctl -u leg-setup --since "-2min" --no-pager` | same setup invocation before and after, `active`/`exited`, no new setup lines (8.0, `RemainAfterExit=yes`); mail and importer not restarted by it |
 | V4b | (**once, stage only**, maintenance window; M-7, N-1) stop web, mail and importer, then `sudo systemctl stop leg-setup.service` (8.0); stop MariaDB, start web, start MariaDB after 2 minutes; repeat with the importer started too and MariaDB stopped 7 minutes; afterwards start mail and importer | `leg-setup` retries and web becomes `active`; record whether the importer's restarts cause `Result=start-limit-hit` of `leg-setup` (then `sudo systemctl reset-failed leg-setup.service`, start the services, review the importer's `Wants=`, 8.0) |
 | V4c | (**stage**, after every change of the setup unit; needrestart case of 8.0) Precondition: `systemctl is-active leg-setup` prints `active`; record `systemctl show -p InvocationID leg-setup.service` before the loop; no import `running` (a restart of the importer requeues it, D-133). Then `for i in 1 2 3 4 5 6 7; do sudo systemctl restart leg-platform-web; sleep 3; done; sudo systemctl restart leg-platform-mail leg-platform-imports`; then `systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports leg-setup`; `systemctl show -p Result,InvocationID,StartLimitBurst,StartLimitIntervalUSec leg-setup.service`; `sudo journalctl -u leg-setup --since "-5min" --no-pager` | four times `active`; setup `Result=success`, InvocationID unchanged, `StartLimitBurst=5`, `StartLimitIntervalUSec=15min`; no setup lines and no `start-limit-hit` in the last 5 minutes |
+| V4d | (**once, stage only**, maintenance window of an update whose diff contains a migration of the default database; 8.1 start lock) In 12.3 step 3 stop web, mail, importer and timer but **not yet** `leg-setup` (it stays `active`); do step 4 and step 5. Then `sudo systemctl start leg-platform-tasks.service`; `systemctl show -p Result leg-platform-tasks.service`; `systemctl --failed`; `sudo systemctl start --no-block leg-platform-web`; after 20 s `systemctl is-active leg-platform-web`; `systemctl show -p NRestarts,Result leg-platform-web`; `sudo leg-manage web migrate --database=default --plan`. Afterwards `sudo systemctl stop leg-platform-web`, `sudo systemctl reset-failed leg-platform-tasks.service leg-platform-web.service`, then the rest of step 3 (`sudo systemctl stop leg-setup.service`) and steps 6 to 8 | tasks `Result=exit-code`, listed in `systemctl --failed`; web `activating`, `NRestarts` growing by about one per 5 s, no Gunicorn line in its journal; `leg-setup` InvocationID unchanged (no setup run); the plan still lists the new migrations (nothing applied); after step 7 every service `active` |
 | V5 | `sudo ss -ltnp` | 22, 80, 443 on all addresses; `127.0.0.1:3306` and `127.0.0.1:8000` only; nothing else except system services |
 | V6 | `sudo stat -c '%a %U:%G %n' /etc/leg-platform/*.env`; `ls /etc/leg-platform/` | `600 root:root`; only `app.env` (D-075) |
 | V7 | `sudo mariadb -e "SELECT @@local_infile, @@bind_address"` | `0` and `127.0.0.1` (3.3; also after MariaDB updates) |
@@ -1363,11 +1376,12 @@ Use the paths, profiles and unit names of the instance record (0.6). Do the step
 
    * Expected: `Result=success`, `ExecMainStatus=0`, `Database migrations: N applied.` (or `none pending.`), `System administrator: exists; no account was created.`, `Address directory: file ready ...`; `migrate --check` exits 0; `No planned migration operations.`.
    * **STOP** if the unit failed (never `--fake`, `flush` or manual table changes). Only *start* (never restart) `leg-setup.service` (8.0).
+   * `migrate --check` is the start lock of step 8 (8.1): while it fails, web, mail, importer and tasks refuse to start.
    * No new setup lines in the journal and `migrate --check` fails: the unit was still active (step 3 missed). With web, mail and importer still stopped run `sudo systemctl stop leg-setup.service`, then repeat this step.
    * Collect and publish static files as in 6.2.
    * A prebuilt address directory file is installed now, before step 8 (10.3).
    * During an update do not run the bootstrap administrator command, change the administrator variables or force a full address import.
-8. **Restart all changed processes** (web, mail, importer, cleanup timer, as recorded; `leg-setup.service` is active after step 7, so these starts do not run it again). Check active state, timer next run, failures and the sanitised journal. Keep maintenance enabled until the basic application, database and static-file checks pass, then reopen traffic.
+8. **Restart all changed processes** (web, mail, importer, cleanup timer, as recorded; `leg-setup.service` is active after step 7, so these starts do not run it again). Check active state, timer next run, failures and the sanitised journal. A service that stays `activating` with a failed `ExecStartPre=` (start lock, 8.1): step 7 is incomplete; stop it and repeat step 7. Keep maintenance enabled until the basic application, database and static-file checks pass, then reopen traffic.
 9. **Verify:** section 11 against the target (trusted HTTPS without `-k`) with test accounts. Never send to arbitrary real users. Report a missing test; never assume it passed. Fault-injection or load probes (V41, V43) need the maintenance window and must not expose users or real security links. Confirm the checkout still resolves to `<NEW_COMMIT_SHA>`.
 10. **Persist the hand-over:** update the instance record and the 13.1 report. For stage record the tested SHA; owner acceptance is recorded separately before the SHA can be selected for production. Never mark an incomplete release as accepted.
 
@@ -1396,7 +1410,7 @@ No monitoring system is decided. Minimum routine, daily or at every visit:
 
 ```bash
 systemctl --failed
-systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports   # all active; a dependency failure leaves them inactive, not failed
+systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports   # all active; a dependency failure leaves them inactive, a failing start lock activating (8.1); neither shows as failed
 sudo journalctl -u leg-setup --no-pager | grep -c 'NONE EXISTS'   # must print 0 (M-2, N-6)
 sudo journalctl -p warning --since '24 hours ago' --no-pager | tail -n 50
 sudo journalctl -u leg-platform-web --since '24 hours ago' | grep -i 'customer numbers have been issued'
@@ -1409,6 +1423,7 @@ sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRe
 
 * **Timers and backups:** `list-timers` shows `leg-platform-tasks.timer`, `leg-backup.timer`, `leg-housekeeping-backup.timer` and `leg-housekeeping-cleanup.timer`, each with a next run (a missing or disabled timer runs nothing and reports nothing). The newest `leg_platform-*.sql.gz` is at most about a day old; otherwise check `systemctl status leg-backup.timer leg-backup.service` and tell the owner.
 * **Customer number warning:** from 90 % of the six-digit numbers issued, each issue logs "N of 1000000 customer numbers have been issued". The owner decides how it becomes an alarm.
+* **Start lock (8.1):** web, mail or importer `activating` with a failed `ExecStartPre=` in `systemctl status`, or `leg-platform-tasks.service` failed in its `ExecStartPre=`: either MariaDB does not answer (they start by themselves when it does) or a migration of the default database is pending because the code changed outside 12.3. Then `sudo leg-manage web migrate --database=default --plan` lists them; tell the owner and follow 12.3 from step 3 (backup first). Never stop or restart the setup while web or mail run or retry (8.0).
 * **Setup unit (alert on both):** `leg-setup.service` not `failed` (start limit or refused migration) **and** no `NONE EXISTS` in its journal (**STOP**, tell the owner, section 9).
 * **Importer:** state `running` for more than an hour, or `failed` (the page names the reason): tell the owner. "Interrupted" with the reason "stopped responding or was restarted" = the import worker was killed during the import: request it again; a job stored as "stopped" waits in the queue and runs by itself when the worker runs (8.4). A failure with a fixed reason is one ERROR line with that sentence and no traceback; a traceback in the journal is an unexpected failure (stored as "failed unexpectedly"): report it to the owner.
 * **Mail:** `MailJob` count near 0 (V52). `leg-platform-tasks.service` not in `systemctl --failed`.
