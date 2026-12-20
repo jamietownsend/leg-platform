@@ -173,6 +173,12 @@ class DesignRefinementTests(SimpleTestCase):
     CSS = (STATIC / "css" / "portal.css").read_text(encoding="utf-8")
     SCRIPT = (STATIC / "js" / "corner-controls.js").read_text(encoding="utf-8")
 
+    def test_the_house_number_column_is_as_wide_as_the_postal_code_column(self):
+        # 96 px was narrower than "House number" and "Numero civico": the label wrapped and pushed
+        # the input below the street input (DESIGN.md section 6, registration).
+        self.assertIn(".field-pair-street { grid-template-columns: minmax(0, 1fr) 128px; }", self.CSS)
+        self.assertIn(".field-pair-locality { grid-template-columns: 128px minmax(0, 1fr); }", self.CSS)
+
     def test_the_language_menu_is_a_form_and_the_script_keeps_no_language(self):
         # The language is chosen on the server: a POST form with one submit button per language.
         # The script only opens the menu; it neither stores nor translates anything.

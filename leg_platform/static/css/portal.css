@@ -702,7 +702,7 @@ input.account-name-input:focus {
   min-width: 0;
 }
 
-.field-pair-street { grid-template-columns: minmax(0, 1fr) 96px; }
+.field-pair-street { grid-template-columns: minmax(0, 1fr) 128px; }
 .field-pair-locality { grid-template-columns: 128px minmax(0, 1fr); }
 
 /* An error field: a 2 px border in the error colour (the error text says what is wrong). */
