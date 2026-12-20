@@ -717,7 +717,7 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 
 ## 8. systemd units and timers
 
-All units share one hardening (block H, 8.0). **UNVERIFIED:** the syscall filter and namespace options work with the installed Python. After the first start inspect the journal without exposing secrets. If a protection blocks a required operation, stop for a reviewed correction (0.2 rule 8). Setup check on stage: `systemd-analyze security <unit>` for every application unit and the three block-R units (12.2, 12.5), ratings into the hand-over (13.1).
+All application units share one hardening (block H, 8.0); the three root units of 12.2 and 12.5 share block R (12.2). **UNVERIFIED:** the syscall filter and namespace options work with the installed Python. After the first start inspect the journal without exposing secrets. If a protection blocks a required operation, stop for a reviewed correction (0.2 rule 8). Setup check on stage: `systemd-analyze security <unit>` for every application unit and the three block-R units (12.2, 12.5), ratings into the hand-over (13.1); a block-R unit is expected at 0.5 to 1.5 (12.2, **UNVERIFIED** prediction).
 
 ### 8.0 Setup unit (migrations, first administrator, address directory file; D-076)
 
@@ -1258,7 +1258,58 @@ find "$dir" -name 'leg_platform-*.sql.gz' -mtime +14 -delete
 ```
 
 * Local retention 14 days is a proposal. Off-server copy, encryption and protocol per O-13 (Swiss Backup on a VPS Lite **UNVERIFIED**).
-* Install `leg-backup.timer` (`OnCalendar=*-*-* 02:30`, `Persistent=true`) with a `Type=oneshot` root service. **Block R** (this unit and the two root units of 12.5): `ProtectSystem=strict`, `ReadWritePaths=/var/backups/leg-platform`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`.
+* Install `leg-backup.timer` (`OnCalendar=*-*-* 02:30`, `Persistent=true`) with a `Type=oneshot` root service (`ExecStart=/usr/local/sbin/leg-backup`, no `User=`) whose `[Service]` section ends with **block R** below.
+
+**Block R** (D-119, amendment of 2026-12-20): the same 34 lines in `leg-backup.service` and in the two root units of 12.5. Other text shows "block R": insert these lines.
+
+```ini
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/leg-platform
+InaccessiblePaths=-/etc/leg-platform -/opt/leg-platform -/var/lib/leg-platform -/var/log/leg-platform
+InaccessiblePaths=-/etc/letsencrypt -/etc/ssh -/etc/shadow -/etc/gshadow
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateMounts=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+```
+
+* **What the scripts need, and nothing else:** read the scripts and the MariaDB client, connect to MariaDB's Unix socket `/run/mysqld/mysqld.sock` as uid 0 (root's socket authentication), write `/var/backups/leg-platform` (root, 0700) and, for the housekeeping dump, `/var/lib/leg-platform-backup` (its `StateDirectory=`). Every file they touch belongs to root.
+* **Root without capabilities.** `User=` stays unset: socket authentication maps the peer's uid 0 to the database user `root`. `CapabilityBoundingSet=` (empty) and `AmbientCapabilities=` (empty) leave uid 0 without any capability. The owner's permission bits are enough for root-owned files and folders, so `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH` and `CAP_FOWNER` are not needed. The socket folder is `0755 mysql:root` (MariaDB `support-files/tmpfiles.conf.in`); the socket's own mode (world-writable expected) is checked on the host before the first start (`stat -c '%a %U:%G %n' /run/mysqld /run/mysqld/mysqld.sock`).
+* **Root can still read every root-owned file it can see** (owner bits). Hence `InaccessiblePaths=` hides the application's code, environment file (secrets), state and log folders and the host's TLS keys, SSH host keys and password hashes; none of the scripts reads them. The `-` prefix ignores a path that does not exist on a host.
+* **Network.** `PrivateNetwork=yes` gives the unit its own network namespace without IP; Unix sockets bound in the file system stay reachable (only the abstract socket namespace is cut off), so the MariaDB socket works. `RestrictAddressFamilies=AF_UNIX` and `IPAddressDeny=any` (eBPF, IPv4 and IPv6) close IP twice more.
+* **Differences from block H (8.0).** Same lines where they fit. Added because the unit runs as root or needs no IP: `PrivateNetwork=`, `IPAddressDeny=`, `RestrictAddressFamilies=AF_UNIX` only, `InaccessiblePaths=`, `ProtectProc=`/`ProcSubset=`, `PrivateMounts=`, `DevicePolicy=closed`, `KeyringMode=private`, `SystemCallFilter=~@privileged @resources`. `MemoryDenyWriteExecute=yes` fits bash, gzip and the MariaDB client (no code generated at run time) but stays out of block H (Python). `ProtectProc=invisible` hides processes of other users only; the root processes of the host stay visible to a root unit.
+* **Syscall filter.** `@system-service` with `~@privileged @resources` merged (the allow list comes first, so the second line removes from it). `@privileged` holds `@chown`, `setuid` and friends; the scripts call none of them (`mv` renames within one folder; gzip writes to a pipe). `getrlimit`/`prlimit64` stay allowed (`@default`). A blocked call returns `EPERM` instead of killing the process, so a failure usually shows as an error in the journal. The statements on `mv` and gzip describe GNU coreutils and GNU gzip; the stage test is the authority.
+* **Target form and test on an existing server.** In the runbook the lines stand inline in the three units, as above. On a server that already has the units, test them first in the file `/etc/systemd/system/<unit>.service.d/hardening.conf` (`[Service]` plus block R), then `systemctl daemon-reload`, run the unit and check it. Rollback: delete only that file (never the `.service.d` folder: other overrides such as `override.conf` may live there), then `systemctl daemon-reload` and `systemctl cat <unit>` (shows no `hardening.conf`). After a passed test move the lines inline and delete the file.
+* **Expected `systemd-analyze security` rating:** before this amendment 8.7 EXPOSED (stage, 2026-12-20). With block R **0.7 SAFE** for all three units (stage, Ubuntu 26.04.1, systemd 259.9, MariaDB 12.3.4, 2026-12-20; predicted 0.5 to 1.5 from the weights in `systemd`'s `analyze-security.c`); the remaining exposure is uid 0 (`User=`), no `PrivateUsers=`, no `RootDirectory=` and the allowed `AF_UNIX`. Record the value of each server in the hand-over (13.1). A rating above 2.0 means a line did not apply: compare with `systemd-analyze security --no-pager <unit>`.
+* **Verified on stage (2026-12-20):** with every line of this block (as a drop-in) all three units ended `success`: both dumps were written and passed `gzip -t`, the status file was written (`"ok":true`, `-rw-r--r-- root`, folder `drwxr-xr-x root`), the cleanup deleted a dummy housekeeping dump and its `.tmp`, and `leg-backup` deleted a dummy daily dump older than 14 days. An older systemd may not know some of these settings (it logs and ignores them; the version per setting is **UNVERIFIED**; the project minimum 244 is itself **UNVERIFIED**, 8.0). A line that breaks a script is removed only through a reviewed correction (0.2 rule 8).
+* Sources (checked 2026-12-20, systemd 263 pages): `systemd.exec(5)` https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html (`CapabilityBoundingSet=`, `PrivateNetwork=`, `PrivateDevices=`, `ProtectProc=`, `ProcSubset=`, `InaccessiblePaths=`, `StateDirectoryMode=`, `KeyringMode=`, `SystemCallFilter=`, `SystemCallErrorNumber=`, `RestrictAddressFamilies=`, `MemoryDenyWriteExecute=`, `ProtectClock=`, `ProtectKernelLogs=`, `UMask=`); `systemd.resource-control(5)` https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html (`IPAddressDeny=`, `DevicePolicy=`); `systemd-analyze(1)` https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html (`security`, `verify`); syscall groups https://github.com/systemd/systemd/blob/main/src/shared/seccomp-util.c; assessment weights https://github.com/systemd/systemd/blob/main/src/analyze/analyze-security.c; socket path and folder mode https://github.com/MariaDB/server/blob/main/cmake/install_layout.cmake (`INSTALL_UNIX_ADDRDIR_DEB`) and https://github.com/MariaDB/server/blob/main/support-files/tmpfiles.conf.in.
+
 * Restore test before go-live, then at the owner's interval (proves the dump, not the application), in a root shell (`sudo -i`):
 
 ```bash
@@ -1350,10 +1401,13 @@ sudo journalctl -u leg-setup --no-pager | grep -c 'NONE EXISTS'   # must print 0
 sudo journalctl -p warning --since '24 hours ago' --no-pager | tail -n 50
 sudo journalctl -u leg-platform-web --since '24 hours ago' | grep -i 'customer numbers have been issued'
 df -h / ; free -m
+systemctl list-timers 'leg-*'   # every timer listed with a next run
+sudo ls -t /var/backups/leg-platform | head -3   # newest leg_platform-* at most about a day old
 sudo certbot certificates
 sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRequest as R; print(list(R.objects.values_list('state','finished_at')))"
 ```
 
+* **Timers and backups:** `list-timers` shows `leg-platform-tasks.timer`, `leg-backup.timer`, `leg-housekeeping-backup.timer` and `leg-housekeeping-cleanup.timer`, each with a next run (a missing or disabled timer runs nothing and reports nothing). The newest `leg_platform-*.sql.gz` is at most about a day old; otherwise check `systemctl status leg-backup.timer leg-backup.service` and tell the owner.
 * **Customer number warning:** from 90 % of the six-digit numbers issued, each issue logs "N of 1000000 customer numbers have been issued". The owner decides how it becomes an alarm.
 * **Setup unit (alert on both):** `leg-setup.service` not `failed` (start limit or refused migration) **and** no `NONE EXISTS` in its journal (**STOP**, tell the owner, section 9).
 * **Importer:** state `running` for more than an hour, or `failed` (the page names the reason): tell the owner. "Interrupted" with the reason "stopped responding or was restarted" = the import worker was killed during the import: request it again; a job stored as "stopped" waits in the queue and runs by itself when the worker runs (8.4).
@@ -1366,7 +1420,7 @@ sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRe
 
 The application runs the housekeeping (`addresses/housekeeping.py`): weekly from `run_scheduled_tasks` (Sunday from 04:30 instance time, once per ISO week) and by the button "Housekeeping" in the administration (right `addresses.run_housekeeping`). It never creates, deletes or changes a dump. The steps of the root units below are not run by the application. The daily dump (12.2) and its retention are not touched.
 
-* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (root, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block R of 12.2 plus `StateDirectory=leg-platform-backup`), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
+* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (root, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block R of 12.2 plus `StateDirectory=leg-platform-backup`; its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; **UNVERIFIED** on stage until the owner test), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
 
 ```bash
 #!/bin/bash
@@ -1395,7 +1449,7 @@ else
 fi
 ```
 
-* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (root, mode 0750), run by `leg-housekeeping-cleanup.service` (Type=oneshot, block R), started by `leg-housekeeping-cleanup.timer` with `OnCalendar=Sun *-*-* 05:30:00`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
+* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (root, mode 0750), run by `leg-housekeeping-cleanup.service` (Type=oneshot, block R of 12.2), started by `leg-housekeeping-cleanup.timer` with `OnCalendar=Sun *-*-* 05:30:00`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
 
 ```bash
 #!/bin/bash
@@ -1418,7 +1472,7 @@ if [ "$open" != "0" ]; then keep=2; fi
 * **Retention of the housekeeping dumps.** The cleanup removes `housekeeping-*.sql.gz.tmp` leftovers in every case. With no open error it keeps the newest dump only. While an error is open it keeps the newest two, so the dump of a failed run stays for a manual restore. The daily dump (12.2) is not touched.
 * **Restore (owner decision open).** No restore button or code exists. A restore is a manual root procedure: 12.2 (restore into a scratch database first, then the owner's decision on the live database).
 * **Status file.** `/var/lib/leg-platform-backup` (root, 0755, created by systemd) holds `housekeeping-backup.json` (0644, root); never in the state folder of the service user. The application only reads it. A file that is missing, unreadable, reports a failure or is older than two hours skips the optimisation of the application tables; the reason is shown on the page.
-* **Owner steps on the server (open, not verified).** (1) Create the two scripts, mode 0750, owner root. (2) Create the four units and enable the timers: `systemctl enable --now leg-housekeeping-backup.timer leg-housekeeping-cleanup.timer`. (3) Run `systemctl start leg-housekeeping-backup.service`, then check `/var/lib/leg-platform-backup/housekeeping-backup.json`, `gzip -t` the new dump and, after the first cleanup run, its journal. (4) Keep `run_scheduled_tasks` on its 15-minute schedule. (5) Keep free disk space in the folder of the address directory at least twice its size (file plus `-wal`) plus 1 GiB; `VACUUM` needs the temporary copy there.
+* **Owner steps on the server (verified on stage 2026-12-20).** (1) Create the two scripts, mode 0750, owner root. (2) Create the four units and enable the timers: `systemctl enable --now leg-housekeeping-backup.timer leg-housekeeping-cleanup.timer`. (3) Run `systemctl start leg-housekeeping-backup.service`, then check `/var/lib/leg-platform-backup/housekeeping-backup.json` (`ls -ld` of its folder: `drwxr-xr-x root root`), `gzip -t` the new dump and, after the first cleanup run, its journal; `systemd-analyze security --no-pager` of the three block-R units (12.2) shows about 0.7 (stage 2026-12-20; record the real value). Install 12.2 and 12.5 before the first Sunday housekeeping: a run without the status file opens the error `backup_missing` (seen on stage, 2026-12-20), and the weekly run stays blocked until it is acknowledged ("Fehler quittieren" on the page "Datenbankwartung") or a manual run succeeds. (4) Keep `run_scheduled_tasks` on its 15-minute schedule. (5) Keep free disk space in the folder of the address directory at least twice its size (file plus `-wal`) plus 1 GiB; `VACUUM` needs the temporary copy there.
 * **Lock time.** `OPTIMIZE TABLE` locks each table while it runs. The default time is Sunday 04:30; the daily address import (03:00) must have finished by then.
 
 ## 13. Hand-over report, known open points and findings
