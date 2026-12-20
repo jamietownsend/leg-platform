@@ -29,7 +29,7 @@ Profile addresses never leave the application; suggestions query only a local co
 * Own SQLite file (D-075), **not part of any backup**. Optional `ADDRESS_DIRECTORY_FILE`: absolute path outside the repository, no control characters.
 * Default outside `APP_ENV=local`: `/var/lib/leg-platform/address-directory.sqlite3` (`StateDirectory=leg-platform` in the systemd units). With `APP_ENV=local`: `~/.leg-platform-dev/address-directory.sqlite3`.
 * A missing file is created with mode 0600 (folder 0700). Processes open it read-only unless they are writers (worker, `import_address_directory`, `seed_local_address_directory`, `setup_instance`, `migrate`; never the web processes). Web and worker run on the same host with the same settings. No network file system.
-* `python manage.py setup_instance` (below) creates the file and tables. Local development only: `python manage.py migrate addresses --database=addresses` (`migrate` alone never creates them). On a server never run it by hand (D-076): start `leg-setup.service`; a hand-run as `root` would create a root-owned 0600 file the service cannot open (`docs/DEPLOYMENT.md`, 10.2, "Repair").
+* `python manage.py setup_instance` (below) creates the file and tables. Local development only: `python manage.py migrate addresses --database=addresses` (`migrate` alone never creates them). On a server never run it by hand (D-076): run `leg-setup.service` (`docs/DEPLOYMENT.md`, 10.2: it must be stopped before a start runs it again); a hand-run as `root` would create a root-owned 0600 file the service cannot open (`docs/DEPLOYMENT.md`, 10.2, "Repair").
 * **Schema changes (D-075, D-076):** public catalogue rows are disposable. `setup_instance` creates a missing file or rebuilds a file whose schema differs from the models, then queues the official import in MariaDB. It never downloads during setup and never deletes application data. A current clean schema is not requeued. Normal CSV refresh is generation-based and atomic; it never deletes the file.
 * **In-place migrations** (`Migration.in_place = True`: `addresses.0020`, `0021`; D-111). They add the tables `AddressPlace` and `AddressStreet` and the index `addr_house` (the file is about 1.7 GB for 3.3 million addresses). `setup_instance` applies them to the existing file (`leg_platform/addresses/setup.py`): no re-download, no import.
   * Needs free disk of about 35 % of the file size twice (new tables and indexes, WAL) plus 256 MB. Otherwise the migration is skipped with a message, setup goes on, and the lookups answer "unavailable" until setup is run again.
@@ -188,7 +188,7 @@ The scheduler is decided with the hosting (D-008, D-037, D-038, D-041).
 
 ### Setup of the instance and initial system administrator
 
-D-005, D-041, D-076. `python manage.py setup_instance` is idempotent and runs on every start of the services (on a server via `leg-setup.service`, `docs/DEPLOYMENT.md`, section 8.0; locally by hand, `docs/STARTUP.md`). It:
+D-005, D-041, D-076. `python manage.py setup_instance` is idempotent and runs before the services start (on a server via `leg-setup.service` once per boot and in every update, `docs/DEPLOYMENT.md`, sections 8.0 and 12.3; locally by hand, `docs/STARTUP.md`). It:
 
 1. applies pending migrations (`migrate --noinput`);
 2. only while the account table is completely empty and `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` is set, creates the initial system administrator with `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD`;
