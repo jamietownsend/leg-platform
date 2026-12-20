@@ -212,10 +212,12 @@ class AddressStreet(models.Model):
 PLACE_SAMPLE = 60
 
 
-def fill_place_centres(generation, *, using=None):
-    """Set the centre of every place of ``generation`` from the coordinates of up to PLACE_SAMPLE of its addresses."""
+def fill_place_centres(generation, *, using=None, on_place=None):
+    """Set the centre of every place of ``generation`` from the coordinates of up to PLACE_SAMPLE of its addresses.
+
+    ``on_place(done, total)`` (the import's progress, D-132 amendment 2026-12-19) is called after every place."""
     places = list(AddressPlace.objects.using(using).filter(generation=generation))
-    for place in places:
+    for done, place in enumerate(places, start=1):
         points = [
             (float(e), float(n))
             for e, n in Address.objects.using(using)
@@ -226,6 +228,8 @@ def fill_place_centres(generation, *, using=None):
         if points:
             place.easting = sum(e for e, _ in points) / len(points)
             place.northing = sum(n for _, n in points) / len(points)
+        if on_place is not None:
+            on_place(done, len(places))
     AddressPlace.objects.using(using).bulk_update(places, ["easting", "northing"], batch_size=500)
 
 
@@ -300,7 +304,8 @@ class ImportRequest(models.Model):
     progress_at = models.DateTimeField(null=True, editable=False)
     # Consecutive runs of the address directory that found the file unchanged (D-122).
     unchanged_runs = models.PositiveIntegerField(default=0, editable=False)
-    # The rows of the CSV of the running job (None: unknown) and the building counts per municipality (D-122).
+    # The rows of the CSV of the running job (None: unknown) and ``progress.Progress.units``: the building counts per
+    # municipality (D-122), the start of the phase and the measure of the phase (D-132 amendment 2026-12-19).
     rows_total = models.PositiveIntegerField(null=True, editable=False)
     progress_units = models.JSONField(null=True, editable=False)
     # The safe, fixed text of the last failure (``importer.ImportFailure``); never upstream data.

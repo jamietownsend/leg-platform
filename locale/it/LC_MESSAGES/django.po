@@ -9318,11 +9318,81 @@ msgid ""
 "the time only."
 msgstr "Importazioni e scansioni non riuscite. Un errore resta aperto fino a un'esecuzione riuscita successiva della stessa fonte. Il registro contiene solo fonte, fase, un motivo fisso e l'ora."
 
-msgid "Last progress %(minutes)s minutes ago."
-msgstr "Ultimo avanzamento %(minutes)s minuti fa."
-
 msgid "No movement for %(minutes)s minutes."
 msgstr "Nessun movimento da %(minutes)s minuti."
+
+msgid "Checking the downloaded file"
+msgstr "Verifica del file scaricato"
+
+msgid "Deleting the data of an interrupted run"
+msgstr "Eliminazione dei dati di un’esecuzione interrotta"
+
+msgid "Completing the lookup tables"
+msgstr "Completamento delle tabelle di ricerca"
+
+msgid "Deleting the previous data"
+msgstr "Eliminazione dei dati precedenti"
+
+msgid "Reading the map tiles"
+msgstr "Lettura dei riquadri della mappa"
+
+msgid "Matching the buildings to the stations"
+msgstr "Assegnazione degli edifici alle cabine"
+
+msgid "Importing the plants"
+msgstr "Importazione degli impianti"
+
+msgid "Publishing the new plant register"
+msgstr "Pubblicazione del nuovo registro degli impianti"
+
+msgid "Saving the transformer stations"
+msgstr "Salvataggio delle cabine di trasformazione"
+
+msgid "%(done)s of %(total)s rows read"
+msgstr "%(done)s di %(total)s righe lette"
+
+msgid "%(done)s rows read"
+msgstr "%(done)s righe lette"
+
+msgid "%(done)s of %(total)s rows deleted"
+msgstr "%(done)s di %(total)s righe eliminate"
+
+msgid "%(done)s rows deleted"
+msgstr "%(done)s righe eliminate"
+
+msgid "%(done)s of %(total)s places"
+msgstr "%(done)s di %(total)s località"
+
+msgid "%(done)s places"
+msgstr "%(done)s località"
+
+msgid "%(done)s of %(total)s buildings"
+msgstr "%(done)s di %(total)s edifici"
+
+msgid "%(done)s of %(total)s MB"
+msgstr "%(done)s di %(total)s MB"
+
+msgid "%(done)s MB"
+msgstr "%(done)s MB"
+
+msgid "Less than a minute left in this step."
+msgstr "Meno di un minuto rimanente per questa fase."
+
+msgid "About %(minutes)s minute left in this step."
+msgid_plural "About %(minutes)s minutes left in this step."
+msgstr[0] "Circa %(minutes)s minuto rimanente per questa fase."
+msgstr[1] "Circa %(minutes)s minuti rimanenti per questa fase."
+
+msgid "This step has been running for %(minutes)s minute."
+msgid_plural "This step has been running for %(minutes)s minutes."
+msgstr[0] "Questa fase è in corso da %(minutes)s minuto."
+msgstr[1] "Questa fase è in corso da %(minutes)s minuti."
+
+msgid "This step has been running for %(minutes)s minutes. If it does not end, check the import service."
+msgstr "Questa fase è in corso da %(minutes)s minuti. Se non termina, verificate il servizio di importazione."
+
+msgid "Progress of the current step"
+msgstr "Avanzamento della fase in corso"
 
 msgid "Statistic"
 msgstr "Statistica"
@@ -9509,21 +9579,6 @@ msgstr "L'elenco degli indirizzi non è cambiato da molto tempo."
 
 msgid "The downloaded file is unchanged since the last run."
 msgstr "Il file scaricato è invariato dall'ultima esecuzione."
-
-msgid "%(done)s of %(total)s rows"
-msgstr "%(done)s di %(total)s righe"
-
-msgid "%(done)s rows"
-msgstr "%(done)s righe"
-
-msgid "%(municipality)s: %(done)s of %(total)s buildings"
-msgstr "%(municipality)s: %(done)s di %(total)s edifici"
-
-msgid "%(municipality)s: %(done)s buildings"
-msgstr "%(municipality)s: %(done)s edifici"
-
-msgid "All municipalities: %(done)s of %(total)s buildings"
-msgstr "Tutti i comuni: %(done)s di %(total)s edifici"
 
 msgid "General"
 msgstr "Generale"

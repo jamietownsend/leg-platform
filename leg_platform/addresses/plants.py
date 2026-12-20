@@ -31,6 +31,7 @@ from django.utils import timezone
 from .importer import (
     PLANT_URL,
     PRUNE_BATCH_SIZE,
+    READ_REPORT_ROWS,
     ImportFailure,
     _chunks,
     _directory_folder,
@@ -172,7 +173,7 @@ def _check_members(members):
         raise ImportFailure(SIZE_FAILURE)
 
 
-def _plant_rows(archive, counts):
+def _plant_rows(archive, counts, on_read=None):
     """Yield the plants of the archive; ``counts`` collects the rows without EGID ("skipped"), the failed rows ("rejected")
     and, after the last row, the rows of the file ("rows")."""
     # The declared count is read before zipfile parses the central directory (M1).
@@ -197,6 +198,9 @@ def _plant_rows(archive, counts):
                 count += 1
                 if count > MAX_PLANT_ROWS:
                     raise ImportFailure(SIZE_FAILURE)
+                if on_read is not None and count % READ_REPORT_ROWS == 0:
+                    # Rows without a building are skipped here, so the loop of the caller may wait long for a row.
+                    on_read(count)
                 if len(values) != len(header):
                     counts["rejected"] += 1
                     continue
@@ -212,10 +216,11 @@ def _plant_rows(archive, counts):
             counts["rows"] = count
 
 
-def plant_rows(archive, counts):
-    """Parse a verified archive; format errors become ``ImportFailure`` without the file's content."""
+def plant_rows(archive, counts, on_read=None):
+    """Parse a verified archive; format errors become ``ImportFailure`` without the file's content. ``on_read(rows)`` is
+    called every ``importer.READ_REPORT_ROWS`` rows of the file (the progress of the loading step)."""
     try:
-        yield from _plant_rows(archive, counts)
+        yield from _plant_rows(archive, counts, on_read)
     except (zipfile.BadZipFile, csv.Error, UnicodeError) as exc:
         raise ImportFailure(FORMAT_FAILURE) from exc
 
@@ -228,12 +233,12 @@ def _require_claim(claim_token):
         raise ImportFailure(LEASE_FAILURE)
 
 
-def _delete_generation(generation, claim_token=None):
+def _delete_generation(generation, claim_token=None, on_batch=None):
     """Delete an unpublished generation in short write transactions, each over a bounded list of primary keys.
 
     Each batch first checks, with ``claim_token``, that the job still holds the claim, and, inside its write
     transaction, that ``generation`` is not the published one: a taken-over run never deletes the published
-    generation."""
+    generation. ``on_batch(count)`` is called after each committed batch with the plants it deleted."""
     while True:
         if claim_token is not None:
             _require_claim(claim_token)
@@ -246,7 +251,9 @@ def _delete_generation(generation, claim_token=None):
             )
             if not pks:
                 return
-            Plant.objects.filter(pk__in=pks).delete()
+            batch = Plant.objects.filter(pk__in=pks).delete()[0]
+        if on_batch is not None:
+            on_batch(batch)
 
 
 def _insert(rows, progress):
@@ -263,10 +270,17 @@ def _load_generation(archive, generation, progress):
     """Insert the plants as the (still invisible) generation; return (stored, counts) with the counts of ``plant_rows``."""
     counts = {"rejected": 0, "skipped": 0}
     stored = 0
+    total = None
     if progress is not None:
-        progress.set_rows_total(count_rows(archive, PLANT_CSV_NAME, MAX_PLANT_ROWS))
+        # One pass over the file to count its rows (D-122): the total of the loading step.
+        progress.phase("checking")
+        total = count_rows(archive, PLANT_CSV_NAME, MAX_PLANT_ROWS)
+        progress.set_rows_total(total)
+        progress.phase("importing")
+        progress.step(0, total)
     chunk = []
-    for plant in plant_rows(archive, counts):
+    on_read = None if progress is None else (lambda read: progress.step(read, total))
+    for plant in plant_rows(archive, counts, on_read):
         chunk.append(Plant(
             generation=generation, xtf_id=plant.xtf_id, egid=plant.egid, subcategory=plant.subcategory,
             total_power_kw=plant.total_power_kw, x=plant.x, y=plant.y,
@@ -275,14 +289,20 @@ def _load_generation(archive, generation, progress):
             stored += _insert(chunk, progress)
             chunk = []
             if progress is not None:
-                progress.rows(stored)
-                progress.set_figures(rejected=counts["rejected"], skipped=counts["skipped"])
+                _report_rows(progress, stored, counts, total)
     if chunk:
         stored += _insert(chunk, progress)
     if progress is not None:
-        progress.rows(stored)
-        progress.set_figures(rejected=counts["rejected"], skipped=counts["skipped"])
+        _report_rows(progress, stored, counts, total)
     return stored, counts
+
+
+def _report_rows(progress, stored, counts, total):
+    """The figures of the loading step: the plants stored (the in-progress figure) and the rows of the file read so far
+    (stored, rejected and skipped: the measure of the step; exact after each chunk, which is written in full)."""
+    progress.rows(stored)
+    progress.set_figures(rejected=counts["rejected"], skipped=counts["skipped"])
+    progress.step(stored + counts["rejected"] + counts["skipped"], total)
 
 
 def _require_plausible(stored, previous_count):
@@ -303,23 +323,36 @@ def _discard_generation(generation):
         logger.warning("An unpublished plant register generation could not be deleted.")
 
 
-def _prune_generations(claim_token):
+def _prune_generations(claim_token, progress=None):
     """Delete every generation except the published one while the job holds ``claim_token`` (as
-    ``importer.prune_generations``, D-075, M4)."""
+    ``importer.prune_generations``, D-075, M4). With ``progress`` the deleted plants are counted against the plants of
+    these generations (once per batch)."""
     published = PlantRegister.objects.filter(pk=1).values_list("generation", flat=True).first()
     old = set(Plant.objects.order_by().values_list("generation", flat=True).distinct())
     old.discard(published)
+    if progress is None or not old:
+        for generation in old:
+            _delete_generation(generation, claim_token)
+        return
+    total = Plant.objects.filter(generation__in=old).count()
+    deleted = [0]
+    progress.step(0, total)
+
+    def counted(batch):
+        deleted[0] += batch
+        progress.step(deleted[0], max(total, deleted[0]))
+
     for generation in old:
-        _delete_generation(generation, claim_token)
+        _delete_generation(generation, claim_token, on_batch=counted)
 
 
 def _prune_quietly(claim_token, progress):
     """Delete every generation except the published one after a switch; a database error or a lost claim only leaves
     them to the next run."""
     if progress is not None:
-        progress.phase("finishing")
+        progress.phase("pruning")
     try:
-        _prune_generations(claim_token)
+        _prune_generations(claim_token, progress)
     except (DatabaseError, ImportFailure):
         logger.warning("Old plant register generations could not be deleted.")
 
@@ -377,10 +410,10 @@ def _publish(archive, checksum, data_date, progress, claim_token):
     content_changed_at = timezone.localdate() if register.checksum != checksum else register.content_changed_at
     generation = uuid.uuid4()
     if progress is not None:
-        progress.phase("importing")
+        progress.phase("clearing")
         progress.set_figures(data_date=data_date)
     # What stopped or failed runs left: only the published generation stays while this one loads (D-075).
-    _prune_generations(claim_token)
+    _prune_generations(claim_token, progress)
     try:
         stored, counts = _load_generation(archive, generation, progress)
         _require_plausible(stored, previous_count)
@@ -400,6 +433,8 @@ def _publish(archive, checksum, data_date, progress, claim_token):
     # Only the new generation is kept after the switch: every other one, not just the previous one (M4).
     _prune_quietly(claim_token, progress)
     # After the claim is still ours: no write follows the checkpoint.
+    if progress is not None:
+        progress.phase("finishing")
     _finish_file()
     return stored
 

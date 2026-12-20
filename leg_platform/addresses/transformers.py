@@ -1170,7 +1170,8 @@ def run_scan(claim_token, *, progress=None, session=None, reader=None, sleep=tim
         except ImportError:
             raise ScanFailure(jobs.SCAN_READER_MISSING) from None
     if progress is not None:
-        progress.phase("downloading")
+        # The map tiles: the buildings of each tile are counted when it is done (D-122).
+        progress.phase("scanning")
         progress.set_buildings_total(Counter(building.municipality for building in buildings))
     session = session or make_session()
     areas = load_areas(municipalities, session=session, sleep=sleep)
@@ -1181,6 +1182,9 @@ def run_scan(claim_token, *, progress=None, session=None, reader=None, sleep=tim
         buildings, session=session, reader=reader, sleep=sleep, clock=clock, progress=progress, areas=areas,
         deadline=deadline,
     )
+    if progress is not None:
+        # The second reading of the unclear labels and the matching: no count, the page shows the time of the step.
+        progress.phase("matching")
     # The form of each municipality is learned from the normal pass; the dots it left without a label are then asked
     # for again, and only after that the guards judge the result.
     dots = settle_names(dots, areas, buildings)

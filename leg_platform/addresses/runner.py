@@ -80,7 +80,20 @@ def _claim_check(token):
 
 def execute_with_heartbeat(claimed):
     """Run the claimed job with a heartbeat and record the outcome (``jobs.execute``); a failure is re-raised after it was
-    recorded."""
+    recorded.
+
+    The one place that logs the traceback of a failed run, for the import worker and the scheduled tasks alike: only for
+    an unexpected failure (``jobs.is_expected_failure``). An expected failure is logged by ``jobs.record_failure`` with
+    its fixed sentence; a traceback would repeat it and look like a crash."""
+    try:
+        _execute(claimed)
+    except Exception as exc:
+        if not jobs.is_expected_failure(claimed.source, exc):
+            logger.exception("The %s import ended with an error.", claimed.source)
+        raise
+
+
+def _execute(claimed):
     # The file is readable now and not yet written: keep a copy of the published figures for the page while the import
     # writes the file (``published``; a run before the first success of this version has none yet).
     published.refresh(claimed.source)
