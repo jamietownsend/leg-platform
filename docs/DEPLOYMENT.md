@@ -87,9 +87,9 @@ Initial-setup checklist, not a questionnaire for every deployment. Use recorded 
 * **O-12** Address directory now or later (own SQLite file, not backed up, D-075; first import at the first importer start, 10.2).
 * **O-13** Backups: off-server target, schedule, retention (`docs/SECURITY.md` section 5), encryption, restore tests. Infomaniak does not back up a VPS Lite. Snapshot availability is contradictory (**UNVERIFIED**). Swiss Backup with an Acronis agent is offered (FAQ 2007, 2812, 1495, 1660).
 * **O-14** Who is told, and how, when a service fails, a certificate nears expiry or the customer-number warning appears. The server sends no email: outgoing port 25 is blocked (FAQ 2822).
-* **O-15** Retention of nginx access log (IP addresses) and journal [14 days, size-limited persistent journal]. The privacy notice must match (D-022).
+* **O-15** Retention of nginx access log and error log (both hold IP addresses; the error log also each request refused by `limit_conn`, 7.3) and journal [14 days, size-limited persistent journal]. The privacy notice must match (D-022).
 * **O-16** Client IP behind the proxy: operator and security reviewer verify proxy count and header format (7.4, F-1).
-* **O-17** Proxy rate limits [10 requests/s per address, burst 40].
+* **O-17** Proxy rate limits [10 requests/s per address, burst 40; at most 2 simultaneous requests per address below the two large upload locations].
 * **O-18** First administrator: email address, and the person who writes the initial password into the environment file (D-076). **A human chooses and writes it. The executing AI must not choose, see, store or transmit it.** Removed after the first login (section 9).
 * **O-19** Update policy [OS security updates automatic, no automatic reboot; MariaDB repository updates monthly by hand].
 * **O-20** HSTS `includeSubDomains` (default off, D-028) and when to move from the short test value to one year.
@@ -590,6 +590,8 @@ map $request_uri $leg_logged_uri {
 log_format leg_redacted '$remote_addr [$time_local] "$request_method $leg_logged_uri $server_protocol" $status $body_bytes_sent "$http_user_agent"';
 
 limit_req_zone $binary_remote_addr zone=leg_requests:10m rate=10r/s;
+# Simultaneous requests per address in the large upload locations (7.3): nginx stores each body before the login is checked.
+limit_conn_zone $binary_remote_addr zone=leg_uploads:10m;
 ```
 
 `/etc/nginx/snippets/leg-platform-proxy.conf`:
@@ -685,12 +687,16 @@ server {
     location ^~ /admin/accounts/portalsettings/ {
         if (-f /var/lib/leg-platform-lock/locked) { return 503; }
         client_max_body_size 3m;
+        limit_conn leg_uploads 2;
+        limit_conn_status 429;
         include snippets/leg-platform-proxy.conf;
     }
 
     location ^~ /management/contracts/upload {
         if (-f /var/lib/leg-platform-lock/locked) { return 503; }
         client_max_body_size 10496k;
+        limit_conn leg_uploads 2;
+        limit_conn_status 429;
         include snippets/leg-platform-proxy.conf;
     }
 
@@ -726,6 +732,7 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 * `64k` only below `/admin/accounts/graphconfiguration/` (certificate upload, files of at most 16 KiB each). **UNVERIFIED:** the prefix follows Django's admin pattern `/admin/<app_label>/<model_name>/` (V33, V34).
 * `3m` only below `/admin/accounts/portalsettings/` (two logo files of at most 1 MB each and a favicon of at most 128 KB, D-073; the application also refuses more than 3 MiB). **UNVERIFIED** with nginx (V35).
 * `10496k` only below `/management/contracts/upload` (contract PDF of at most 10 MiB plus the form, D-103; the application refuses more than 10 MiB + 256 KiB, `BODY_LIMITS`). Without this location nginx answers every real contract upload with its own 413 page (V36).
+* `limit_conn leg_uploads 2` (status `429`) in the two locations above `64k`: nginx buffers the whole body to disk before the application sees the request and checks the login, and `client_body_timeout` limits only the pause between two reads, so without it one address could hold many slow uploads of up to 3 MiB or 10 MiB open at the same time and fill the disk. Under HTTP/2 and HTTP/3 (not enabled by this configuration, which serves HTTP/1.1) every concurrent request counts, not only every TCP connection (nginx `limit_conn` documentation). Each refused request is a line in `/var/log/nginx/error.log` with the client address (O-15). The limit does not stop many addresses at once (residual risk: watch the free space of `/var/lib/nginx/body`); behind a shared address (NAT) two staff can still upload at the same time (V37).
 * **UNVERIFIED:** whether Gunicorn receives a `Content-Length` for a chunked upload (V32, F-2).
 
 ### 7.4 Headers that clients cannot forge, and the client IP
@@ -1239,6 +1246,7 @@ Run after sections 2 to 10 and after every update. Report command and observed r
 | V34 | as V33 with `head -c 70000` | `413` |
 | V35 | `head -c 200000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/admin/accounts/portalsettings/1/change/`, and with `head -c 4000000` | 200000 bytes: not `413` (`403` or `302`); 4000000 bytes: `413` (nginx above `3m`) |
 | V36 | `head -c 200000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/management/contracts/upload/`; then `head -c 11000000 /dev/zero \| curl -s -o - -X POST --data-binary @- https://<HOST>/management/contracts/upload/ \| grep -c '<h1>413 Request Entity Too Large</h1>'` | 200000 bytes: not `413` (`403` or `302`); 11000000 bytes: `1` (the 413 page of nginx above `10496k`; the application's 413 has an empty body, so `0` means nginx let the body through) |
+| V37 | `for i in 1 2 3; do (head -c 2000000 /dev/zero \| curl -s --limit-rate 100k -o /dev/null -w '%{http_code} %{time_total}\n' -X POST --data-binary @- https://<HOST>/management/contracts/upload/ &); done; sleep 30`; the same with `/admin/accounts/portalsettings/1/change/`. From an address nobody else uploads from at the time, with an uplink of at least 300 KiB/s | per path one `429` after well under 1 s and two `403` after about 20 s (at most 2 simultaneous uploads per address; the `403` only after the whole body also shows that nginx buffers it) |
 
 Then the administrator uploads the real certificate and key (10.1): 16384 bytes are accepted; 16385 bytes are refused by the application, not by nginx.
 
@@ -1767,7 +1775,7 @@ No secret values. Contents:
 |---|---|
 | 1. Graph email tested with a real test send, restricted to the sender mailbox (D-006, D-028) | 10.1, V52, V53 |
 | 2. Human review of second-factor, reset, lifecycle and administration changes (D-019); CI passed on both jobs | O-8 |
-| 3. HTTPS, secure cookies, HSTS, request body limit confirmed on the real host (D-052) | V10 to V14, V30 to V36 |
+| 3. HTTPS, secure cookies, HSTS, request body limit confirmed on the real host (D-052) | V10 to V14, V30 to V37 |
 | 4. Token URLs stay redacted from request logs, also every further token URL | 7.5, V42, V43 |
 | 5. `process_mail_queue --loop` supervised; `run_scheduled_tasks` scheduled (D-008, D-037, D-038, D-041, D-052). `process_import_queue --loop` supervised (8.4, D-133) | section 8, V50 to V54 |
 
