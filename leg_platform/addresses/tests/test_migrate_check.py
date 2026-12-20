@@ -32,7 +32,8 @@ class MigrateCheckTests(TestCase):
 
     def test_a_pending_migration_refuses_with_exit_status_1_and_applies_nothing(self):
         graph = MigrationLoader(connection).graph
-        # A leaf that no other migration depends on, so the history stays consistent without it.
+        # leaf_nodes() only excludes dependents in the same app (django/db/migrations/graph.py); a migration that no
+        # other app depends on either keeps the history consistent while it is recorded as unapplied.
         app_label, name = next(key for key in sorted(graph.leaf_nodes()) if not graph.node_map[key].children)
         recorder = MigrationRecorder(connection)
         recorder.record_unapplied(app_label, name)
