@@ -11099,3 +11099,72 @@ msgstr "La liste apparaît après la première vérification réussie."
 msgid "Not available on this server yet (see «Automatic check»); the setting takes effect once the lock is set up."
 msgstr "Pas encore disponible sur ce serveur (voir « Vérification automatique ») ; le réglage prend effet dès que le verrouillage est installé."
 
+# The automatic patch update (D-145)
+msgid "Automatic security update installed"
+msgstr "Mise à jour de sécurité automatique installée"
+
+msgid "Automatic security update failed"
+msgstr "Échec de la mise à jour de sécurité automatique"
+
+msgid "The update is not tried again. Install it by hand (operating guide docs/DEPLOYMENT.md, section 12.7); the vulnerability is open until then."
+msgstr "La mise à jour n'est pas retentée. Installez-la à la main (guide d'exploitation docs/DEPLOYMENT.md, section 12.7) ; la faille reste ouverte d'ici là."
+
+msgid "not enough free disk space"
+msgstr "pas assez d'espace disque libre"
+
+msgid "copying the software"
+msgstr "copie du logiciel"
+
+msgid "downloading and installing the update"
+msgstr "téléchargement et installation de la mise à jour"
+
+msgid "checking the installed packages"
+msgstr "vérification des paquets installés"
+
+msgid "checking the installed version"
+msgstr "vérification de la version installée"
+
+msgid "checking the configuration"
+msgstr "vérification de la configuration"
+
+msgid "checking the database"
+msgstr "vérification de la base de données"
+
+msgid "switching to the new software"
+msgstr "passage au nouveau logiciel"
+
+msgid "the login page did not answer"
+msgstr "la page de connexion n'a pas répondu"
+
+msgid "the update was interrupted"
+msgstr "la mise à jour a été interrompue"
+
+msgid "The update was installed; the portal runs with it."
+msgstr "La mise à jour a été installée ; le portail fonctionne avec elle."
+
+msgid "The update was installed; the portal stays locked until you run sudo leg-unlock on the server."
+msgstr "La mise à jour a été installée ; le portail reste verrouillé jusqu'à ce que vous exécutiez sudo leg-unlock sur le serveur."
+
+msgid "The new version did not work (%(step)s) and the old version could not be started again. Sign in to the server now (operating guide docs/DEPLOYMENT.md, section 12.7)."
+msgstr "La nouvelle version n'a pas fonctionné (%(step)s) et l'ancienne version n'a pas pu être redémarrée. Connectez-vous maintenant au serveur (guide d'exploitation docs/DEPLOYMENT.md, section 12.7)."
+
+msgid "Security update installed: %(package)s"
+msgstr "Mise à jour de sécurité installée : %(package)s"
+
+msgid "Security update failed: %(package)s"
+msgstr "Échec de la mise à jour de sécurité : %(package)s"
+
+msgid "What: %(package)s %(installed)s to %(target)s (small security update)."
+msgstr "Quoi : %(package)s %(installed)s vers %(target)s (petite mise à jour de sécurité)."
+
+msgid "Reason: severe vulnerability %(advisories)s."
+msgstr "Raison : faille grave %(advisories)s."
+
+msgid "Result: %(result)s"
+msgstr "Résultat : %(result)s"
+
+msgid "The update failed at the step: %(step)s. Nothing was changed; the old version runs."
+msgstr "La mise à jour a échoué à l'étape : %(step)s. Rien n'a été modifié ; l'ancienne version fonctionne."
+
+msgid "The new version did not work (%(step)s). The old version was restored and runs."
+msgstr "La nouvelle version n'a pas fonctionné (%(step)s). L'ancienne version a été rétablie et fonctionne."
