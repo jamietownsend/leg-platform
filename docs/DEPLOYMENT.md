@@ -347,7 +347,7 @@ sudo /opt/leg-platform/venv/bin/python --version
 sudo /opt/leg-platform/venv/bin/python -m pip freeze | grep -iE '^(django|mysqlclient|django-axes|django-otp|gunicorn|cryptography|msal|requests)=='
 ```
 
-Expected: `No broken requirements found.`; Python 3.12 or newer; Django 6.1.x (allowed `>=6.0.9,<6.2`). Record the last output in the hand-over. No hash pinning of PyPI packages: supply-chain risk, owner accepts or rejects (F-3).
+Expected: `No broken requirements found.`; Python 3.12 or newer; Django 6.1.x (allowed `>=6.0.11,<6.2`). Record the last output in the hand-over. No hash pinning of PyPI packages: supply-chain risk, owner accepts or rejects (F-3).
 
 Transformer station scan (D-118), server only: the image and OCR packages of the weekly scan are installed on the server, not in the application's dependencies:
 

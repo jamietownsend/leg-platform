@@ -21,7 +21,7 @@ dependencies = [
     # Policy support (D-015, D-026). Its security support ends in April 2027; the minimum is
     # raised then. The upper bound is the newest release line that is tested in continuous
     # integration; it is raised after the next release line passed the tests.
-    "Django>=6.0.9,<6.2",
+    "Django>=6.0.11,<6.2",
     "mysqlclient>=2.3.0",
     "django-axes[ipware]>=8.3.1",
     "django-ipware>=8.0.0,<9",
