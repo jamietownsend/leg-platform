@@ -11,11 +11,12 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, ngettext
 from django.views import View
 
 from leg_platform.community import addressing, application_corrections, application_staff, deregistrations, grid_operator, numbers
 from leg_platform.community.application_common import ApplicationError
+from leg_platform.community.applications import START_AFTER_MONTHS
 from leg_platform.community.models import (
     Application,
     ApplicationBuilding,
@@ -91,9 +92,11 @@ def error_texts():
 def refusal_text(error):
     """The text of an ``ApplicationError`` (with the facts it carries, e.g. the earliest start date)."""
     if error.code == "start_too_early":
-        return _("The start date must not be before %(date)s (three months after the registration).") % {
-            "date": format_date(error.details["earliest"])
-        }
+        return ngettext(
+            "The start date must not be before %(date)s (%(months)d month after the registration).",
+            "The start date must not be before %(date)s (%(months)d months after the registration).",
+            START_AFTER_MONTHS,
+        ) % {"date": format_date(error.details["earliest"]), "months": START_AFTER_MONTHS}
     return error_texts().get(error.code, _("This step is not possible. Nothing was saved."))
 
 

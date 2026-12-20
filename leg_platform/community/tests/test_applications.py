@@ -1,7 +1,7 @@
 """The customer's application (D-103): draft services, steps, identity of buildings by EGID, number rules, neutral
 refusals, caps, submit/withdraw/cancel, and the safety of a rollback."""
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -17,7 +17,7 @@ from leg_platform.community import (
     history,
     own_iban,
 )
-from leg_platform.community.application_common import ApplicationError
+from leg_platform.community.application_common import ApplicationError, add_months
 from leg_platform.community.history import HistoryEvent
 from leg_platform.community.models import (
     Application,
@@ -681,13 +681,13 @@ class SubmitTests(TestCase):
             code_of(lambda: applications.set_start(self.person, application, asap=True)), "contract_missing"
         )
 
-    def test_the_start_date_is_never_before_three_months_and_never_prefilled(self):
+    def test_the_start_date_is_never_before_the_earliest_date_and_never_prefilled(self):
         publish_contract(self.staff)
         application, _building = ready_draft(self.person, start=False)
         self.assertEqual((application.start_choice, application.desired_start_date), ("", None))
         earliest = applications.earliest_start_date(TODAY)
-        self.assertEqual(earliest, date(2027, 1, 19))
-        for wish in (date(2027, 1, 18), TODAY, date(2020, 1, 1)):
+        self.assertEqual(earliest, add_months(TODAY, applications.START_AFTER_MONTHS))
+        for wish in (earliest - timedelta(days=1), TODAY, date(2020, 1, 1)):
             with self.subTest(wish=wish), self.assertRaises(ApplicationError) as caught:
                 applications.set_start(self.person, application, desired_date=wish, today=TODAY)
             self.assertEqual(caught.exception.code, "start_invalid")

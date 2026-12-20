@@ -180,6 +180,12 @@ class EditSubmittedTests(TestCase):
             (self.application.start_choice, self.application.desired_start_date), (Application.StartChoice.ASAP, None)
         )
 
+    def test_the_earliest_date_itself_is_accepted(self):
+        earliest = applications.earliest_start_date(TODAY)
+        applications.edit_submitted_start(self.person, self.application, desired_date=earliest, today=TODAY)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.desired_start_date, earliest)
+
     def test_a_start_that_is_too_early_or_not_one_of_the_two_is_refused(self):
         early = applications.earliest_start_date(TODAY) - timedelta(days=1)
         error = None

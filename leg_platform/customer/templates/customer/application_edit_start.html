@@ -9,11 +9,12 @@
     <form method="post" class="step-card" novalidate data-submit-once aria-label="{% translate 'Start date' %}">
       {% csrf_token %}
       {% include "accounts/_error_summary.html" %}
-      <fieldset class="question">
+      <fieldset class="question" aria-describedby="start-help">
         <legend>{% translate "When should it start?" %}</legend>
         {% for radio in form.start %}
           <label class="entry-check"><input class="entry-check-input" type="radio" name="start" value="{{ radio.data.value }}"{% if radio.data.selected %} checked{% endif %}><span>{{ radio.choice_label }}</span></label>
         {% endfor %}
+        <p class="form-hint" id="start-help">{% translate "Usually choose “As soon as possible”. Choose a date only if your participation should start later. Participation starts on the first day of a month." %}</p>
       </fieldset>
       <div class="reveal{% if form.start.value == 'date' %} is-open{% endif %}" data-reveal-name="start" data-reveal-value="date">
         {% include "customer/_field.html" with field=form.desired_date %}

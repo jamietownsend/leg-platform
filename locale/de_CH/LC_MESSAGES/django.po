@@ -6357,11 +6357,17 @@ msgstr ""
 
 #, python-format
 msgid ""
-"The start date must not be before %(date)s (three months after the "
+"The start date must not be before %(date)s (%(months)d month after the "
 "registration)."
-msgstr ""
-"Das Startdatum darf nicht vor dem %(date)s liegen (drei Monate nach der "
-"Anmeldung)."
+msgid_plural ""
+"The start date must not be before %(date)s (%(months)d months after the "
+"registration)."
+msgstr[0] ""
+"Das Startdatum darf nicht vor dem %(date)s liegen (%(months)d Monat nach "
+"der Anmeldung)."
+msgstr[1] ""
+"Das Startdatum darf nicht vor dem %(date)s liegen (%(months)d Monate nach "
+"der Anmeldung)."
 
 msgid "This step is not possible. Nothing was saved."
 msgstr "Dieser Schritt ist nicht möglich. Es wurde nichts gespeichert."
@@ -6454,12 +6460,17 @@ msgstr[1] ""
 "Standorte bestätigt werden."
 
 #, python-format
-msgid "Earliest on %(date)s (three months after the registration)."
-msgstr "Frühestens am %(date)s (drei Monate nach der Anmeldung)."
+msgid "Earliest on %(date)s (%(months)d month after the registration)."
+msgid_plural ""
+"Earliest on %(date)s (%(months)d months after the registration)."
+msgstr[0] "Frühestens am %(date)s (%(months)d Monat nach der Anmeldung)."
+msgstr[1] "Frühestens am %(date)s (%(months)d Monate nach der Anmeldung)."
 
 #, python-format
-msgid "Earliest on %(date)s (three months from today)."
-msgstr "Frühestens am %(date)s (drei Monate ab heute)."
+msgid "Earliest on %(date)s (%(months)d month from today)."
+msgid_plural "Earliest on %(date)s (%(months)d months from today)."
+msgstr[0] "Frühestens am %(date)s (%(months)d Monat ab heute)."
+msgstr[1] "Frühestens am %(date)s (%(months)d Monate ab heute)."
 
 msgid "Not accepted by the LEG"
 msgstr "Von der LEG nicht angenommen"
@@ -7411,6 +7422,15 @@ msgstr "Wählen Sie den frühesten Termin oder ein Wunschdatum."
 #, python-format
 msgid "%(operator)s confirms the final date."
 msgstr "Den endgültigen Termin bestätigt %(operator)s."
+
+msgid ""
+"Usually choose “As soon as possible”. Choose a date only if your "
+"participation should start later. Participation starts on the first day of a "
+"month."
+msgstr ""
+"Wählen Sie in der Regel «So bald wie möglich». Wählen Sie ein Datum nur, "
+"wenn Ihre Teilnahme später beginnen soll. Die Teilnahme beginnt jeweils am "
+"Ersten eines Monats."
 
 #, python-format
 msgid "Earliest possible: %(date)s."

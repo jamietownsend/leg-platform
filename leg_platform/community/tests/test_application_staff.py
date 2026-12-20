@@ -1,7 +1,7 @@
 """The staff's side of an application (D-103): review, return, the registration at the grid operator, completion and
 rejection; who may do it; what completion creates; and that a rejection deletes only draft rows."""
 
-from datetime import date
+from datetime import date, timedelta
 from unittest import mock
 
 from django.core.exceptions import ValidationError
@@ -10,7 +10,8 @@ from django.test import TestCase, tag
 
 from leg_platform.accounts.models import MailJob, SecurityEvent
 from leg_platform.community import application_staff, applications, history
-from leg_platform.community.application_common import ApplicationError
+from leg_platform.community.application_common import ApplicationError, add_months
+from leg_platform.community.applications import START_AFTER_MONTHS
 from leg_platform.community.history import HistoryEvent
 from leg_platform.community.models import (
     Application,
@@ -37,7 +38,8 @@ from leg_platform.community.tests.onboarding import (
 State = Application.State
 STARTED = date(2026, 6, 1)
 CONFIRMED = date(2026, 7, 1)
-START = date(2026, 9, 1)  # three months after the registration at the operator
+EARLIEST = add_months(STARTED, START_AFTER_MONTHS)  # the earliest start after the registration at the operator
+START = date(2026, 9, 1)  # a start date after the earliest one
 
 
 def code_of(call):
@@ -203,13 +205,19 @@ class CompleteTests(StaffCase):
         self.assertEqual(entry.detail, {"start_date": "2026-09-01", "metering_points": 2})
         self.assertTrue(history.entries_for(location).filter(event=HistoryEvent.CREATED, actor=self.staff).exists())
 
-    def test_the_start_is_not_before_three_months_after_the_registration(self):
+    def test_the_start_is_not_before_the_earliest_date_after_the_registration(self):
         application = self.at_operator()
         with self.assertRaises(ApplicationError) as caught:
-            self.complete(application, start=date(2026, 8, 31))
-        self.assertEqual((caught.exception.code, caught.exception.details["earliest"]), ("start_too_early", START))
+            self.complete(application, start=EARLIEST - timedelta(days=1))
+        self.assertEqual((caught.exception.code, caught.exception.details["earliest"]), ("start_too_early", EARLIEST))
         self.assertEqual(MeteringPoint.objects.count(), 0)
         self.assertEqual(Location.objects.count(), 0)
+
+    def test_the_earliest_date_itself_is_accepted(self):
+        application = self.at_operator()
+        self.complete(application, start=EARLIEST)
+        application.refresh_from_db()
+        self.assertEqual(application.state, State.COMPLETED)
 
     def test_a_confirmed_address_is_locked_at_once_on_request(self):
         application = self.at_operator()
@@ -552,15 +560,15 @@ class CompletionDefaultsTests(StaffCase):
 
         self.assertEqual(defaults.start_choice, "asap")
         self.assertIsNone(defaults.desired_start_date)
-        self.assertEqual(defaults.earliest_start_date, START)
+        self.assertEqual(defaults.earliest_start_date, EARLIEST)
         self.assertTrue(defaults.registered)
-        self.assertEqual(defaults.suggested_start_date, START)
+        self.assertEqual(defaults.suggested_start_date, EARLIEST)
         self.assertEqual(defaults.unconfirmed_addresses, 1)  # a new building is "not yet confirmed"
 
     def test_a_date_wish_is_kept_but_never_before_the_earliest_date(self):
         application = self.at_operator()
-        later, earlier = date(2027, 2, 1), date(2026, 8, 1)
-        for wish, expected in ((later, later), (earlier, START)):
+        later, earlier = date(2027, 2, 1), EARLIEST - timedelta(days=1)
+        for wish, expected in ((later, later), (earlier, EARLIEST)):
             with self.subTest(wish=wish):
                 Application.objects.filter(pk=application.pk).update(
                     start_choice=Application.StartChoice.DATE, desired_start_date=wish
@@ -576,11 +584,12 @@ class CompletionDefaultsTests(StaffCase):
         Location.objects.update(needs_confirmation=True)
         self.assertEqual(application_staff.completion_defaults(application, self.staff, TODAY).unconfirmed_addresses, 1)
 
-    def test_without_a_registration_date_the_earliest_is_three_months_from_today(self):
+    def test_without_a_registration_date_the_earliest_is_counted_from_today(self):
         application = self.at_operator()
         Application.objects.filter(pk=application.pk).update(operator_started_on=None)
         defaults = application_staff.completion_defaults(application, self.staff, today=date(2026, 10, 19))
-        self.assertEqual((defaults.registered, defaults.earliest_start_date), (False, date(2027, 1, 19)))
+        earliest = add_months(date(2026, 10, 19), START_AFTER_MONTHS)
+        self.assertEqual((defaults.registered, defaults.earliest_start_date), (False, earliest))
 
     def test_the_default_is_accepted_by_complete(self):
         application = self.at_operator()

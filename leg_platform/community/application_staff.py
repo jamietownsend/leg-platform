@@ -164,7 +164,7 @@ def record_operator_confirmation(application, actor, confirmed_on, today=None):
 
 
 def earliest_completion_start(application):
-    """The earliest start date the staff may set: three months after the registration at the grid operator."""
+    """The earliest start date the staff may set: ``START_AFTER_MONTHS`` after the registration at the grid operator."""
     return add_months(application.operator_started_on, START_AFTER_MONTHS)
 
 
@@ -174,7 +174,7 @@ class CompletionDefaults:
 
     start_choice: str  # the customer's wish: "asap", "date" or "" (none recorded)
     desired_start_date: date | None  # the customer's date when ``start_choice`` is "date"
-    earliest_start_date: date  # registration + 3 months, or (before the registration) today + 3 months
+    earliest_start_date: date  # START_AFTER_MONTHS after the registration, or (before it) after today
     registered: bool  # whether the earliest date rests on the real registration date
     suggested_start_date: date  # the field's value: the wish, never before the earliest date
     unconfirmed_addresses: int  # buildings whose address is not confirmed yet (new ones count)
@@ -182,7 +182,7 @@ class CompletionDefaults:
 
 def completion_defaults(application, actor, today=None):
     """The defaults for the staff's completion dialog: the customer's start wish (as soon as possible, or a date), the
-    earliest allowed date (three months after the registration at the grid operator; today + 3 months while no
+    earliest allowed date (``START_AFTER_MONTHS`` after the registration at the grid operator; from today while no
     registration date is recorded), the suggested field value (the wish, but never before the earliest date) and how
     many of the buildings are not confirmed yet (a new building is created "not yet confirmed" unless the staff confirms
     the addresses). Staff only (``not_allowed``); ``not_found``; ``wrong_state`` unless the grid operator's
@@ -276,7 +276,8 @@ def _location_for(building, staff, confirm):
 def complete(application, actor, start_date, *, today=None, confirm_addresses=False):
     """Operator confirmed -> completed: create the real rows and assign the points to the person from ``start_date``.
 
-    ``start_date`` is not before three months after the registration at the grid operator (``start_too_early``).
+    ``start_date`` is not before ``START_AFTER_MONTHS`` after the registration at the grid operator
+    (``start_too_early``).
     New locations are marked "not yet confirmed" unless ``confirm_addresses`` (then the address is locked at once).
     The points get the dates of the registration and the confirmation. ``number_exists`` if a number was stored
     meanwhile, ``building_unavailable`` for an archived building or one whose EGID contradicts the address; nothing is

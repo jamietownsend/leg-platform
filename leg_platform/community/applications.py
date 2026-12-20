@@ -62,8 +62,9 @@ KNOWN = "known"
 OPEN = "open"
 
 # The start date is not before this many months after today (the registration at the grid operator happens later, so
-# this is the best the portal knows; ``application_staff.complete`` checks against the real registration date).
-START_AFTER_MONTHS = 3
+# this is the best the portal knows; ``application_staff.complete`` checks against the real registration date). One
+# month: joining an existing LEG needs one month's notice to the grid operator (D-146).
+START_AFTER_MONTHS = 1
 
 # Figures above these values only give a warning (proposals; they never block).
 PLAUSIBLE_MAXIMUM = {"pv_power_kwp": Decimal(1000), "battery_kwh": Decimal(2000), "wallbox_kw": Decimal(1000)}
