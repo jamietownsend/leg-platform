@@ -177,7 +177,7 @@ sudo unattended-upgrade --dry-run --debug 2>&1 | tail -n 15
 
 ### 2.6 Time, swap and disk
 
-* Time: `timedatectl show -p NTPSynchronized --value` must print `yes` (else enable time synchronisation). The time zone stays UTC.
+* Time: `timedatectl show -p NTPSynchronized --value` must print `yes` (else enable time synchronisation). The time zone stays UTC. A timer whose time has to fit the application's schedule names the application's time zone (`TIME_ZONE = "Europe/Zurich"` in `leg_platform/settings.py`) in its `OnCalendar=` line (12.2, 12.5); without it systemd uses the server's UTC.
 * Swap (2 GB RAM, none present, O-22): `sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`. Check `swapon --show`. If `swapon` fails (**UNVERIFIED** `fallocate` support), stop and ask.
 * Disk: record `df -h /`. Reserve the import space of 10.2.
 
@@ -1316,7 +1316,7 @@ find "$dir" -name 'leg_platform-*.sql.gz' -mtime +14 -delete
 ```
 
 * Local retention 14 days is a proposal. Off-server copy, encryption and protocol per O-13 (Swiss Backup on a VPS Lite **UNVERIFIED**).
-* Install `leg-backup.timer` (`OnCalendar=*-*-* 02:30`, `Persistent=true`) with a `Type=oneshot` service (`ExecStart=/usr/local/sbin/leg-backup`) whose `[Service]` section ends with **block B** below.
+* Install `leg-backup.timer` (`OnCalendar=*-*-* 02:30 Europe/Zurich`, `Persistent=true`) with a `Type=oneshot` service (`ExecStart=/usr/local/sbin/leg-backup`) whose `[Service]` section ends with **block B** below.
 
 **Backup user and database account** (once per server, after 3.4; the user is created in 2.7). The owner runs the SQL as root; no code or migration creates database accounts:
 
@@ -1516,7 +1516,7 @@ sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRe
 
 The application runs the housekeeping (`addresses/housekeeping.py`): weekly from `run_scheduled_tasks` (Sunday from 04:30 instance time, once per ISO week) and by the button "Housekeeping" in the administration (right `addresses.run_housekeeping`). It never creates, deletes or changes a dump. The steps of the backup units below (system user `leg-backup`, 12.2) are not run by the application. The daily dump (12.2) and its retention are not touched.
 
-* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block B of 12.2 plus `StateDirectory=leg-platform-backup`; systemd makes the folder owned by `leg-backup` (`User=`); its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; observed on stage 2026-12-20 with the root variant), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
+* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block B of 12.2 plus `StateDirectory=leg-platform-backup`; systemd makes the folder owned by `leg-backup` (`User=`); its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; observed on stage 2026-12-20 with the root variant), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00 Europe/Zurich`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
 
 ```bash
 #!/bin/bash
@@ -1545,7 +1545,7 @@ else
 fi
 ```
 
-* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-cleanup.service` (Type=oneshot, block B of 12.2; it only reads the two housekeeping tables, `SELECT` of the backup account), started by `leg-housekeeping-cleanup.timer` with `OnCalendar=Sun *-*-* 05:30:00`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
+* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-cleanup.service` (Type=oneshot, block B of 12.2; it only reads the two housekeeping tables, `SELECT` of the backup account), started by `leg-housekeeping-cleanup.timer` with `OnCalendar=Sun *-*-* 05:30:00 Europe/Zurich`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
 
 ```bash
 #!/bin/bash
@@ -1569,6 +1569,7 @@ if [ "$open" != "0" ]; then keep=2; fi
 * **Restore (owner decision open).** No restore button or code exists. A restore is a manual root procedure: 12.2 (restore into a scratch database first, then the owner's decision on the live database).
 * **Status file.** `/var/lib/leg-platform-backup` (`leg-backup`, 0755, created by systemd) holds `housekeeping-backup.json` (0644, `leg-backup`); never in the state folder of the service user. The application only reads it. A file that is missing, unreadable, reports a failure or is older than two hours skips the optimisation of the application tables; the reason is shown on the page.
 * **Owner steps on the server.** Verified on stage 2026-12-20 for the root variant only; the `leg-backup` variant is **UNVERIFIED** (12.2). (1) Create the two scripts, mode 0750, owner `root`, group `leg-backup` (user and account: 2.7, 12.2). (2) Create the four units and enable the timers: `systemctl enable --now leg-housekeeping-backup.timer leg-housekeeping-cleanup.timer`. (3) Run `systemctl start leg-housekeeping-backup.service`, then check `/var/lib/leg-platform-backup/housekeeping-backup.json` (`ls -ld` of its folder: `drwxr-xr-x leg-backup leg-backup`), `gzip -t` the new dump and, after the first cleanup run, its journal; `systemd-analyze security --no-pager` of the three block-B units (12.2): about 0.3 to 0.4 expected (**UNVERIFIED**; record the real value). Install 12.2 and 12.5 before the first Sunday housekeeping: a run without the status file opens the error `backup_missing` (seen on stage, 2026-12-20), and the weekly run stays blocked until it is acknowledged ("Fehler quittieren" on the page "Datenbankwartung") or a manual run succeeds. (4) Keep `run_scheduled_tasks` on its 15-minute schedule. (5) Keep free disk space in the folder of the address directory at least twice its size (file plus `-wal`) plus 1 GiB; `VACUUM` needs the temporary copy there.
+* **Time zone of the timers.** The application starts the run on Sunday from 04:30 in its own time zone (`SCHEDULED_TIME`, Europe/Zurich) and optimises only with a dump that is at most two hours old (`BACKUP_MAX_AGE`). The server runs in UTC (2.6), so the timers name `Europe/Zurich`; a plain `Sun *-*-* 04:20:00` would mean 04:20 UTC = 05:20 (winter) or 06:20 (summer) Swiss time, after the run: the run finds last week's dump, skips the optimisation and opens the error `backup_old` every Sunday (`addresses/housekeeping.py` `backup_verdict`, `_errors_of`), and the next week's run waits until it is acknowledged. Check: `systemd-analyze calendar --iterations=2 'Sun *-*-* 04:20:00 Europe/Zurich'` shows 03:20 UTC in winter and 02:20 UTC in summer; `systemctl list-timers 'leg-*'` shows the next dump before 04:30 Swiss time. **Existing server with the old lines:** add ` Europe/Zurich` to the `OnCalendar=` line of the three timers, `systemctl daemon-reload`, then `systemctl list-timers 'leg-*'`; acknowledge an open `backup_old` on the page "Datenbankwartung" (found on a server set up by this runbook, 2026-12-20).
 * **Lock time.** `OPTIMIZE TABLE` locks each table while it runs. The default time is Sunday 04:30; the daily address import (03:00) must have finished by then.
 
 ### 12.6 Published vulnerabilities: check, lock, unlock (D-145)
