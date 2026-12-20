@@ -674,7 +674,8 @@ server {
     }
 
     # Larger bodies: Graph certificate and private key upload (two files of at most 16 KiB each plus the form);
-    # portal settings with two logo files (at most 1 MB each) and a favicon (at most 128 KB) plus the form, D-073.
+    # portal settings with two logo files (at most 1 MB each) and a favicon (at most 128 KB) plus the form, D-073;
+    # contract PDF of at most 10 MiB plus the form (10496k = the application's 10 MiB + 256 KiB), D-103.
     location ^~ /admin/accounts/graphconfiguration/ {
         if (-f /var/lib/leg-platform-lock/locked) { return 503; }
         client_max_body_size 64k;
@@ -684,6 +685,12 @@ server {
     location ^~ /admin/accounts/portalsettings/ {
         if (-f /var/lib/leg-platform-lock/locked) { return 503; }
         client_max_body_size 3m;
+        include snippets/leg-platform-proxy.conf;
+    }
+
+    location ^~ /management/contracts/upload {
+        if (-f /var/lib/leg-platform-lock/locked) { return 503; }
+        client_max_body_size 10496k;
         include snippets/leg-platform-proxy.conf;
     }
 
@@ -713,11 +720,12 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 
 ### 7.3 Request body limits (mandatory, D-052)
 
-`RequestBodyLimitMiddleware` enforces the 4 KiB limit of `POST /addresses/lookup/` under WSGI only (D-048, D-052). The proxy limits are **mandatory** (values are proposals, O-17):
+`RequestBodyLimitMiddleware` enforces the `BODY_LIMITS` prefixes (among them 4 KiB for `POST /addresses/lookup/`, 3 MiB for the portal settings, 10 MiB + 256 KiB for the contract upload) under WSGI only (D-048, D-052, D-073, D-103). The proxy limits are **mandatory** (values are proposals, O-17):
 
 * Global `client_max_body_size 32k`.
 * `64k` only below `/admin/accounts/graphconfiguration/` (certificate upload, files of at most 16 KiB each). **UNVERIFIED:** the prefix follows Django's admin pattern `/admin/<app_label>/<model_name>/` (V33, V34).
 * `3m` only below `/admin/accounts/portalsettings/` (two logo files of at most 1 MB each and a favicon of at most 128 KB, D-073; the application also refuses more than 3 MiB). **UNVERIFIED** with nginx (V35).
+* `10496k` only below `/management/contracts/upload` (contract PDF of at most 10 MiB plus the form, D-103; the application refuses more than 10 MiB + 256 KiB, `BODY_LIMITS`). Without this location nginx answers every real contract upload with its own 413 page (V36).
 * **UNVERIFIED:** whether Gunicorn receives a `Content-Length` for a chunked upload (V32, F-2).
 
 ### 7.4 Headers that clients cannot forge, and the client IP
@@ -1230,6 +1238,7 @@ Run after sections 2 to 10 and after every update. Report command and observed r
 | V33 | `head -c 40000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/admin/accounts/graphconfiguration/` | not `413` (`403` or `302`) |
 | V34 | as V33 with `head -c 70000` | `413` |
 | V35 | `head -c 200000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/admin/accounts/portalsettings/1/change/`, and with `head -c 4000000` | 200000 bytes: not `413` (`403` or `302`); 4000000 bytes: `413` (nginx above `3m`) |
+| V36 | `head -c 200000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/management/contracts/upload/`; then `head -c 11000000 /dev/zero \| curl -s -o - -X POST --data-binary @- https://<HOST>/management/contracts/upload/ \| grep -c '<h1>413 Request Entity Too Large</h1>'` | 200000 bytes: not `413` (`403` or `302`); 11000000 bytes: `1` (the 413 page of nginx above `10496k`; the application's 413 has an empty body, so `0` means nginx let the body through) |
 
 Then the administrator uploads the real certificate and key (10.1): 16384 bytes are accepted; 16385 bytes are refused by the application, not by nginx.
 
@@ -1758,7 +1767,7 @@ No secret values. Contents:
 |---|---|
 | 1. Graph email tested with a real test send, restricted to the sender mailbox (D-006, D-028) | 10.1, V52, V53 |
 | 2. Human review of second-factor, reset, lifecycle and administration changes (D-019); CI passed on both jobs | O-8 |
-| 3. HTTPS, secure cookies, HSTS, request body limit confirmed on the real host (D-052) | V10 to V14, V30 to V34 |
+| 3. HTTPS, secure cookies, HSTS, request body limit confirmed on the real host (D-052) | V10 to V14, V30 to V36 |
 | 4. Token URLs stay redacted from request logs, also every further token URL | 7.5, V42, V43 |
 | 5. `process_mail_queue --loop` supervised; `run_scheduled_tasks` scheduled (D-008, D-037, D-038, D-041, D-052). `process_import_queue --loop` supervised (8.4, D-133) | section 8, V50 to V54 |
 
