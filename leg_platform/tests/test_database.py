@@ -6,12 +6,14 @@ against MariaDB 10.11 and 12.3. Without a server, exclude them:
 """
 
 from django.conf import settings
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import TestCase, tag
 
 # Minimum supported MariaDB version (D-030): the oldest long-term support release with
 # community support, also the minimum of Django 6.1.
 MINIMUM_MARIADB_VERSION = (10, 11)
+# MariaDB error 1577, "Cannot proceed, because event scheduler is disabled" (seen with event_scheduler=DISABLED).
+EVENT_SCHEDULER_DISABLED = 1577
 
 
 @tag("mariadb")
@@ -66,3 +68,33 @@ class MariaDbConnectionTests(TestCase):
                 "COLLATION(CONVERT('a' USING utf8mb4) COLLATE utf8mb4_bin)"
             )
             self.assertEqual(cursor.fetchone(), ("utf8mb4_uca1400_ai_ci", "utf8mb4_bin"))
+
+
+@tag("mariadb")
+class StoredObjectTests(TestCase):
+    """The migrated schema holds no trigger, event, routine or view (D-119, owner decision 2026-12-20).
+
+    The backup account may only read: its dumps skip triggers and events, so such an object would be missing from
+    every backup without a warning. This also covers third-party apps. The application account cannot create such
+    objects (it has neither TRIGGER, EVENT, CREATE ROUTINE nor CREATE VIEW, docs/INSTALLATION.md, "Database
+    privileges"); information_schema shows this account only objects it holds a privilege on, so this test adds to
+    those grants and to the text scan of tests/test_repository.py (BackupGrantTests).
+    """
+
+    def test_the_schema_has_no_trigger_event_routine_or_view(self):
+        queries = {
+            "TRIGGERS": "TRIGGER_SCHEMA",
+            "EVENTS": "EVENT_SCHEMA",
+            "ROUTINES": "ROUTINE_SCHEMA",
+            "VIEWS": "TABLE_SCHEMA",
+        }
+        with connection.cursor() as cursor:
+            for table, column in queries.items():
+                try:
+                    cursor.execute(f"SELECT COUNT(*) FROM information_schema.{table} WHERE {column} = DATABASE()")
+                except OperationalError as error:
+                    # 1577: the server runs with event_scheduler=DISABLED; then it has no events to dump.
+                    if table == "EVENTS" and error.args[0] == EVENT_SCHEDULER_DISABLED:
+                        continue
+                    raise
+                self.assertEqual(cursor.fetchone()[0], 0, table)

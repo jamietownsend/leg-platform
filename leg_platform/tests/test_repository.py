@@ -143,3 +143,63 @@ class ReservedEmailDomainTests(SimpleTestCase):
                 findings.append(f"{path.relative_to(root).as_posix()}:{number}")
         self.assertGreater(scanned, 10)
         self.assertEqual(findings, [], "Email addresses outside the reserved domains")
+
+
+# The backup account may only read (D-119, owner decision 2026-12-20): its grant has no TRIGGER and no EVENT,
+# and the dumps skip both, so such an object would be missing from every backup without a warning. This text
+# scan is the early warning; the application account cannot create such objects at all (docs/INSTALLATION.md,
+# "Database privileges"), and tests/test_database.py asks the migrated schema (StoredObjectTests).
+STORED_OBJECT = re.compile(
+    r"\bcreate\s+(?:(?:or\s+replace|definer\s*=\s*\S+|sql\s+security\s+\w+|algorithm\s*=\s*\w+|aggregate)\s+)*"
+    r"(?:trigger|event|procedure|function|view|package)\b",
+    re.IGNORECASE,
+)
+# The end of one string literal and the start of the next ("CREATE " "TRIGGER", "CREATE " + "TRIGGER", a line
+# continuation in between), so that a statement split over literals or lines is found as one.
+LITERAL_JOIN = re.compile(r"""["']\s*(?:\+\s*)?(?:\\\s*)?["']""")
+
+
+def stored_object_lines(text):
+    """Return the line numbers (1-based) where a statement that creates a trigger, event, routine or view starts."""
+    # Same length and the same line breaks, so that offsets still name the right line.
+    joined = LITERAL_JOIN.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), text)
+    return [joined.count("\n", 0, match.start()) + 1 for match in STORED_OBJECT.finditer(joined)]
+
+
+class BackupGrantTests(SimpleTestCase):
+    def test_no_code_or_migration_creates_a_trigger_event_routine_or_view(self):
+        package = Path(settings.BASE_DIR) / "leg_platform"
+        findings = []
+        for path in sorted([*package.rglob("*.py"), *package.rglob("*.sql")]):
+            if "tests" in path.relative_to(package).parts:
+                continue
+            for number in stored_object_lines(path.read_text(encoding="utf-8")):
+                findings.append(f"{path.relative_to(package).as_posix()}:{number}")
+        self.assertEqual(
+            findings, [],
+            "A trigger, event, routine or view needs a new grant decision of the owner for the backup "
+            "account and new dump options first (docs/DECISIONS.md, D-119; docs/DEPLOYMENT.md, 12.2).",
+        )
+
+    def test_the_scan_finds_the_statements_it_guards_against(self):
+        for statement in (
+            "CREATE TRIGGER t",
+            "create definer=`a`@`b` event e",
+            "CREATE OR REPLACE VIEW v",
+            "CREATE AGGREGATE FUNCTION f",
+            "create procedure p",
+            "CREATE SQL SECURITY INVOKER VIEW v",
+            "CREATE ALGORITHM=MERGE DEFINER=x VIEW v",
+            "CREATE OR REPLACE ALGORITHM = TEMPTABLE SQL SECURITY DEFINER VIEW v",
+            "CREATE\n    TRIGGER t",
+            'RunSQL("CREATE " "TRIGGER t")',
+            'RunSQL(["SELECT 1", "CREATE " + "EVENT e"])',
+            'sql = ("CREATE "\n       "PROCEDURE p")',
+            "sql = 'CREATE ' \\\n    'FUNCTION f'",
+        ):
+            self.assertTrue(stored_object_lines(statement), statement)
+        for text in ("CreateView", "CREATE TABLE t", "create a view of the list", "CREATE INDEX i"):
+            self.assertEqual(stored_object_lines(text), [], text)
+
+    def test_the_line_number_is_the_line_of_create(self):
+        self.assertEqual(stored_object_lines('a = 1\nsql = ("CREATE "\n       "VIEW v")\n'), [2])
