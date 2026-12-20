@@ -3128,11 +3128,8 @@ msgstr ""
 msgid "address of the website"
 msgstr "indirizzo del sito web"
 
-msgid ""
-"The website of your community with the contact information. It is linked in "
-"the footer and used as the contact address in emails. It must start with "
-"https://. Leave empty to use the server configuration."
-msgstr "Il sito web del Suo comune con le informazioni di contatto. È collegato nel piè di pagina e utilizzato come indirizzo di contatto nelle e-mail. Deve iniziare con https://. Lasciare vuoto per utilizzare la configurazione del server."
+msgid "Your website with the contact information. It is linked in the footer and used as the contact address in emails. It must start with https://. Leave empty to use the server configuration."
+msgstr "Il Suo sito web con le informazioni di contatto. È collegato nel piè di pagina e utilizzato come indirizzo di contatto nelle e-mail. Deve iniziare con https://. Lasciare vuoto per utilizzare la configurazione del server."
 
 msgid "https://www.example.org"
 msgstr "https://www.example.org"
