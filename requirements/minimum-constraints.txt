@@ -2,7 +2,7 @@
 # Used only by the "minimum" job in .github/workflows/ci.yml:
 #   pip install -c requirements/minimum-constraints.txt -e .
 # Keep this file in sync with the lower bounds in pyproject.toml.
-Django==6.0.9
+Django==6.0.11
 mysqlclient==2.3.0
 django-axes==8.3.1
 django-ipware==8.0.0
