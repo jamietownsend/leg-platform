@@ -36,7 +36,7 @@ TABLE_SIZES = "leg_platform.addresses.housekeeping._table_sizes"
 
 
 class DumpStatusFile:
-    """A temporary dump status file (the fake of ``/var/lib/leg-platform-backup/housekeeping-backup.json``)."""
+    """A temporary dump status file (the fake of ``/var/lib/leg-platform-backup-<instance>/housekeeping-backup.json``)."""
 
     def __init__(self, test):
         directory = tempfile.TemporaryDirectory()
@@ -55,12 +55,9 @@ class HousekeepingBase(TestCase):
     def setUp(self):
         self.dump = DumpStatusFile(self)
         self.patchers = {}
-        for name, target in (
-            ("BACKUP_STATUS_PATH", self.dump.path),
-        ):
-            patcher = patch.object(housekeeping, name, target)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = patch.object(housekeeping, "backup_status_path", return_value=self.dump.path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         # The steps are replaced unless a test runs them: no test touches a real directory file or real tables.
         self.sqlite = self._patch(SQLITE_STEP, return_value=housekeeping._sqlite_result(
             HousekeepingStatus.State.SKIPPED, housekeeping.SQLITE_MISSING))

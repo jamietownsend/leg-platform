@@ -27,7 +27,7 @@ Supported browsers (D-003): Chrome and Edge 123, Firefox 128, Safari 17.5, Opera
 Profile addresses never leave the application; suggestions query only a local copy of the official directory. The UI shows no source and no warning (D-066). The swisstopo source reference belongs to the privacy notice and imprint (D-049, D-022). A missing, stale or unavailable directory is shown on the operator page "Address directory" only; it never blocks registration or saving.
 
 * Own SQLite file (D-075), **not part of any backup**. Optional `ADDRESS_DIRECTORY_FILE`: absolute path outside the repository, no control characters.
-* Default outside `APP_ENV=local`: `/var/lib/leg-platform/address-directory.sqlite3` (`StateDirectory=leg-platform` in the systemd units). With `APP_ENV=local`: `~/.leg-platform-dev/address-directory.sqlite3`.
+* Default outside `APP_ENV=local`: `/var/lib/leg-platform-<instance>/address-directory.sqlite3` (`StateDirectory=leg-platform-%i` in the systemd template units, D-147). With `APP_ENV=local`: `~/.leg-platform-dev/address-directory.sqlite3`.
 * A missing file is created with mode 0600 (folder 0700). Processes open it read-only unless they are writers (worker, `import_address_directory`, `seed_local_address_directory`, `setup_instance`, `migrate`; never the web processes). Web and worker run on the same host with the same settings. No network file system.
 * `python manage.py setup_instance` (below) creates the file and tables. Local development only: `python manage.py migrate addresses --database=addresses` (`migrate` alone never creates them). On a server never run it by hand (D-076): run `leg-setup.service` (`docs/DEPLOYMENT.md`, 10.2: it must be stopped before a start runs it again); a hand-run as `root` would create a root-owned 0600 file the service cannot open (`docs/DEPLOYMENT.md`, 10.2, "Repair").
 * **Schema changes (D-075, D-076):** public catalogue rows are disposable. `setup_instance` creates a missing file or rebuilds a file whose schema differs from the models, then queues the official import in MariaDB. It never downloads during setup and never deletes application data. A current clean schema is not requeued. Normal CSV refresh is generation-based and atomic; it never deletes the file.
@@ -129,6 +129,7 @@ Each instance sets its values in the environment (`.env.example`, D-013, D-037).
 * Sender of emails and address for the messages of the contact form: the chapter "Email" of the administration (`GraphConfiguration`, D-116); the server does not read them. Without a sender no email is sent.
 * `INSTANCE_PRIVACY_URL`: absolute `https://` URL of the privacy notice. Required outside `APP_ENV=local`; the administration value wins.
 * `INSTANCE_WEBSITE_URL`: absolute `https://` URL of the website (optional fallback).
+* `LEG_INSTANCE` and `LEG_WEB_PORT` (D-147, required outside `APP_ENV=local`): the identifier of the instance on its host (a lowercase letter, then at most eleven lowercase letters or digits) and the local port of its Gunicorn (1024 to 65535). The host-level paths (lock files, maintenance page, dump status, default address directory and log folder) derive from the identifier; it must match the systemd template units of the instance (`docs/DEPLOYMENT.md`, section 2.7).
 
 Email delivery (D-038):
 
@@ -188,7 +189,7 @@ The scheduler is decided with the hosting (D-008, D-037, D-038, D-041).
 
 ### Setup of the instance and initial system administrator
 
-D-005, D-041, D-076. `python manage.py setup_instance` is idempotent and runs before the services start (on a server via `leg-setup.service` once per boot and in every update, `docs/DEPLOYMENT.md`, sections 8.0 and 12.3; locally by hand, `docs/STARTUP.md`). It:
+D-005, D-041, D-076. `python manage.py setup_instance` is idempotent and runs before the services start (on a server via `leg-setup@<instance>.service` once per boot and in every update, `docs/DEPLOYMENT.md`, sections 8.0 and 12.3; locally by hand, `docs/STARTUP.md`). It:
 
 1. applies pending migrations (`migrate --noinput`);
 2. only while the account table is completely empty and `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` is set, creates the initial system administrator with `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD`;

@@ -8,6 +8,9 @@ from pathlib import Path
 from unittest import TestCase, mock
 
 from django.conf import settings
+from django.test import override_settings
+
+from leg_platform import instance_layout
 
 from leg_platform.tests.test_server_scripts import load
 from leg_platform.vulnerabilities import gate, maintenance
@@ -57,7 +60,18 @@ class TemplateTests(TestCase):
         output = maintenance_page.write("LEG Muster", "https://www.example.org", folder / "out" / "page.html")
         text = output.read_text(encoding="utf-8")
         self.assertIn("LEG Muster", text)
-        self.assertEqual(maintenance_page.main(["LEG", "ftp://x"]), 2)
+        layout = instance_layout.layout("stage", root=folder)
+        self.assertEqual(maintenance_page.main(["stage", "LEG", "ftp://x"], layout=layout), 2)
+        self.assertEqual(maintenance_page.main(["stage", "LEG Muster"], layout=layout), 0)
+        self.assertTrue(layout.maintenance_page.is_file())
+        self.assertFalse(instance_layout.layout("production", root=folder).maintenance_page.exists())
+        self.assertEqual(maintenance_page.main(["LEG"]), 2)
+
+    def test_the_script_refuses_an_instance_outside_the_registry(self):
+        # Without a layout from the test the script asks the root-owned registry of the server, which this machine
+        # does not have (or which does not list the name): refused, nothing written.
+        self.assertEqual(maintenance_page.main(["../etc", "LEG"]), 2)
+        self.assertEqual(maintenance_page.main(["nosuchinstance", "LEG"]), 2)
 
 
 class GatePageTests(TestCase):
@@ -78,7 +92,8 @@ class GatePageTests(TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         installed = folder / "page.html"
         installed.write_text(page, encoding="utf-8", newline="\n")
-        with mock.patch.object(maintenance, "INSTALLED", installed):
+        layout = mock.Mock(maintenance_page=installed, lock_state=folder / "locked", request_flag=folder / "flag")
+        with override_settings(INSTANCE_LAYOUT=layout):
             statuses, body = self.call()
         status, headers = statuses[0]
         self.assertEqual(status, "503 Service Unavailable")
@@ -91,9 +106,18 @@ class GatePageTests(TestCase):
         self.assertNotIn(b"503", body)
 
     def test_without_the_file_a_plain_text_and_never_the_portal(self):
-        with mock.patch.object(maintenance, "INSTALLED", Path(tempfile.gettempdir()) / "missing-leg-page.html"):
+        missing = mock.Mock(maintenance_page=Path(tempfile.gettempdir()) / "missing-leg-page.html")
+        with override_settings(INSTANCE_LAYOUT=missing):
             statuses, body = self.call()
         status, headers = statuses[0]
         self.assertEqual(status, "503 Service Unavailable")
         self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
         self.assertNotEqual(body, b"app")
+
+    def test_without_a_layout_every_request_is_refused(self):
+        # Fail closed (D-147): no INSTANCE_LAYOUT counts as locked; the portal is never served.
+        statuses = []
+        with override_settings(INSTANCE_LAYOUT=None):
+            body = gate.LockGate(lambda e, s: [b"app"])({}, lambda status, headers: statuses.append(status))
+        self.assertEqual(statuses, ["503 Service Unavailable"])
+        self.assertNotEqual(b"".join(body), b"app")

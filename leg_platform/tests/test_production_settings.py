@@ -150,6 +150,8 @@ def child_environment(**overrides):
             "DB_NAME": "leg_platform",
             "DB_USER": "leg_platform",
             "DB_PASSWORD": TEST_DB_PASSWORD,
+            "LEG_INSTANCE": "production",
+            "LEG_WEB_PORT": "8000",
         }
     )
     env.update(overrides)
@@ -289,7 +291,7 @@ class ProductionSettingsModuleTests(SimpleTestCase):
                 self.assert_refused(app_env, "smtp_password_with_graph", "EMAIL_SMTP_PASSWORD")
                 message = child_result(app_env)["refusals"]["smtp_password_with_graph"]["message"]
                 self.assertNotIn(SMTP_TEST_PASSWORD, message)
-                self.assertIn("/etc/leg-platform/app.env", message)
+                self.assertIn("/etc/leg-platform/<instance>.env", message)
 
     def test_the_moved_addresses_refuse_start(self):
         # D-116: the sender and the contact address live in the E-Mail chapter; a value left in the environment is refused.

@@ -23,6 +23,7 @@ import threading
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
+from django.conf import settings
 from django.db import DatabaseError, connections, transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -35,10 +36,15 @@ from .models import BuildingLookup, HousekeepingError, HousekeepingStatus, Impor
 
 logger = logging.getLogger(__name__)
 
+
+def backup_status_path():
+    """The status file of the housekeeping dump of THIS instance (``/var/lib/leg-platform-backup-<instance>/...``,
+    D-147), written by its backup unit (docs/DEPLOYMENT.md, section 12.5). Read only: the web service user cannot read
+    the backup directory itself, and never the status file of another instance."""
+    return settings.INSTANCE_LAYOUT.backup_status_file
+
+
 DEFAULT_ALIAS = "default"
-# The status file of the housekeeping dump, written by the backup unit (docs/DEPLOYMENT.md, section 12.5). Read only:
-# the web service user cannot read the backup directory itself.
-BACKUP_STATUS_PATH = Path("/var/lib/leg-platform-backup/housekeeping-backup.json")
 BACKUP_MAX_AGE = timedelta(hours=2)
 BACKUP_STATUS_MAX_BYTES = 4096
 # A backup time more than this in the future is not trusted (clock skew tolerance).
@@ -211,7 +217,7 @@ def _sqlite_result(state, message, size_before=None, size_after=None):
 
 def read_backup_status(path=None):
     """The backup status file: ``(dict, "")`` or ``(None, message code)``. Read only; never changes the file."""
-    path = path or BACKUP_STATUS_PATH
+    path = path or backup_status_path()
     try:
         # O_NONBLOCK: an open of a FIFO does not wait for a writer; the S_ISREG check below refuses it.
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))

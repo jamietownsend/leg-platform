@@ -1,6 +1,6 @@
 # Deploying LEG-Platform to a VPS (Runbook for an Operator or Another AI Assistant)
 
-Target: the Ittigen instance on an Infomaniak "VPS Lite" (D-008). Other instances use the same structure (D-013); instance values come from the configuration, never from this document. The commands are unverified on a real server. **UNVERIFIED** = the operator must verify a technical fact. **DECISION** = owner decision needed if not recorded.
+Target: the Ittigen instances (stage and production) on one Infomaniak "VPS Lite" (D-008, D-147). Other instances use the same structure (D-013); instance values come from the configuration, never from this document. One host runs one or more instances side by side, each named by its identifier `<ID>` (section 2.7). The commands are unverified on a real server. **UNVERIFIED** = the operator must verify a technical fact. **DECISION** = owner decision needed if not recorded.
 
 **No stage or production deployment before the deployment gates of `README.md` ("Current Status", "Deployment gates") are met, unless the owner decides otherwise in writing. The owner approves each production deployment (`docs/OPERATIONS.md` section 2 rule 4, step E1).**
 
@@ -40,7 +40,10 @@ Initial installation of a fresh VPS (sections 2 to 10) and updates of an existin
 
 ### 0.4 Conventions
 
-Bash as the named operator with `sudo`, `set -euo pipefail`, tracing off (`set +o history` first); each invocation may use a fresh shell. Placeholders (`<HOST>`, `<COMMIT_SHA>`) come from the instance record, inspection or release selection; never invent them. No `|| true`.
+Bash as the named operator with `sudo`, `set -euo pipefail`, tracing off (`set +o history` first); each invocation may use a fresh shell. Placeholders (`<HOST>`, `<COMMIT_SHA>`, `<ID>`, `<PORT>`) come from the instance record, inspection or release selection; never invent them. No `|| true`.
+
+* **`<ID>`** is the identifier of the instance the step acts on (2.7, D-147), for example `production` or `stage`. Every command of a step uses one `<ID>`; a step "per instance" is repeated for each identifier of the registry (`/etc/leg-platform/instances`). In unit files the same name is `%i` (systemd template units).
+* **Never** run a step of one instance with a name of another (another `<ID>`, port, host name, database or service user). Steps marked **host** run once per server (packages, firewall, MariaDB, nginx base, the registry).
 
 ### 0.5 Entry point: "Deploy to stage" or "Deploy to production"
 
@@ -54,7 +57,7 @@ Bash as the named operator with `sudo`, `set -euo pipefail`, tracing off (`set +
 ### 0.6 One-time instance record, reused on every deployment
 
 * A **non-secret** record outside the checkout (e.g. `/etc/leg-platform/deployment-stage.md`, `deployment-production.md`). Never `source` it. No passwords, tokens, keys, environment-file contents, personal data.
-* Contents: target and access; OS, paths, service user, wrapper, service names; environment file paths, mail mode; Git source, running full SHA, CI evidence, accepted stage SHA; maintenance policy, backup/restore procedure, off-server target, retention, incident contact; last deployment (date, old and new SHA, backup identifier, results, 13.1).
+* Contents: target and access; the instance identifier `<ID>`, its Gunicorn port `<PORT>` and host name (2.7); OS, paths, service user, wrapper, service names; environment file paths, mail mode; Git source, running full SHA, CI evidence, accepted stage SHA; maintenance policy, backup/restore procedure, off-server target, retention, incident contact; last deployment (date, old and new SHA, backup identifier, results, 13.1).
 * Missing on an existing instance: reconstruct it by read-only inspection and persist it before the first update. Never ask the owner to recreate O-1 to O-23.
 
 ### 0.7 First installation versus repeat deployment
@@ -67,14 +70,14 @@ Ask in plain language with consequence and recommendation. Never ask again for a
 
 ### 0.9 What is automated and what is not (D-076)
 
-The operator provides only: an **empty** MariaDB database with its one account (3.4), `/etc/leg-platform/app.env` (section 5), HTTPS/DNS/proxy (section 7). `leg-setup.service` does the rest at the first start: tables, first system administrator, SQLite file of the address directory.
+The operator provides per instance only: an **empty** MariaDB database with its one account (3.4), `/etc/leg-platform/<ID>.env` (section 5), HTTPS/DNS/proxy (section 7). `leg-setup@<ID>.service` does the rest at the first start: tables, first system administrator, SQLite file of the address directory.
 
 ## 1. One-time owner decisions and discoverable inputs
 
 Initial-setup checklist, not a questionnaire for every deployment. Use recorded decisions first. Ask one focused question at a time, only for an unresolved decision needed for the next step. Keep approvals in the hand-over (13.1). Infomaniak operates stage and production (D-074). Proposals in brackets.
 
 * **O-1** Written release of the gates and approval of this deployment (every production deployment).
-* **O-2** `APP_ENV` `stage` or `production` (identical settings, D-070). Stage sends real emails (5.4). Stage to production = new database and secrets (`docs/OPERATIONS.md` E2). Separate stage server open (D-008).
+* **O-2** `APP_ENV` `stage` or `production` (identical settings, D-070). Stage sends real emails (5.4). Stage to production = new database and secrets (`docs/OPERATIONS.md` E2). Stage and production run on the same server as two instances (owner decision 2026-12-21, D-147); if the disk runs short, stage is removed and testing is local only.
 * **O-3** One own host name, never a website path (D-025). Who sets DNS (A, optionally AAAA).
 * **O-4** Operator accounts with **public** SSH keys. SSH source restriction in the Infomaniak firewall.
 * **O-5** OS image [Ubuntu 26.04 LTS; Ubuntu 24.04 LTS, Debian 13].
@@ -94,7 +97,7 @@ Initial-setup checklist, not a questionnaire for every deployment. Use recorded 
 * **O-19** Update policy [OS security updates automatic, no automatic reboot; MariaDB repository updates monthly by hand].
 * **O-20** HSTS `includeSubDomains` (default off, D-028) and when to move from the short test value to one year.
 * **O-21** Public IPv6 and AAAA record (**UNVERIFIED**).
-* **O-22** Delivered CPU, RAM, disk incl. import/backup space. Paid upgrade only if needed.
+* **O-22** Delivered CPU, RAM, disk incl. import/backup space (two instances: 2.6). Paid upgrade only if needed.
 * **O-23** MariaDB on `127.0.0.1` only. `docs/SECURITY.md` section 9 requires encrypted transport: the owner confirms loopback satisfies it (D-028).
 
 ## 2. Server baseline
@@ -160,7 +163,7 @@ sudo ufw --force enable
 sudo ufw status verbose
 ```
 
-From a different machine `timeout 5 bash -c '</dev/tcp/<SERVER_IP>/3306'` must fail. MariaDB (3306) and Gunicorn (8000) must never be reachable from outside.
+From a different machine `timeout 5 bash -c '</dev/tcp/<SERVER_IP>/3306'` must fail. MariaDB (3306) and Gunicorn (the `LEG_WEB_PORT` of every instance, for example 8000 and 8001) must never be reachable from outside.
 
 ### 2.5 Automatic security updates
 
@@ -179,34 +182,91 @@ sudo unattended-upgrade --dry-run --debug 2>&1 | tail -n 15
 
 * Time: `timedatectl show -p NTPSynchronized --value` must print `yes` (else enable time synchronisation). The time zone stays UTC. A timer whose time has to fit the application's schedule names the application's time zone (`TIME_ZONE = "Europe/Zurich"` in `leg_platform/settings.py`) in its `OnCalendar=` line (12.2, 12.5); without it systemd uses the server's UTC.
 * Swap (2 GB RAM, none present, O-22): `sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`. Check `swapon --show`. If `swapon` fails (**UNVERIFIED** `fallocate` support), stop and ask.
-* Disk: record `df -h /`. Reserve the import space of 10.2.
+* Disk: record `df -h /`. Reserve the import space of 10.2 **per instance**: each instance has its own address directory (D-075, D-147). National directory (production): about 4 GB steady (two generations of about 1.7 GB, plus PV plants and indexes) and about 6 GB at the peak of an import (plus the 3 GiB free-space check). Stage with `ADDRESS_DIRECTORY_CANTONS=BE`: about 0.3 GB per generation (estimate, **UNVERIFIED**), but its first import after a `VACUUM` or a schema rebuild still needs the 3 GiB check free. On the 19 GB disk of the VPS Lite (F-4) both instances fit only with care: OS, packages and two venvs (about 4 GB), MariaDB with two databases and the local dumps (14 days each, 12.2), the journal and the logs. Measure `df -h /` and `du -sh /var/lib/leg-platform-* /var/backups/leg-platform-*` after the first import of each instance and report (F-4). **If the free space falls below what one import needs, stage is removed (owner fallback, D-147: 12.9) before production is touched.**
 
-### 2.7 Service user and directories
+### 2.7 Instances, naming scheme, service users and directories (D-147)
+
+One server runs one or more instances side by side (the Ittigen host: `stage` and `production`, owner decision 2026-12-21). Each is a full, separate instance (D-013): own database and accounts, own secrets and environment file, own service user, own state, log, lock and backup folders, own units and own Gunicorn port. A host with one instance uses the same scheme with one identifier.
+
+**Identifier `<ID>`:** a lowercase letter followed by at most eleven lowercase letters or digits (`production`, `stage`). No `-`, `_`, `.` or `/`: it can leave no folder, needs no systemd escaping (`%i` equals `%I`) and is no SQL wildcard. Every name below is derived from it in one place, `leg_platform/instance_layout.py`; the application reads its `<ID>` from `LEG_INSTANCE` of its environment file, the root tools from the instance argument of their unit and check it against the registry.
+
+**Naming scheme** (one instance; the second column is an example host with two):
+
+| What | Name for `<ID>` | `production` / `stage` |
+|---|---|---|
+| Service user and group | `leg-platform-<ID>` | `leg-platform-production` / `leg-platform-stage` |
+| Code, venv, branding files | `/opt/leg-platform/<ID>/app`, `/opt/leg-platform/<ID>/venv`, `/opt/leg-platform/<ID>/instance-static` | `/opt/leg-platform/production/...` / `/opt/leg-platform/stage/...` |
+| Environment file | `/etc/leg-platform/<ID>.env` (`LEG_INSTANCE=<ID>`, `LEG_WEB_PORT=<PORT>`) | `production.env` / `stage.env` |
+| State (address directory, lock request flag) | `/var/lib/leg-platform-<ID>` (`StateDirectory=leg-platform-%i`) | `/var/lib/leg-platform-production` / `...-stage` |
+| Logs, runtime | `/var/log/leg-platform-<ID>`, `/run/leg-platform-<ID>` (`LogsDirectory=`, `RuntimeDirectory=leg-platform-%i`) | |
+| Lock of the portal, accepted advisories, run lock | `/var/lib/leg-platform-lock-<ID>/` (`locked`, `accepted-advisories`, `.run.lock`) | |
+| Lock request flag | `/var/lib/leg-platform-<ID>/lock-request` | |
+| Static files, maintenance page | `/var/www/leg-platform-<ID>/static/`, `/var/www/leg-platform-<ID>/maintenance/leg-maintenance.html` | |
+| Backups, backup user and MariaDB account | `/var/backups/leg-platform-<ID>`, system user `leg-backup-<ID>`, `'leg-backup-<ID>'@'localhost'` | |
+| Housekeeping dump status | `/var/lib/leg-platform-backup-<ID>/housekeeping-backup.json` | |
+| Automatic update state | `/var/lib/leg-security-update-<ID>/attempts.json` | |
+| Database and application account | `leg_platform_<ID>`, `'leg_platform_<ID>'@'127.0.0.1'` | `leg_platform_production` / `leg_platform_stage` |
+| Units | `leg-setup@<ID>.service`, `leg-platform-{web,mail,imports,tasks}@<ID>.service`, `leg-platform-tasks@<ID>.timer`, `leg-lock@<ID>.{path,service}`, `leg-security-update@<ID>.{service,timer}`, `leg-backup@<ID>.{service,timer}`, `leg-housekeeping-{backup,cleanup}@<ID>.{service,timer}` | |
+| Gunicorn | `127.0.0.1:<PORT>` (`LEG_WEB_PORT`) | `8000` / `8001` |
+| Management wrapper, unlock | `leg-manage <ID> web ...`, `leg-unlock <ID>` | |
+| nginx | `/etc/nginx/sites-available/leg-platform-<ID>`, `/etc/nginx/snippets/leg-platform-<ID>-proxy.conf`, zones `leg_requests_<ID>`, `leg_uploads_<ID>`, log `/var/log/nginx/leg-platform-<ID>.access.log` | |
+
+Shared by all instances of the host (**host** steps): the registry `/etc/leg-platform/instances`, the folders `/opt/leg-platform` and `/etc/leg-platform`, the wrapper scripts (`leg-manage`, `leg-unlock`, `leg-backup`, `leg-housekeeping-backup`, `leg-housekeeping-cleanup` in `/usr/local/sbin`), the unit templates in `/etc/systemd/system`, MariaDB, nginx with its `http` settings (7.2) and the default server that refuses unknown host names. Another site on the same nginx (for example the static homepage of the website) keeps its own files; no step of this runbook changes them.
+
+**Registry (host, root-owned):** the root tools act only on an instance listed there, one identifier per line (`#` starts a comment line). They refuse it when it is a link, not a regular file, not owned by root, or writable by group or others, or when one of its folders is (`instance_layout.read_registry`):
 
 ```bash
-sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin leg-platform
 sudo install -d -m 0755 -o root -g root /opt/leg-platform
 sudo install -d -m 0750 -o root -g root /etc/leg-platform
-sudo install -d -m 0755 -o root -g root /var/www/leg-platform /var/www/acme
-sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin leg-backup
-sudo install -d -m 0700 -o leg-backup -g leg-backup /var/backups/leg-platform
+sudo install -m 0644 -o root -g root /dev/null /etc/leg-platform/instances
+printf '%s\n' '<ID>' | sudo tee -a /etc/leg-platform/instances >/dev/null      # once per instance
+sudo stat -c '%a %U:%G %n' /etc/leg-platform /etc/leg-platform/instances        # 750 root:root, 644 root:root
+sudo cat /etc/leg-platform/instances
 ```
 
-The service user owns nothing and cannot log in. Code and venv stay root-owned and read-only for it. `leg-backup` runs only the three backup units and owns only the backup folder and the status folder (12.2, 12.5; D-119). Check: `id leg-platform` and `id leg-backup` show no extra groups.
+`/etc/leg-platform` is 0750: the service users cannot list it; the root tools read the registry as root. The file holds no secret.
+
+**Per instance** (once for each `<ID>`; `<ID>` must already be in the registry):
+
+```bash
+sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin leg-platform-<ID>
+sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin leg-backup-<ID>
+sudo install -d -m 0750 -o root -g leg-platform-<ID> /opt/leg-platform/<ID>
+sudo install -d -m 0755 -o root -g root /var/www/leg-platform-<ID> /var/www/acme
+sudo install -d -m 0751 -o root -g leg-platform-<ID> /var/lib/leg-platform-lock-<ID>
+sudo install -d -m 0700 -o leg-backup-<ID> -g leg-backup-<ID> /var/backups/leg-platform-<ID>
+```
+
+* The service user owns nothing and cannot log in. Code and venv stay root-owned and read-only for it.
+* `leg-backup-<ID>` runs only the three backup units of its instance and owns only its backup folder and its status folder (12.2, 12.5; D-119). Check: `id leg-platform-<ID>` and `id leg-backup-<ID>` show no extra groups.
+* **Isolation between the instances (D-147).** A service user can neither read nor write the environment file, state, logs, lock folder, venv, code or backups of another instance:
+
+| Path | Owner, mode | The own service user | Another instance's service user |
+|---|---|---|---|
+| `/etc/leg-platform/<ID>.env` | `root:root` 0600, folder 0750 | no access (systemd reads it) | no access |
+| `/opt/leg-platform/<ID>` (code, venv) | `root:leg-platform-<ID>` 0750, contents root-owned | reads, never writes | no access |
+| `/var/lib/leg-platform-<ID>` | `leg-platform-<ID>` 0700 (`StateDirectoryMode=0700` in every unit and in `leg-manage`) | owns | no access |
+| `/var/log/leg-platform-<ID>` | `leg-platform-<ID>` 0700 (`LogsDirectoryMode=0700`) | owns | no access |
+| `/var/lib/leg-platform-lock-<ID>` | `root:leg-platform-<ID>` 0751, `locked` and `accepted-advisories` 0640 | reads, never writes | tests a known name only (nginx needs that, 7.2); cannot list or read |
+| `/var/backups/leg-platform-<ID>` | `leg-backup-<ID>` 0700, dumps 0600 | no access | no access |
+| `/var/lib/leg-platform-backup-<ID>` | `leg-backup-<ID>:leg-platform-<ID>` 0750, `housekeeping-backup.json` 0640 (12.5) | reads the status file | no access |
+| `/var/www/leg-platform-<ID>` | `root:root` 0755, files 0644 | reads (public content) | reads (public content) |
+
+  Check (V80, after section 8 and 12.6): `sudo stat -c '%a %U:%G %n'` on every path of the table matches it; for each pair of instances `<A>` and `<B>`: `sudo -u leg-platform-<B> ls /var/lib/leg-platform-<A> /var/log/leg-platform-<A> /opt/leg-platform/<A> /var/lib/leg-platform-lock-<A> /var/backups/leg-platform-<A> /var/lib/leg-platform-backup-<A>` fails six times (permission denied), `sudo -u leg-platform-<B> cat /etc/leg-platform/<A>.env` fails, `sudo -u leg-platform-<B> touch /var/lib/leg-platform-lock-<A>/x` fails; `sudo -u leg-platform-<A> test -r /var/lib/leg-platform-lock-<A> && echo readable` prints `readable`.
 
 ## 3. MariaDB 12.3 LTS
 
 Preconditions: section 2 complete. MariaDB 12.3 is the LTS series (EOL 2029-06-12). The application minimum is 10.11 (D-015, D-030).
 
-### 3.1 Create the secrets file skeleton and the database passwords (never printed)
+### 3.1 Create the secrets file skeleton and the database passwords (never printed; per instance)
 
-**Initial installation only; updates skip this section.** If `/etc/leg-platform/app.env` exists: do not run `install /dev/null`, append duplicate keys or regenerate secrets. Resume only the missing setup.
+**Initial installation only; updates skip this section.** If `/etc/leg-platform/<ID>.env` exists: do not run `install /dev/null`, append duplicate keys or regenerate secrets. Resume only the missing setup.
 
 ```bash
-sudo install -m 0600 -o root -g root /dev/null /etc/leg-platform/app.env
+sudo install -m 0600 -o root -g root /dev/null /etc/leg-platform/<ID>.env
 sudo python3 - <<'PY'
 import secrets
-with open("/etc/leg-platform/app.env", "a", encoding="utf-8") as env:
+with open("/etc/leg-platform/<ID>.env", "a", encoding="utf-8") as env:
     for name in ("DB_PASSWORD",):
         env.write(f"{name}={secrets.token_urlsafe(32)}\n")
     env.write(f"DJANGO_SECRET_KEY={secrets.token_urlsafe(64)}\n")
@@ -214,7 +274,7 @@ PY
 sudo ls -l /etc/leg-platform
 ```
 
-Check: `-rw------- root root`; `sudo grep -c '^DB_PASSWORD=' /etc/leg-platform/app.env` prints `1`. Never display the file. One environment file serves all services (D-075).
+Check: `-rw------- root root`; `sudo grep -c '^DB_PASSWORD=' /etc/leg-platform/<ID>.env` prints `1`. Never display the file. One environment file serves all services of the instance (D-075); every instance has its own file, its own `DB_PASSWORD` and its own `DJANGO_SECRET_KEY` (never copied from another instance, D-013, D-070).
 
 ### 3.2 Install from the official repository
 
@@ -282,34 +342,34 @@ sudo mariadb -e "SHOW CREATE USER 'root'@'localhost'"   # ... USING 'invalid' OR
 sudo mariadb -e "SHOW DATABASES"      # no 'test' database
 ```
 
-`JSON_VALUE` shows only the first of two methods: `root` and `mysql` have `mysql_native_password` with the impossible hash `'invalid'` **or** `unix_socket`, so only the socket logs in. **STOP** if `SHOW CREATE USER` shows a real password hash for `root`, or the list shows any other account (after 3.4 also `leg_platform@127.0.0.1`).
+`JSON_VALUE` shows only the first of two methods: `root` and `mysql` have `mysql_native_password` with the impossible hash `'invalid'` **or** `unix_socket`, so only the socket logs in. **STOP** if `SHOW CREATE USER` shows a real password hash for `root`, or the list shows any other account (after 3.4 also `leg_platform_<ID>@127.0.0.1` per instance and, after 12.2, `leg-backup-<ID>@localhost`).
 
 Remove anonymous users or a `test` database if present (`DROP USER`, `DROP DATABASE test`) and report it.
 
-### 3.4 Application database and account (exactly the privileges of `docs/INSTALLATION.md`)
+### 3.4 Application database and account (exactly the privileges of `docs/INSTALLATION.md`; per instance)
 
-`utf8mb4` / `utf8mb4_uca1400_ai_ci` for every database of the instance (D-030, D-031). The grant uses `\_` so the underscore is no wildcard. The password goes from the protected file into a shell variable and to standard input only:
+`utf8mb4` / `utf8mb4_uca1400_ai_ci` for every database of the instance (D-030, D-031). Database and account are `leg_platform_<ID>` (2.7); each account has privileges on its own database only. The grant uses `\_` so the underscore is no wildcard (MariaDB `GRANT`: `_` and `%` are wildcards in database names). The password goes from the protected file into a shell variable and to standard input only:
 
 ```bash
-db_password=$(sudo sed -n 's/^DB_PASSWORD=//p' /etc/leg-platform/app.env)
+db_password=$(sudo sed -n 's/^DB_PASSWORD=//p' /etc/leg-platform/<ID>.env)
 sudo mariadb <<SQL
-CREATE DATABASE \`leg_platform\` CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci;
-CREATE USER 'leg_platform'@'127.0.0.1' IDENTIFIED BY '${db_password}';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX ON \`leg\_platform\`.* TO 'leg_platform'@'127.0.0.1';
+CREATE DATABASE \`leg_platform_<ID>\` CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci;
+CREATE USER 'leg_platform_<ID>'@'127.0.0.1' IDENTIFIED BY '${db_password}';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX ON \`leg\_platform\_<ID>\`.* TO 'leg_platform_<ID>'@'127.0.0.1';
 SQL
 unset db_password
-sudo mariadb -e "SHOW GRANTS FOR 'leg_platform'@'127.0.0.1'; SELECT SCHEMA_NAME, DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'leg_platform'"
+sudo mariadb -e "SHOW GRANTS FOR 'leg_platform_<ID>'@'127.0.0.1'; SELECT SCHEMA_NAME, DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'leg_platform_<ID>'"
 ```
 
-Expected: one grant line with those eight privileges on `leg\_platform`.*, no global privilege except `USAGE`; database `utf8mb4` / `utf8mb4_uca1400_ai_ci`. No `REFERENCES` (D-049). Migration/runtime account split is open (D-008).
+Expected: one grant line with those eight privileges on `leg\_platform\_<ID>`.*, no global privilege except `USAGE`; database `utf8mb4` / `utf8mb4_uca1400_ai_ci`. No `REFERENCES` (D-049). Migration/runtime account split is open (D-008).
 
 ### 3.5 Address directory (D-033, D-049, D-052, D-075)
 
 Nothing to create by hand; no separate database or account.
 
-* Own SQLite file `/var/lib/leg-platform/address-directory.sqlite3` (`ADDRESS_DIRECTORY_FILE` can name another absolute path outside the repository).
-* systemd creates `/var/lib/leg-platform` (`StateDirectory=leg-platform`, section 8 and the wrapper of 6.1). Do **not** `mkdir` or `chown` it.
-* `leg-setup.service` (8.0) creates the file (mode 0600) and its tables at the first start.
+* Own SQLite file `/var/lib/leg-platform-<ID>/address-directory.sqlite3` (`ADDRESS_DIRECTORY_FILE` can name another absolute path outside the repository).
+* systemd creates `/var/lib/leg-platform-<ID>` (`StateDirectory=leg-platform-%i` with `StateDirectoryMode=0700`, section 8 and the wrapper of 6.1). Do **not** `mkdir` or `chown` it.
+* `leg-setup@<ID>.service` (8.0) creates the file (mode 0600) and its tables at the first start.
 * The plant register (D-117) uses the same folder. Its ZIP (at most 64 MiB) and the extracted file (at most 128 MiB) are temporary files next to the directory file (not `/tmp`), removed when the import ends. The daily run downloads only with at least 3 GiB free on this disk (10.2); otherwise the plant import is refused. The plant tables add about 30 to 40 MB per generation (estimate, **UNVERIFIED**).
 * Public data, **not part of any backup** (12.1). After a restore the daily run (8.3) imports it after the configured time (default 03:00; an empty directory is due every 24 hours), or an administrator presses the button. Until then: no address suggestions.
 
@@ -317,7 +377,7 @@ Nothing to create by hand; no separate database or account.
 
 Preconditions: O-6, O-8, O-9 answered; commit hash known; sections 2 and 3 complete.
 
-### 4.1 Build dependencies and code
+### 4.1 Build dependencies (host) and code (per instance)
 
 ```bash
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y git rsync python3-venv python3-dev build-essential pkg-config default-libmysqlclient-dev
@@ -326,26 +386,28 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y git rsync python3-venv py
 `mysqlclient` has no Linux wheels: keep these packages. **STOP** and ask on an `apt` conflict between `libmysqlclient-dev` and MariaDB packages (**UNVERIFIED** on Ubuntu 26.04 and Debian 13).
 
 ```bash
-sudo git clone <REPO_URL_OR_BUNDLE> /opt/leg-platform/app
-sudo git -C /opt/leg-platform/app checkout --detach <COMMIT_SHA>
-sudo git -C /opt/leg-platform/app rev-parse HEAD
-sudo git -C /opt/leg-platform/app status --short
+sudo git clone <REPO_URL_OR_BUNDLE> /opt/leg-platform/<ID>/app
+sudo git -C /opt/leg-platform/<ID>/app checkout --detach <COMMIT_SHA>
+sudo git -C /opt/leg-platform/<ID>/app rev-parse HEAD
+sudo git -C /opt/leg-platform/<ID>/app status --short
 ```
 
 `rev-parse` must print the full 40-character `<COMMIT_SHA>`; `status` must print nothing. **STOP** otherwise. Store no Git credential on the server.
 
-### 4.2 Virtual environment and packages
+### 4.2 Virtual environment and packages (per instance)
+
+Each instance has its own venv; never share or copy one between instances (an editable install names its checkout).
 
 Newest compatible releases (D-015). Gunicorn is a deployment tool, not a project dependency.
 
 ```bash
-sudo python3 -m venv /opt/leg-platform/venv
-sudo /opt/leg-platform/venv/bin/python -m pip install --upgrade pip
-sudo /opt/leg-platform/venv/bin/python -m pip install --upgrade -e /opt/leg-platform/app gunicorn
-sudo /opt/leg-platform/venv/bin/python -m pip check
-sudo /opt/leg-platform/venv/bin/python -m compileall -q /opt/leg-platform/app/leg_platform
-sudo /opt/leg-platform/venv/bin/python --version
-sudo /opt/leg-platform/venv/bin/python -m pip freeze | grep -iE '^(django|mysqlclient|django-axes|django-otp|gunicorn|cryptography|msal|requests)=='
+sudo python3 -m venv /opt/leg-platform/<ID>/venv
+sudo /opt/leg-platform/<ID>/venv/bin/python -m pip install --upgrade pip
+sudo /opt/leg-platform/<ID>/venv/bin/python -m pip install --upgrade -e /opt/leg-platform/<ID>/app gunicorn
+sudo /opt/leg-platform/<ID>/venv/bin/python -m pip check
+sudo /opt/leg-platform/<ID>/venv/bin/python -m compileall -q /opt/leg-platform/<ID>/app/leg_platform
+sudo /opt/leg-platform/<ID>/venv/bin/python --version
+sudo /opt/leg-platform/<ID>/venv/bin/python -m pip freeze | grep -iE '^(django|mysqlclient|django-axes|django-otp|gunicorn|cryptography|msal|requests)=='
 ```
 
 Expected: `No broken requirements found.`; Python 3.12 or newer; Django 6.1.x (allowed `>=6.0.11,<6.2`). Record the last output in the hand-over. No hash pinning of PyPI packages: supply-chain risk, owner accepts or rejects (F-3).
@@ -353,26 +415,27 @@ Expected: `No broken requirements found.`; Python 3.12 or newer; Django 6.1.x (a
 Transformer station scan (D-118), server only: the image and OCR packages of the weekly scan are installed on the server, not in the application's dependencies:
 
 ```bash
-sudo /opt/leg-platform/venv/bin/python -m pip install -r /opt/leg-platform/app/requirements/transformers.txt
-sudo /opt/leg-platform/venv/bin/python -m pip install --no-deps rapidocr-onnxruntime==1.2.3
-sudo /opt/leg-platform/venv/bin/python -m pip check
+sudo /opt/leg-platform/<ID>/venv/bin/python -m pip install -r /opt/leg-platform/<ID>/app/requirements/transformers.txt
+sudo /opt/leg-platform/<ID>/venv/bin/python -m pip install --no-deps rapidocr-onnxruntime==1.2.3
+sudo /opt/leg-platform/<ID>/venv/bin/python -m pip check
 ```
 
-The reader package is installed with `--no-deps` because it declares `opencv-python`, which conflicts with `opencv-python-headless` (both provide `cv2`). Its other requirements are in `requirements/transformers.txt`. The scan uses only the recognition model file of the reader package (`models/ch_PP-OCRv3_rec_infer.onnx`) and never imports the package (D-118, method of 2026-12-01). Memory: a real scan of 63 and of 108 tiles (pictures of 2,560 pixels) peaked at 541 and 561 MiB on a development machine on 2026-12-02 (Django included) and took 3 min 40 s and 6 min 0 s; the offline replay of the same tiles peaks at 0.51 to 0.58 GiB, and at about 0.43 GiB with `MALLOC_MMAP_THRESHOLD_=1048576` in the environment of the process, which this guide does not set. In a container limited to 512 MiB the replay of the 108 tiles is killed for lack of memory without that variable and completes with it; the scan needs more than 512 MiB of free memory unless the variable is set. **UNVERIFIED** on the server, measure at the first scan. The one expected `pip check` message is "rapidocr-onnxruntime 1.2.3 requires opencv-python, which is not installed.". Without these packages the weekly scan records "The map reader is not installed on this server."; nothing else stops. The municipalities of the service area are chosen in the administration ("Gemeinden des Versorgungsgebiets", right `addresses.manage_service_areas`: canton, then municipality, from the list of the imported address directory), never in a file. **After the update to this version the list is empty** (the earlier postal codes cannot be turned into municipalities, D-118 amendment of 2026-12-02): import the address directory once, then choose the municipalities; until then the scan ends with a fixed sentence and the stored stations stay. A scan that is refused for good with "The number of buildings with a transformer station dropped too much." (the application log names the municipality and the two numbers), or the rows of a municipality that was taken out of the service area: `sudo leg-manage web remove_transformer_stations "<municipality>"` removes the stored rows of that one municipality and the rows of scans by postal code (before 2026-12-02) of its buildings (refused while an import, a scan or the housekeeping runs; one security event, committed first, then the rows are deleted). **Run `sudo leg-manage web scan_transformer_stations` right after it:** while rows of other municipalities remain, the next run of `fill_transformer_circuits` (scheduled tasks) removes the derived circuits of the open locations of that municipality until a scan has stored it anew; circuits chosen by hand stay. If it was the only municipality with rows, no station is left, the directory cannot answer, and nothing is derived or removed until the next successful scan. Never change the table by hand. The scan reads the public BKW map server over HTTPS (`qgisserver-extern.bkw.ch`, outbound port 443, D-118) and the boundaries of the chosen municipalities from `api3.geo.admin.ch`; the server must reach both. Requests per scan: one boundary per municipality, one map tile per cell (63 and 108 for the two measured municipalities, 300 at most) and at most 60 small pictures of single dots whose label was not readable (7 and 0 in the two measured municipalities), all at least one second apart.
+The reader package is installed with `--no-deps` because it declares `opencv-python`, which conflicts with `opencv-python-headless` (both provide `cv2`). Its other requirements are in `requirements/transformers.txt`. The scan uses only the recognition model file of the reader package (`models/ch_PP-OCRv3_rec_infer.onnx`) and never imports the package (D-118, method of 2026-12-01). Memory: a real scan of 63 and of 108 tiles (pictures of 2,560 pixels) peaked at 541 and 561 MiB on a development machine on 2026-12-02 (Django included) and took 3 min 40 s and 6 min 0 s; the offline replay of the same tiles peaks at 0.51 to 0.58 GiB, and at about 0.43 GiB with `MALLOC_MMAP_THRESHOLD_=1048576` in the environment of the process, which this guide does not set. In a container limited to 512 MiB the replay of the 108 tiles is killed for lack of memory without that variable and completes with it; the scan needs more than 512 MiB of free memory unless the variable is set. **UNVERIFIED** on the server, measure at the first scan. The one expected `pip check` message is "rapidocr-onnxruntime 1.2.3 requires opencv-python, which is not installed.". Without these packages the weekly scan records "The map reader is not installed on this server."; nothing else stops. The municipalities of the service area are chosen in the administration ("Gemeinden des Versorgungsgebiets", right `addresses.manage_service_areas`: canton, then municipality, from the list of the imported address directory), never in a file. **After the update to this version the list is empty** (the earlier postal codes cannot be turned into municipalities, D-118 amendment of 2026-12-02): import the address directory once, then choose the municipalities; until then the scan ends with a fixed sentence and the stored stations stay. A scan that is refused for good with "The number of buildings with a transformer station dropped too much." (the application log names the municipality and the two numbers), or the rows of a municipality that was taken out of the service area: `sudo leg-manage <ID> web remove_transformer_stations "<municipality>"` removes the stored rows of that one municipality and the rows of scans by postal code (before 2026-12-02) of its buildings (refused while an import, a scan or the housekeeping runs; one security event, committed first, then the rows are deleted). **Run `sudo leg-manage <ID> web scan_transformer_stations` right after it:** while rows of other municipalities remain, the next run of `fill_transformer_circuits` (scheduled tasks) removes the derived circuits of the open locations of that municipality until a scan has stored it anew; circuits chosen by hand stay. If it was the only municipality with rows, no station is left, the directory cannot answer, and nothing is derived or removed until the next successful scan. Never change the table by hand. The scan reads the public BKW map server over HTTPS (`qgisserver-extern.bkw.ch`, outbound port 443, D-118) and the boundaries of the chosen municipalities from `api3.geo.admin.ch`; the server must reach both. Requests per scan: one boundary per municipality, one map tile per cell (63 and 108 for the two measured municipalities, 300 at most) and at most 60 small pictures of single dots whose label was not readable (7 and 0 in the two measured municipalities), all at least one second apart.
 
 ### 4.3 Directory layout
 
 | Path | Content | Rights |
 |---|---|---|
-| `/opt/leg-platform/app` | code at `<COMMIT_SHA>` | root-owned, read-only for the service user |
-| `/opt/leg-platform/venv` | virtual environment | same |
-| `/opt/leg-platform/instance-static` | branding files (public only) | same |
-| `/etc/leg-platform/app.env` | environment file | 0600 root |
-| `/var/lib/leg-platform` | state directory created by systemd through `StateDirectory=leg-platform` in the setup, web, scheduled-tasks and import worker units (address directory file, not backed up) | owned by the service user and group (`User=`/`Group=` of the unit, `leg-platform` here), mode 0755 (`StateDirectoryMode=` default); the file 0600. Never `mkdir`, `chown` or `ReadWritePaths=` by hand (8.0) |
-| `/var/www/leg-platform/static` | collected static files served by nginx | root-owned |
-| `/var/backups/leg-platform` | local dumps | `leg-backup`, 0700; dumps 0600 (2.7, 12.2) |
-| `/var/lib/leg-platform-lock` | the lock of the portal (`locked`) and the accepted false alarms (`accepted-advisories`), created by `StateDirectory=leg-platform-lock` of `leg-lock.service` (12.6, D-145) | root, 0755; files 0644 (the service user and nginx read them, never write) |
-| `/var/lib/leg-platform-backup` | status file of the housekeeping dump, created by systemd through `StateDirectory=leg-platform-backup` (12.5) | owned by `leg-backup` (`User=` of the unit), mode 0755; `housekeeping-backup.json` 0644, read by the application |
+| `/opt/leg-platform/<ID>` | the folder of the instance | `root:leg-platform-<ID>` 0750 (2.7): no other service user enters |
+| `/opt/leg-platform/<ID>/app` | code at `<COMMIT_SHA>` | root-owned, read-only for the service user |
+| `/opt/leg-platform/<ID>/venv` | virtual environment | same |
+| `/opt/leg-platform/<ID>/instance-static` | branding files (public only) | same |
+| `/etc/leg-platform/<ID>.env` | environment file | 0600 root |
+| `/var/lib/leg-platform-<ID>` | state directory created by systemd through `StateDirectory=leg-platform-%i` in the setup, web, scheduled-tasks and import worker units and `leg-manage` (address directory file, not backed up; the lock request flag) | owned by the service user and group (`User=`/`Group=` of the unit, `leg-platform-<ID>`), mode 0700 (`StateDirectoryMode=0700`, every unit and `leg-manage` carry it, else they would switch the mode back and forth); the file 0600. Never `mkdir`, `chown` or `ReadWritePaths=` by hand (8.0) |
+| `/var/www/leg-platform-<ID>/static` | collected static files served by nginx | root-owned |
+| `/var/backups/leg-platform-<ID>` | local dumps | `leg-backup-<ID>`, 0700; dumps 0600 (2.7, 12.2) |
+| `/var/lib/leg-platform-lock-<ID>` | the lock of the portal (`locked`), the accepted false alarms (`accepted-advisories`) and the run lock of update and unlock, created in 2.7 and kept by `StateDirectory=leg-platform-lock-%i` of `leg-lock@<ID>.service` (12.6, D-145) | `root:leg-platform-<ID>` 0751; files 0640 (the own service user reads them, never writes; nginx and others only test the name `locked`) |
+| `/var/lib/leg-platform-backup-<ID>` | status file of the housekeeping dump, created by systemd through `StateDirectory=leg-platform-backup-%i` (12.5) | `leg-backup-<ID>:leg-platform-<ID>` 0750; `housekeeping-backup.json` 0640, read by the application of this instance only |
 
 `STATIC_ROOT = BASE_DIR / "staticfiles"`: `collectstatic` writes below the code directory, so the service user needs write access to that one directory only (6.2).
 
@@ -381,12 +444,15 @@ The reader package is installed with `--no-deps` because it declares `opencv-pyt
 ### 5.1 Where values come from
 
 * Environment variables only (D-027), never `.env`.
-* One root-owned file, mode 0600, outside repository and web paths: `/etc/leg-platform/app.env`. It feeds web, mail worker, importer, scheduled tasks and `leg-manage` via `EnvironmentFile=` (D-075).
-* `app.env` does not define `DJANGO_SETTINGS_MODULE`.
+* One root-owned file per instance, mode 0600, outside repository and web paths: `/etc/leg-platform/<ID>.env`. It feeds web, mail worker, importer, scheduled tasks and `leg-manage <ID>` of that instance via `EnvironmentFile=` (D-075, D-147). Never one file for two instances.
+* `/etc/leg-platform/<ID>.env` does not define `DJANGO_SETTINGS_MODULE`.
 
 ### 5.2 Every variable of `.env.example`
 
-`leg_platform/environment.py` validates at start and refuses unsafe values. Defaults: `.env.example`. Outside `local` required: `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `INSTANCE_BASE_URL`, `INSTANCE_PRIVACY_URL`, `EMAIL_MODE`.
+`leg_platform/environment.py` validates at start and refuses unsafe values. Defaults: `.env.example`. Outside `local` required: `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `INSTANCE_BASE_URL`, `INSTANCE_PRIVACY_URL`, `EMAIL_MODE`, `LEG_INSTANCE`, `LEG_WEB_PORT`.
+
+* `LEG_INSTANCE=<ID>` (D-147): the identifier of 2.7. The application derives its lock files, maintenance page, dump status file, default address directory and log folder from it. It must equal the instance of the units: when systemd names the unit's state or log folder (`STATE_DIRECTORY`, `LOGS_DIRECTORY`) and it is not the folder of this `<ID>`, the start is refused (an environment file of another instance).
+* `LEG_WEB_PORT=<PORT>` (D-147): the local Gunicorn port of the instance (1024 to 65535; one per instance, for example production `8000`, stage `8001`). The web unit binds `127.0.0.1:<PORT>` (8.1), the nginx snippet of the instance proxies to it (7.2), the probe of the automatic update asks it (12.7).
 
 * **Secret** (never printed): `DJANGO_SECRET_KEY` (3.1; at least 50 characters, 5 distinct, no `django-insecure-` prefix, never reused across instances); `DJANGO_SECRET_KEY_FALLBACKS` (empty; during a rotation the previous key, 12.3); `DB_PASSWORD` (3.1); with `EMAIL_MODE=smtp` also `EMAIL_SMTP_PASSWORD` (5.3, D-143).
 * Stay unset: `DJANGO_DEBUG`, `DJANGO_CSRF_TRUSTED_ORIGINS`. `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS` and `EMAIL_ALLOWED_RECIPIENTS` are not read: a value refuses the start (D-116). With `EMAIL_MODE=graph` every `EMAIL_SMTP_*` variable stays unset (a value refuses the start, D-143).
@@ -395,21 +461,21 @@ The reader package is installed with `--no-deps` because it declares `opencv-pyt
 * With `EMAIL_MODE=smtp`: `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY` (`ssl` or `starttls`), `EMAIL_SMTP_PORT` (optional, default 465 or 587), `EMAIL_SMTP_USERNAME`, and the secret `EMAIL_SMTP_PASSWORD` (a dedicated portal mailbox with an app password, `docs/INSTALLATION.md`, "SMTP sender").
 * `DATAHUB_COLLECTION_ALLOWED=True` only on production (the one server that collects the Datahub messages, D-139); stage leaves it unset.
 * `ADDRESS_DIRECTORY_CANTONS=BE` only on stage (D-075 amendment 2026-12-07); production leaves it unset (all cantons). Comma list of the 26 two-letter canton codes; another value stops the start. A change imports the directory again (the same official file counts as not published).
-* `DB_NAME`=`DB_USER`=`leg_platform`, `DB_HOST=127.0.0.1`, `DB_PORT=3306`.
+* `DB_NAME`=`DB_USER`=`leg_platform_<ID>` (3.4), `DB_HOST=127.0.0.1`, `DB_PORT=3306`.
 * `DJANGO_SECURE_PROXY_SSL_HEADER=HTTP_X_FORWARDED_PROTO,https`: only because nginx sets `X-Forwarded-Proto https` on every forwarded request (section 7).
 * `AXES_IPWARE_PROXY_COUNT=1` with the header format of 7.4 (O-16). `0` groups all visitors under `127.0.0.1`.
 * `DJANGO_SECURE_HSTS_SECONDS=3600` during verification, then unset (one-year default, O-20). `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=False` unless O-20 decides otherwise.
 * **`BOOTSTRAP_SYSTEM_ADMIN_EMAIL`** (personal data) and **`BOOTSTRAP_SYSTEM_ADMIN_PASSWORD`** (secret, at least 8 characters): written by the human before the first start (section 9). Remove the password line after the first login. Both are ignored once a system administrator exists.
-* Optional (O-10): `INSTANCE_NAME` (at most 100 characters), `INSTANCE_WEBSITE_URL`, `INSTANCE_ACCENT_LIGHT`, `INSTANCE_ACCENT_TEXT_LIGHT`, `INSTANCE_ACCENT_DARK`, `INSTANCE_ACCENT_TEXT_DARK`, `INSTANCE_HIGHLIGHT` (`#RRGGBB`, contrast checked at start), `INSTANCE_LOGO_LIGHT`, `INSTANCE_LOGO_DARK` (relative static paths such as `instance/logo.svg`, both or neither), `INSTANCE_STATIC_DIRECTORY=/opt/leg-platform/instance-static`.
-* Optional: `ADDRESS_DIRECTORY_FILE` (default `/var/lib/leg-platform/address-directory.sqlite3`, inside the `StateDirectory` of the units, so nothing else is needed; a path elsewhere is not writable under `ProtectSystem=strict` until **every** unit that touches the file (setup, web, scheduled tasks, import worker, and the `web` profile of `leg-manage`) names its folder in `ReadWritePaths=` and the folder belongs to the service user: do not set it without the owner's decision, D-075); `SECURITY_LOG_RETENTION_DAYS`, `SECURITY_LOG_LONG_RETENTION_DAYS` (unset: 30 and 365, also the minimum).
+* Optional (O-10): `INSTANCE_NAME` (at most 100 characters), `INSTANCE_WEBSITE_URL`, `INSTANCE_ACCENT_LIGHT`, `INSTANCE_ACCENT_TEXT_LIGHT`, `INSTANCE_ACCENT_DARK`, `INSTANCE_ACCENT_TEXT_DARK`, `INSTANCE_HIGHLIGHT` (`#RRGGBB`, contrast checked at start), `INSTANCE_LOGO_LIGHT`, `INSTANCE_LOGO_DARK` (relative static paths such as `instance/logo.svg`, both or neither), `INSTANCE_STATIC_DIRECTORY=/opt/leg-platform/<ID>/instance-static`.
+* Optional: `ADDRESS_DIRECTORY_FILE` (default `/var/lib/leg-platform-<ID>/address-directory.sqlite3`, inside the `StateDirectory` of the units, so nothing else is needed; a path elsewhere is not writable under `ProtectSystem=strict` until **every** unit that touches the file (setup, web, scheduled tasks, import worker, and the `web` profile of `leg-manage`) names its folder in `ReadWritePaths=` and the folder belongs to the service user: do not set it without the owner's decision, D-075); `SECURITY_LOG_RETENTION_DAYS`, `SECURITY_LOG_LONG_RETENTION_DAYS` (unset: 30 and 365, also the minimum).
 
-### 5.3 Write the non-secret values
+### 5.3 Write the non-secret values (per instance)
 
 Append the values the owner gave, one `printf` per line, never guessed (production example):
 
 ```bash
 append() { printf '%s\n' "$1" | sudo tee -a "$2" >/dev/null; }
-file=/etc/leg-platform/app.env
+file=/etc/leg-platform/<ID>.env
 append 'APP_ENV=production' "$file"
 append 'EMAIL_MODE=graph' "$file"
 append 'DJANGO_ALLOWED_HOSTS=<HOST>' "$file"
@@ -418,8 +484,10 @@ append 'INSTANCE_PRIVACY_URL=<PRIVACY_URL>' "$file"
 append 'DJANGO_SECURE_PROXY_SSL_HEADER=HTTP_X_FORWARDED_PROTO,https' "$file"
 append 'AXES_IPWARE_PROXY_COUNT=1' "$file"
 append 'DJANGO_SECURE_HSTS_SECONDS=3600' "$file"
-append 'DB_NAME=leg_platform' "$file"
-append 'DB_USER=leg_platform' "$file"
+append 'LEG_INSTANCE=<ID>' "$file"
+append 'LEG_WEB_PORT=<PORT>' "$file"
+append 'DB_NAME=leg_platform_<ID>' "$file"
+append 'DB_USER=leg_platform_<ID>' "$file"
 append 'DB_HOST=127.0.0.1' "$file"
 append 'DB_PORT=3306' "$file"
 ```
@@ -445,14 +513,14 @@ Check without showing the value: `sudo grep -c '^EMAIL_SMTP_PASSWORD=' "$file"` 
 Then add the optional values of O-10 and O-11 (quote values with spaces or special characters as `systemd.exec(5)` requires). The human adds the administrator variables (section 9).
 
 ```bash
-sudo stat -c '%a %U:%G %n' /etc/leg-platform/app.env
+sudo stat -c '%a %U:%G %n' /etc/leg-platform/<ID>.env
 ```
 
 * Expected `600 root:root`.
 * Stage: `APP_ENV=stage`, every other line identical (D-070), plus `append 'ADDRESS_DIRECTORY_CANTONS=BE' "$file"`: stage loads the addresses of canton Bern only (D-075 amendment 2026-12-07; production leaves it unset, all of Switzerland). Own database, `DJANGO_SECRET_KEY` and Graph configuration. Never reuse production values.
   * Stage therefore no longer tests the size and the duration of the national address import: observe and measure the first full import on production (time, file size, free disk; 10.2) and report it.
-* **Existing instance with `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS` or `EMAIL_ALLOWED_RECIPIENTS` in its environment (D-116)** refuses to start. Before the update: set sender and contact address in the administration (chapter "Email"), then remove those lines from `/etc/leg-platform/app.env` (keep a copy outside the checkout). An instance on `EMAIL_MODE=allowlist` (D-070) sets `EMAIL_MODE=graph`. `INSTANCE_BASE_URL` stays in the environment.
-  1. Before step 8 of 12.3, with web and mail stopped, count queued mail: `sudo leg-manage web shell -c "from leg_platform.accounts.models import MailJob; print(MailJob.objects.count())"`. It is sent at the first restart with `graph`.
+* **Existing instance with `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS` or `EMAIL_ALLOWED_RECIPIENTS` in its environment (D-116)** refuses to start. Before the update: set sender and contact address in the administration (chapter "Email"), then remove those lines from `/etc/leg-platform/<ID>.env` (keep a copy outside the checkout). An instance on `EMAIL_MODE=allowlist` (D-070) sets `EMAIL_MODE=graph`. `INSTANCE_BASE_URL` stays in the environment.
+  1. Before step 8 of 12.3, with web and mail stopped, count queued mail: `sudo leg-manage <ID> web shell -c "from leg_platform.accounts.models import MailJob; print(MailJob.objects.count())"`. It is sent at the first restart with `graph`.
   2. If not `0`, purge on stage (`MailJob.objects.all().delete()` the same way) unless the owner wants it sent. Record count and decision.
 
 ### 5.4 Stage checklist: real emails (D-070)
@@ -468,70 +536,80 @@ Stage sends real emails, including the public registration form (D-038, D-058). 
 
 ## 6. Migrations, static files, branding
 
-### 6.1 The management wrapper
+### 6.1 The management wrapper (host; one wrapper for every instance)
 
-Management commands run as the service user, with the environment file, in a sandbox, through `systemd-run`. Create `/usr/local/sbin/leg-manage` (root-owned, mode 0755):
+Management commands run as the service user of one instance, with its environment file, in a sandbox, through `systemd-run`. The first argument names the instance; the wrapper accepts only a valid identifier that the registry lists (2.7). Create `/usr/local/sbin/leg-manage` (root-owned, mode 0755):
 
 ```sh
 #!/bin/sh
-# Usage: leg-manage web|static <manage.py arguments...>
+# Usage: leg-manage <ID> web|static <manage.py arguments...>   (D-147)
 set -eu
-profile="${1:?usage: leg-manage web|static <manage.py arguments>}"
-shift
+id="${1:?usage: leg-manage <ID> web|static <manage.py arguments>}"
+profile="${2:?usage: leg-manage <ID> web|static <manage.py arguments>}"
+shift 2
+case "$id" in
+  [a-z]*) ;;
+  *) echo "invalid instance identifier" >&2; exit 2 ;;
+esac
+case "$id" in *[!a-z0-9]*) echo "invalid instance identifier" >&2; exit 2 ;; esac
+[ "${#id}" -le 12 ] || { echo "invalid instance identifier" >&2; exit 2; }
+grep -qxF -- "$id" /etc/leg-platform/instances || { echo "instance not in /etc/leg-platform/instances" >&2; exit 2; }
 rw=""
 state=""
+envfile="/etc/leg-platform/$id.env"
 case "$profile" in
-  web)    envfile=/etc/leg-platform/app.env; state=leg-platform ;;
-  static) envfile=/etc/leg-platform/app.env; rw=/opt/leg-platform/app/staticfiles ;;
+  web)    state="leg-platform-$id" ;;
+  static) rw="/opt/leg-platform/$id/app/staticfiles" ;;
   *) echo "unknown profile: $profile" >&2; exit 2 ;;
 esac
 if [ -t 0 ]; then mode=--pty; else mode=--pipe; fi
 exec systemd-run --quiet --wait --collect "$mode" \
-  --uid=leg-platform --gid=leg-platform \
+  --uid="leg-platform-$id" --gid="leg-platform-$id" \
   --property="EnvironmentFile=$envfile" \
-  --property=WorkingDirectory=/opt/leg-platform/app \
+  --property="WorkingDirectory=/opt/leg-platform/$id/app" \
   --property=NoNewPrivileges=yes --property=ProtectSystem=strict \
   --property=ProtectHome=yes --property=PrivateTmp=yes \
   ${rw:+--property="ReadWritePaths=$rw"} \
-  ${state:+--property="StateDirectory=$state"} \
+  ${state:+--property="StateDirectory=$state"} ${state:+--property=StateDirectoryMode=0700} \
   --setenv=PYTHONDONTWRITEBYTECODE=1 \
-  /opt/leg-platform/venv/bin/python manage.py "$@"
+  "/opt/leg-platform/$id/venv/bin/python" manage.py "$@"
 ```
 
 ```bash
 sudo chown root:root /usr/local/sbin/leg-manage && sudo chmod 0755 /usr/local/sbin/leg-manage
-sudo leg-manage web check; echo "exit code: $?"
+sudo leg-manage <ID> web check; echo "exit code: $?"
+sudo leg-manage ../x web check; echo "exit code: $?"      # invalid instance identifier, exit code 2
 ```
 
-Expected: `System check identified no issues (...)`, exit code 0.
+Expected: `System check identified no issues (...)`, exit code 0; the second command refuses with exit code 2. The identifier is checked before any path is built from it (the `case` lines and the length: a lowercase letter, then lowercase letters or digits, at most 12), then against the registry; only then are the paths of the instance built.
 
-Transient units accept `EnvironmentFile` and `--wait` returns the command's exit status (verified on Ubuntu 26.04 on 2026-12-01; other images **UNVERIFIED**). Prove both on every new server: `sudo leg-manage web nonexistent_command; echo "exit code: $?"` must print an error and a non-zero code. If either fails, **STOP**. Do not replace the wrapper by `sudo -u leg-platform` with a readable environment file without the owner's decision.
+Transient units accept `EnvironmentFile` and `--wait` returns the command's exit status (verified on Ubuntu 26.04 on 2026-12-01; other images **UNVERIFIED**). Prove both on every new server: `sudo leg-manage <ID> web nonexistent_command; echo "exit code: $?"` must print an error and a non-zero code. If either fails, **STOP**. Do not replace the wrapper by `sudo -u leg-platform-<ID>` with a readable environment file without the owner's decision.
 
 ### 6.2 Static files (migrations are not run by hand: section 8.0)
 
 ```bash
-sudo leg-manage web check --deploy --fail-level WARNING
-sudo install -d -m 0755 -o leg-platform -g leg-platform /opt/leg-platform/app/staticfiles
-sudo leg-manage static collectstatic --noinput
-sudo rsync -a --no-links --no-specials --no-devices --no-owner --no-group --delete /opt/leg-platform/app/staticfiles/ /var/www/leg-platform/static/
-sudo chown -R root:root /var/www/leg-platform/static
+sudo leg-manage <ID> web check --deploy --fail-level WARNING
+sudo install -d -m 0755 -o leg-platform-<ID> -g leg-platform-<ID> /opt/leg-platform/<ID>/app/staticfiles
+sudo leg-manage <ID> static collectstatic --noinput
+sudo rsync -a --no-links --no-specials --no-devices --no-owner --no-group --delete /opt/leg-platform/<ID>/app/staticfiles/ /var/www/leg-platform-<ID>/static/
+sudo chown -R root:root /var/www/leg-platform-<ID>/static
 ```
 
-**No manual `migrate`** (D-076): `leg-setup.service` (8.0) creates every table, the first administrator and the address directory file at the first start, and applies pending migrations at its next run (after a boot, or after it was stopped in 12.3 step 3). `check --deploy` needs no tables and must print no issue (the project silences only `security.W021`, `security.W005` while `includeSubDomains` is off, and `axes.W006`). **STOP** on any warning.
+**No manual `migrate`** (D-076): `leg-setup@<ID>.service` (8.0) creates every table, the first administrator and the address directory file at the first start, and applies pending migrations at its next run (after a boot, or after it was stopped in 12.3 step 3). `check --deploy` needs no tables and must print no issue (the project silences only `security.W021`, `security.W005` while `includeSubDomains` is off, and `axes.W006`). **STOP** on any warning.
 
 ### 6.3 Branding files (D-024, D-051, D-073)
 
 These files and variables are the **fallback** while a field of the administration (D-073) is empty.
 
-1. Put files in `/opt/leg-platform/instance-static/` (root-owned, 0755, files 0644) under relative paths such as `instance/logo.svg`. 6.2 collects them.
+1. Put files in `/opt/leg-platform/<ID>/instance-static/` (root-owned, 0755, files 0644) under relative paths such as `instance/logo.svg`. 6.2 collects them.
 2. The content is **public**: no configuration, personal data or secrets.
 3. Check every SVG for scripts, event handlers and external references. It must print nothing (an `<image>` element or an `http` reference: ask the owner):
 
 ```bash
-sudo grep -liE '<script|on[a-z]+=|xlink:href="https?:|href="https?:|<foreignObject|<image' /opt/leg-platform/instance-static/instance/*.svg
+sudo grep -liE '<script|on[a-z]+=|xlink:href="https?:|href="https?:|<foreignObject|<image' /opt/leg-platform/<ID>/instance-static/instance/*.svg
 ```
 
-Files are embedded as images, never inline. nginx serves them with a restrictive CSP (7.2). After `collectstatic`, `ls /var/www/leg-platform/static/instance/` must list the files named in `INSTANCE_LOGO_LIGHT` and `INSTANCE_LOGO_DARK` (V19 fetches them).
+Files are embedded as images, never inline. nginx serves them with a restrictive CSP (7.2). After `collectstatic`, `ls /var/www/leg-platform-<ID>/static/instance/` must list the files named in `INSTANCE_LOGO_LIGHT` and `INSTANCE_LOGO_DARK` (V19 fetches them).
 
 ## 7. Web tier: nginx, TLS and Gunicorn
 
@@ -542,10 +620,11 @@ Gunicorn runs behind a buffering proxy (`https://gunicorn.org/deploy/`); nginx b
 ```bash
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
 nginx -v
-sudo rm -f /etc/nginx/sites-enabled/default
+ls -l /etc/nginx/sites-enabled/ /etc/nginx/conf.d/
 ```
 
 * **STOP** if nginx is older than 1.19.4.
+* **Other sites on this nginx (host).** On a fresh host the only enabled site is the distribution's placeholder `default`: remove it (`sudo rm -f /etc/nginx/sites-enabled/default`). On a host that already serves other sites (for example the static homepage of the website, `leg-ittigen.ch` and `www` on the Ittigen host) leave every file of them as it is: no step of this runbook edits, moves or removes them, and every change is followed by `nginx -t` before `reload`. Record the enabled sites before and after (`ls -l /etc/nginx/sites-enabled/`) in the hand-over.
 * DNS for `<HOST>` must point to this server (O-3) before the certificate is requested.
 * A host that the internet cannot reach (e.g. a rehearsal VM behind NAT) cannot pass HTTP-01. Use DNS-01 by hand instead: install certbot as in the next bullet, then `sudo certbot certonly --manual --preferred-challenges dns -d <HOST> --register-unsafely-without-email --agree-tos --no-eff-email` (an email address only with the owner's consent, as below), add the TXT record `_acme-challenge.<HOST>` it names at the DNS provider, check it with `dig +short TXT _acme-challenge.<HOST>` (package `bind9-dnsutils`, or from another machine), continue, then delete the record. No A record and no temporary nginx configuration are needed. Such a certificate does **not** renew by itself (the renewal timer fails for it): repeat within 90 days. Never use it for production.
 * Certbot source: snap on Ubuntu (**DECISION O-7**). Temporary HTTP-only configuration, then request:
@@ -553,15 +632,15 @@ sudo rm -f /etc/nginx/sites-enabled/default
 ```bash
 sudo snap install --classic certbot
 sudo ln -s /snap/bin/certbot /usr/local/bin/certbot
-sudo tee /etc/nginx/sites-available/leg-platform >/dev/null <<'EOF'
+sudo tee /etc/nginx/sites-available/leg-platform-<ID> >/dev/null <<'EOF'
 server {
-    listen 80 default_server;
+    listen 80;
     server_name <HOST>;
     location ^~ /.well-known/acme-challenge/ { root /var/www/acme; default_type text/plain; }
     location / { return 404; }
 }
 EOF
-sudo ln -s /etc/nginx/sites-available/leg-platform /etc/nginx/sites-enabled/leg-platform
+sudo ln -s /etc/nginx/sites-available/leg-platform-<ID> /etc/nginx/sites-enabled/leg-platform-<ID>
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot certonly --webroot -w /var/www/acme -d <HOST> --dry-run -m <INCIDENT_CONTACT_EMAIL> --agree-tos --no-eff-email
 ```
@@ -574,9 +653,11 @@ sudo certbot certonly --webroot -w /var/www/acme -d <HOST> --dry-run -m <INCIDEN
 
 ### 7.2 Final nginx configuration
 
-Replace the temporary file by these three files (limits 7.3, headers 7.4, log redaction 7.5). `/static/` is served from the root-owned copy; nginx has no access to `/opt/leg-platform`.
+Replace the temporary file by these files (limits 7.3, headers 7.4, log redaction 7.5): two **host** files (the `http` settings and the default server) and two files **per instance** (its proxy snippet and its server blocks; replace `<ID>`, `<HOST>` and `<PORT>` of that instance). `/static/` is served from the root-owned copy; nginx has no access to `/opt/leg-platform`.
 
-`/etc/nginx/conf.d/00-leg-platform.conf` (http context):
+**Zones per instance (D-147).** Each instance has its own request and upload zones (`leg_requests_<ID>`, `leg_uploads_<ID>`) and its own TLS session cache: the limits of 7.3 and O-17 then hold per instance, and the traffic on one host name (a load test V41 on stage, testers behind one address) never uses up the budget of the other. A shared zone would count one address on both host names together. Cost: 10 MB of shared memory per zone (nginx `limit_req_zone` documentation: one megabyte holds about 16,000 states).
+
+`/etc/nginx/conf.d/00-leg-platform.conf` (**host**, http context):
 
 ```nginx
 # server_tokens is set in /etc/nginx/nginx.conf (below): a second one here stops nginx ("directive is duplicate").
@@ -589,18 +670,19 @@ map $request_uri $leg_logged_uri {
 }
 log_format leg_redacted '$remote_addr [$time_local] "$request_method $leg_logged_uri $server_protocol" $status $body_bytes_sent "$http_user_agent"';
 
-limit_req_zone $binary_remote_addr zone=leg_requests:10m rate=10r/s;
+# One pair of zones per instance (D-147): add both lines for every <ID> of the registry.
+limit_req_zone $binary_remote_addr zone=leg_requests_<ID>:10m rate=10r/s;
 # Simultaneous requests per address in the large upload locations (7.3): nginx stores each body before the login is checked.
-limit_conn_zone $binary_remote_addr zone=leg_uploads:10m;
+limit_conn_zone $binary_remote_addr zone=leg_uploads_<ID>:10m;
 ```
 
-`/etc/nginx/snippets/leg-platform-proxy.conf`:
+`/etc/nginx/snippets/leg-platform-<ID>-proxy.conf` (**per instance**; `<PORT>` = `LEG_WEB_PORT` of its environment file):
 
 ```nginx
-limit_req zone=leg_requests burst=40 nodelay;
+limit_req zone=leg_requests_<ID> burst=40 nodelay;
 limit_req_status 429;
 
-proxy_pass http://127.0.0.1:8000;
+proxy_pass http://127.0.0.1:<PORT>;
 proxy_redirect off;
 proxy_connect_timeout 5s;
 proxy_send_timeout 35s;
@@ -612,7 +694,7 @@ proxy_set_header X-Forwarded-Proto https;
 proxy_set_header X-Forwarded-For "$remote_addr, 127.0.0.1";
 ```
 
-`/etc/nginx/sites-available/leg-platform`:
+`/etc/nginx/sites-available/leg-platform-default` (**host**; enable it with `sudo ln -s /etc/nginx/sites-available/leg-platform-default /etc/nginx/sites-enabled/leg-platform-default`):
 
 ```nginx
 # Unknown host names and direct IP access: no answer (Django deployment checklist, ALLOWED_HOSTS).
@@ -623,11 +705,17 @@ server {
     access_log off;
     return 444;
 }
+```
 
+* nginx allows one `default_server` per address and port. If another site of the host already names `default_server` (`grep -rn default_server /etc/nginx/sites-enabled/ /etc/nginx/conf.d/`), `nginx -t` fails: **STOP** and ask the owner; never edit the other site. Without this block, a request with an unknown host name reaches the first server of that port (nginx "How nginx processes a request").
+
+`/etc/nginx/sites-available/leg-platform-<ID>` (**per instance**; replaces the temporary file of 7.1 under the same name):
+
+```nginx
 server {
     listen 80;
     server_name <HOST>;
-    access_log /var/log/nginx/leg-platform.access.log leg_redacted;
+    access_log /var/log/nginx/leg-platform-<ID>.access.log leg_redacted;
     location ^~ /.well-known/acme-challenge/ { root /var/www/acme; default_type text/plain; }
     location / { return 301 https://<HOST>$request_uri; }
 }
@@ -635,7 +723,7 @@ server {
 server {
     listen 443 ssl;
     server_name <HOST>;
-    access_log /var/log/nginx/leg-platform.access.log leg_redacted;
+    access_log /var/log/nginx/leg-platform-<ID>.access.log leg_redacted;
 
     ssl_certificate     /etc/letsencrypt/live/<HOST>/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/<HOST>/privkey.pem;
@@ -644,7 +732,7 @@ server {
     ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
     ssl_prefer_server_ciphers off;
     ssl_session_timeout 1d;
-    ssl_session_cache shared:LEGTLS:10m;
+    ssl_session_cache shared:LEGTLS_<ID>:10m;
     ssl_session_tickets off;
 
     # Mandatory small global body limit (section 7.3).
@@ -654,11 +742,11 @@ server {
     keepalive_timeout 15s;
     send_timeout 30s;
 
-    # Lock of the portal (D-145, 12.6): while the root-owned file exists every location answers 503 with the static page.
+    # Lock of this instance (D-145, 12.6, D-147): while its root-owned file exists every location answers 503 with its page.
     # "if" with "return" only, inside each location (nginx "if" directive documentation); the page's own location has none.
     error_page 503 /leg-maintenance.html;
     location = /leg-maintenance.html {
-        root /var/www/leg-platform/maintenance;
+        root /var/www/leg-platform-<ID>/maintenance;
         internal;
         add_header Cache-Control "no-store" always;
         add_header Retry-After "3600" always;
@@ -668,8 +756,8 @@ server {
     }
 
     location ^~ /static/ {
-        if (-f /var/lib/leg-platform-lock/locked) { return 503; }
-        alias /var/www/leg-platform/static/;
+        if (-f /var/lib/leg-platform-lock-<ID>/locked) { return 503; }
+        alias /var/www/leg-platform-<ID>/static/;
         expires 1h;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Content-Security-Policy "default-src 'none'; sandbox" always;
@@ -679,30 +767,30 @@ server {
     # portal settings with two logo files (at most 1 MB each) and a favicon (at most 128 KB) plus the form, D-073;
     # contract PDF of at most 10 MiB plus the form (10496k = the application's 10 MiB + 256 KiB), D-103.
     location ^~ /admin/accounts/graphconfiguration/ {
-        if (-f /var/lib/leg-platform-lock/locked) { return 503; }
+        if (-f /var/lib/leg-platform-lock-<ID>/locked) { return 503; }
         client_max_body_size 64k;
-        include snippets/leg-platform-proxy.conf;
+        include snippets/leg-platform-<ID>-proxy.conf;
     }
 
     location ^~ /admin/accounts/portalsettings/ {
-        if (-f /var/lib/leg-platform-lock/locked) { return 503; }
+        if (-f /var/lib/leg-platform-lock-<ID>/locked) { return 503; }
         client_max_body_size 3m;
-        limit_conn leg_uploads 2;
+        limit_conn leg_uploads_<ID> 2;
         limit_conn_status 429;
-        include snippets/leg-platform-proxy.conf;
+        include snippets/leg-platform-<ID>-proxy.conf;
     }
 
     location ^~ /management/contracts/upload {
-        if (-f /var/lib/leg-platform-lock/locked) { return 503; }
+        if (-f /var/lib/leg-platform-lock-<ID>/locked) { return 503; }
         client_max_body_size 10496k;
-        limit_conn leg_uploads 2;
+        limit_conn leg_uploads_<ID> 2;
         limit_conn_status 429;
-        include snippets/leg-platform-proxy.conf;
+        include snippets/leg-platform-<ID>-proxy.conf;
     }
 
     location / {
-        if (-f /var/lib/leg-platform-lock/locked) { return 503; }
-        include snippets/leg-platform-proxy.conf;
+        if (-f /var/lib/leg-platform-lock-<ID>/locked) { return 503; }
+        include snippets/leg-platform-<ID>-proxy.conf;
     }
 }
 ```
@@ -722,7 +810,8 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 * The first count is `0` (no active line, other images): add `server_tokens off;` inside its `http { ... }` block.
 * From another machine `curl -sI https://<HOST>/ | grep -i '^server'` prints `Server: nginx` without a version. A package update may restore `nginx.conf` (apt asks before replacing a changed file): repeat this check after nginx updates.
 * Compare the `logrotate` retention with O-15 (Ubuntu 26.04: `daily`, `rotate 14`).
-* Ran with nginx 1.28.3 on Ubuntu 26.04 on 2026-12-01: syntax test, valid certificate, 502 before Gunicorn ran, direct IP access refused in the TLS handshake. The checks of section 11 are **UNVERIFIED**.
+* Ran with nginx 1.28.3 on Ubuntu 26.04 on 2026-12-01 (one instance): syntax test, valid certificate, 502 before Gunicorn ran, direct IP access refused in the TLS handshake. The checks of section 11 are **UNVERIFIED**. Two instances and a third site on one nginx: **UNVERIFIED** (V81).
+* nginx (`www-data`) tests `/var/lib/leg-platform-lock-<ID>/locked` with `-f`: that needs only the search bit on the folders (`0751` of the lock folder, 2.7), not read access to the file. If nginx cannot see it (wrong mode), it proxies to the stopped Gunicorn and answers 502 instead of the maintenance page; the web process (gate) still refuses. V71 checks the 503 per instance.
 
 ### 7.3 Request body limits (mandatory, D-052)
 
@@ -732,7 +821,7 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 * `64k` only below `/admin/accounts/graphconfiguration/` (certificate upload, files of at most 16 KiB each). **UNVERIFIED:** the prefix follows Django's admin pattern `/admin/<app_label>/<model_name>/` (V33, V34).
 * `3m` only below `/admin/accounts/portalsettings/` (two logo files of at most 1 MB each and a favicon of at most 128 KB, D-073; the application also refuses more than 3 MiB). **UNVERIFIED** with nginx (V35).
 * `10496k` only below `/management/contracts/upload` (contract PDF of at most 10 MiB plus the form, D-103; the application refuses more than 10 MiB + 256 KiB, `BODY_LIMITS`). Without this location nginx answers every real contract upload with its own 413 page (V36).
-* `limit_conn leg_uploads 2` (status `429`) in the two locations above `64k`: nginx buffers the whole body to disk before the application sees the request and checks the login, and `client_body_timeout` limits only the pause between two reads, so without it one address could hold many slow uploads of up to 3 MiB or 10 MiB open at the same time and fill the disk. Under HTTP/2 and HTTP/3 (not enabled by this configuration, which serves HTTP/1.1) every concurrent request counts, not only every TCP connection (nginx `limit_conn` documentation). Each refused request is a line in `/var/log/nginx/error.log` with the client address (O-15). The limit does not stop many addresses at once (residual risk: watch the free space of `/var/lib/nginx/body`); behind a shared address (NAT) two staff can still upload at the same time (V37).
+* `limit_conn leg_uploads_<ID> 2` (status `429`) in the two locations above `64k`: nginx buffers the whole body to disk before the application sees the request and checks the login, and `client_body_timeout` limits only the pause between two reads, so without it one address could hold many slow uploads of up to 3 MiB or 10 MiB open at the same time and fill the disk. Under HTTP/2 and HTTP/3 (not enabled by this configuration, which serves HTTP/1.1) every concurrent request counts, not only every TCP connection (nginx `limit_conn` documentation). Each refused request is a line in `/var/log/nginx/error.log` with the client address (O-15). The limit does not stop many addresses at once (residual risk: watch the free space of `/var/lib/nginx/body`); behind a shared address (NAT) two staff can still upload at the same time (V37).
 * **UNVERIFIED:** whether Gunicorn receives a `Content-Length` for a chunked upload (V32, F-2).
 
 ### 7.4 Headers that clients cannot forge, and the client IP
@@ -741,7 +830,7 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 * Only the `443` server block sets `X-Forwarded-Proto https`, overwriting a client value. `DJANGO_SECURE_PROXY_SSL_HEADER` depends on it.
 * Client IP (`AXES_IPWARE_PROXY_COUNT`, `leg_platform/accounts/login_protection.py`): the chain must have exactly `count + 1` entries; the client is entry `count + 1` from the right. Otherwise **no client address** (login refused).
 * The snippet sets `X-Forwarded-For` to `$remote_addr` plus the constant proxy address (not `$proxy_add_x_forwarded_for`). Proposal (O-16, F-1): owner and `security-reviewer` confirm; V40 proves it.
-* Gunicorn listens on `127.0.0.1:8000` only and trusts forwarded headers only from `127.0.0.1` and `::1` (default `--forwarded-allow-ips`).
+* Gunicorn of each instance listens on `127.0.0.1:<PORT>` only and trusts forwarded headers only from `127.0.0.1` and `::1` (default `--forwarded-allow-ips`).
 * HSTS, CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` come from Django. nginx must not alter them; it adds headers only under `/static/` (V11).
 
 ### 7.5 Log redaction
@@ -752,7 +841,7 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 
 ## 8. systemd units and timers
 
-All application units share one hardening (block H, 8.0); the three backup units of 12.2 and 12.5 share block B (12.2; system user `leg-backup`). **UNVERIFIED:** the syscall filter and namespace options work with the installed Python. After the first start inspect the journal without exposing secrets. If a protection blocks a required operation, stop for a reviewed correction (0.2 rule 8). Setup check on stage: `systemd-analyze security <unit>` for every application unit and the three block-B units (12.2, 12.5), ratings into the hand-over (13.1); a block-B unit is expected at about 0.3 to 0.4 (12.2, **UNVERIFIED** prediction).
+All units are **template units** (`name@.service`; the instance `name@<ID>.service` gets its identifier as `%i`, D-147): one file per unit serves every instance of the host, and `systemctl enable --now name@<ID>.service` starts the unit of one instance. All application units share one hardening (block H, 8.0); the three backup units of 12.2 and 12.5 share block B (12.2; system user `leg-backup-%i`). **UNVERIFIED** on the server (V82): that systemd expands `%i` in every line that uses it here (`User=`, `Group=`, `EnvironmentFile=`, `WorkingDirectory=`, `StateDirectory=`, `LogsDirectory=`, `RuntimeDirectory=`, `ReadWritePaths=`, `ReadOnlyPaths=`, `InaccessiblePaths=`, `ConditionPathExists=`, `ExecStart=`, `PathExists=`, `Unit=`, `Before=`). The systemd manual states it for `EnvironmentFile=`, `Environment=` and the command lines and says "%i" can be used in "many of the configuration options" (`systemd.unit(5)`, `systemd.exec(5)`, systemd 263); the full list per setting was not found there. Check: `systemctl show -p User,Group,EnvironmentFiles,WorkingDirectory,StateDirectory,LogsDirectory,ReadWritePaths <unit>@<ID>.service` shows the names of `<ID>` and no `%i`; any `%i` left: **STOP**. **UNVERIFIED:** the syscall filter and namespace options work with the installed Python. After the first start inspect the journal without exposing secrets. If a protection blocks a required operation, stop for a reviewed correction (0.2 rule 8). Setup check on stage: `systemd-analyze security <unit>` for every application unit and the three block-B units (12.2, 12.5), ratings into the hand-over (13.1); a block-B unit is expected at about 0.3 to 0.4 (12.2, **UNVERIFIED** prediction).
 
 ### 8.0 Setup unit (migrations, first administrator, address directory file; D-076)
 
@@ -761,7 +850,7 @@ All application units share one hardening (block H, 8.0); the three backup units
 * Change the code only through 12.3 (maintenance, **backup at step 4**, code swap, then start).
 * Never `git pull`, `git checkout` or copy files into the checkout outside 12.3. Never restart a service while the checkout holds code that has not passed 12.3.
 * Code changed outside 12.3: the setup unit stays active, so a restart does not migrate. The **start lock** (below) then refuses to start web, mail, importer and scheduled tasks while a migration of the default database is pending; they stay down until 12.3 steps 3 to 8 are done. At the next boot the setup applies the migrations **without a backup**. Both are avoided only by following 12.3.
-* **Start lock (D-076, amendment of 2026-12-20):** web (8.1), mail (8.2), scheduled tasks (8.3) and importer (8.4) run `ExecStartPre=/opt/leg-platform/venv/bin/python manage.py migrate --check --database=default` before their command. It applies nothing; exit status 1 while a migration of the default database is pending, 0 otherwise. A failed `ExecStartPre=` fails the start, `ExecStart=` does not run. Details: 8.1.
+* **Start lock (D-076, amendment of 2026-12-20):** web (8.1), mail (8.2), scheduled tasks (8.3) and importer (8.4) run `ExecStartPre=/opt/leg-platform/%i/venv/bin/python manage.py migrate --check --database=default` before their command. It applies nothing; exit status 1 while a migration of the default database is pending, 0 otherwise. A failed `ExecStartPre=` fails the start, `ExecStart=` does not run. Details: 8.1.
   * The address directory (`--database=addresses`) is not checked: the setup may skip its in-place migrations on purpose (too little disk, live import; `addresses/setup.py`) and the services must still run (D-075).
   * It locks against code that is newer than the schema. It does not protect against a schema newer than the code (a rollback without restore, 12.3 "Recovery").
 
@@ -777,15 +866,15 @@ A MariaDB lock serialises two runs. A refused migration or administrator on a fi
 
 Rebuild of a changed address schema: setup takes the exclusive opening lock (`.open-lock`; readers hold it shared, `storage.directory_open_guard`), writes a `.reset` marker and defers while the file is busy or an import is live. A failure after the marker leaves it in place, so a partial schema is not exposed. Do not delete either coordination file to bypass setup; retry setup after readers and importers close. The queued import is claimed only after the marker is removed. Server/systemd behaviour still requires live verification.
 
-`/etc/systemd/system/leg-setup.service`:
+`/etc/systemd/system/leg-setup@.service` (template; instance `leg-setup@<ID>.service`):
 
 ```ini
 [Unit]
 Description=LEG-Platform setup (migrations, first administrator, address directory file)
 After=mariadb.service
 Wants=mariadb.service
-Before=leg-platform-web.service leg-platform-mail.service leg-platform-imports.service leg-platform-tasks.service
-ConditionPathExists=!/var/lib/leg-platform-lock/locked
+Before=leg-platform-web@%i.service leg-platform-mail@%i.service leg-platform-imports@%i.service leg-platform-tasks@%i.service
+ConditionPathExists=!/var/lib/leg-platform-lock-%i/locked
 StartLimitIntervalSec=15min
 StartLimitBurst=5
 
@@ -794,13 +883,14 @@ Type=oneshot
 RemainAfterExit=yes
 Restart=on-failure
 RestartSec=60s
-User=leg-platform
-Group=leg-platform
-EnvironmentFile=/etc/leg-platform/app.env
+User=leg-platform-%i
+Group=leg-platform-%i
+EnvironmentFile=/etc/leg-platform/%i.env
 Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-WorkingDirectory=/opt/leg-platform/app
-StateDirectory=leg-platform
-ExecStart=/opt/leg-platform/venv/bin/python manage.py setup_instance
+WorkingDirectory=/opt/leg-platform/%i/app
+StateDirectory=leg-platform-%i
+StateDirectoryMode=0700
+ExecStart=/opt/leg-platform/%i/venv/bin/python manage.py setup_instance
 TimeoutStartSec=15min
 UMask=0077
 NoNewPrivileges=yes
@@ -830,49 +920,50 @@ WantedBy=multi-user.target
 ```
 
 * **Block H** = the 22 lines from `UMask=0077` to `SystemCallErrorNumber=EPERM`, identical in every unit. Other unit files show `# <block H>`: replace that line by the block.
-* `StateDirectory=leg-platform` creates `/var/lib/leg-platform` for the service user (D-075) and excludes it from `ProtectSystem=strict`: **no `ReadWritePaths=` is needed or wanted** for it. systemd sets owner and group to `User=`/`Group=` (recursively if another owner exists). `ReadWritePaths=` creates nothing and changes no owner, so a hand-made root-owned directory stays unusable. Source: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html (`ProtectSystem=`, `StateDirectory=`, `ReadWritePaths=`; systemd 262; the project's minimum is systemd 244, **UNVERIFIED** there).
-* **The four units that touch the file carry the same line**: this unit, the web service, the scheduled tasks and the import worker (8.4). Only the mail worker has none (8.2).
-* **Names:** one service user (`leg-platform`, 2.7), one state folder and the unit names of this section. A host with other names maps them in its instance record (0.6); the rules stay: the setup unit uses the **same** `User=`, `Group=`, `EnvironmentFile=` and `StateDirectory=` as the web and scheduled-tasks units, and no unit carries a `ReadWritePaths=` for the state folder. Check: `systemctl show -p User,Group,StateDirectory,ReadWritePaths <unit>` for every unit, and `ls -ld /var/lib/leg-platform` shows the same user and group.
+* `StateDirectory=leg-platform-%i` creates `/var/lib/leg-platform-<ID>` for the service user (D-075), `StateDirectoryMode=0700` keeps other instances out of it (D-147) and excludes it from `ProtectSystem=strict`: **no `ReadWritePaths=` is needed or wanted** for it. systemd sets owner and group to `User=`/`Group=` (recursively if another owner exists). `ReadWritePaths=` creates nothing and changes no owner, so a hand-made root-owned directory stays unusable. Source: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html (`ProtectSystem=`, `StateDirectory=`, `ReadWritePaths=`; systemd 262; the project's minimum is systemd 244, **UNVERIFIED** there).
+* **The four units that touch the file carry the same two lines** (`StateDirectory=leg-platform-%i`, `StateDirectoryMode=0700`): this unit, the web service, the scheduled tasks and the import worker (8.4), and `leg-manage <ID> web` (6.1) and the sandbox of the automatic update (12.7). systemd sets the mode at every start, so a missing `StateDirectoryMode=0700` in one of them would turn the folder back to 0755. Only the mail worker has none (8.2).
+* **Names (D-147):** the names of 2.7, derived from `%i`; no other names are supported. The setup unit uses the **same** `User=`, `Group=`, `EnvironmentFile=` and `StateDirectory=` as the web and scheduled-tasks units, and no unit carries a `ReadWritePaths=` for the state folder. Check per instance: `systemctl show -p User,Group,StateDirectory,ReadWritePaths <unit>@<ID>.service` for every unit, and `ls -ld /var/lib/leg-platform-<ID>` shows `drwx------ leg-platform-<ID> leg-platform-<ID>`.
 * Web and mail name this unit with `Requires=` and `After=`. The importer uses `Wants=` and `After=` (N-1): a failed setup run must neither keep it from starting nor stop it.
 * **`RemainAfterExit=yes` (D-076, amendment of 2026-12-19):** a successful run keeps the unit `active (exited)`. A start request for an active unit is a no-op: it runs nothing and does not count towards the start rate limit. So restarts of web and mail by `needrestart` after an automatic security update (2.5), by `Restart=always` or by hand never run the setup again and can never hit the limit. Only a failed or stopped (inactive) unit is started again by a dependent start.
   * Stage rehearsal of 2026-12-19 (before this line existed): `needrestart` restarted web, mail and importer several times within minutes during `unattended-upgrades`; each restart ran the setup; the sixth start was refused (`Start request repeated too quickly`, `start-limit-hit`) and web and mail stayed down until a reboot.
   * Sources: `systemd.service(5)`, `RemainAfterExit=` and the example "Stoppable oneshot service" ("invoking systemctl start on that unit again will cause no action to be taken"); `systemd.unit(5)`, `Requires=`, `StartLimitIntervalSec=`; systemd source `src/core/unit.c` `unit_start()` (an active unit returns before the start limit test) and `src/core/transaction.c` (a restart propagates to `Requires=` dependents only as try-restart, so it starts no stopped unit). https://www.freedesktop.org/software/systemd/man/latest/ (systemd main branch, read 2026-12-19; the installed version is **UNVERIFIED**, check `systemctl --version`).
 * **Start rate limit (N-1):** never set `StartLimitIntervalSec=15min` / `StartLimitBurst=5` to 0. They stop a **failing** setup (refused migration, database down) from being run again and again by a crash loop of web or mail or by the failing importer.
   * A crash-looping web or mail no longer runs the migrations at all while the setup unit is active; only a failed setup unit is started again by their restarts, and those starts count.
-  * Hit after five failed runs within 15 minutes: `leg-setup` `failed` with `start-limit-hit`, web and mail do not start. Fix: correct the cause, then `sudo systemctl reset-failed leg-setup.service` (or wait 15 minutes) and `sudo systemctl start leg-platform-web leg-platform-mail leg-platform-imports`.
+  * Hit after five failed runs within 15 minutes: `leg-setup@<ID>` `failed` with `start-limit-hit`, web and mail do not start. Fix: correct the cause, then `sudo systemctl reset-failed leg-setup@<ID>.service` (or wait 15 minutes) and `sudo systemctl start leg-platform-web@<ID> leg-platform-mail@<ID> leg-platform-imports@<ID>`.
   * A failing importer pulls a failed setup in every time (its `RestartSec=10`, 8.4); after five runs the start limit refuses further setup runs. A setup that failed on a migration leaves it pending, so the importer's start lock fails too and the importer keeps retrying every 10 seconds without running its command (8.1, start lock). If V4b shows the coupling matters, drop its `Wants=` and keep `After=`.
-* **Never `systemctl stop` or `restart leg-setup.service` while web or mail run** (`Requires=` stops or restarts them with it). The one place it is stopped is 12.3 step 3, after web, mail and the importer were stopped: the next start (12.3 step 7) then runs it again. `systemctl start leg-setup.service` is a no-op while the unit is active; when it is inactive or failed it applies the pending migrations of the checked-out code without a backup (12.3).
-* **UNVERIFIED on a server:** the behaviour above (V4a, V4c); the hardening allows the migration and the SQLite file (`sudo journalctl -u leg-setup -n 40 --no-pager`).
+* **Never `systemctl stop` or `restart leg-setup@<ID>.service` while web or mail run** (`Requires=` stops or restarts them with it). The one place it is stopped is 12.3 step 3, after web, mail and the importer were stopped: the next start (12.3 step 7) then runs it again. `systemctl start leg-setup@<ID>.service` is a no-op while the unit is active; when it is inactive or failed it applies the pending migrations of the checked-out code without a backup (12.3).
+* **UNVERIFIED on a server:** the behaviour above (V4a, V4c); the hardening allows the migration and the SQLite file (`sudo journalctl -u leg-setup@<ID> -n 40 --no-pager`).
 * A `System administrator: NONE EXISTS, but accounts exist ...` line (exit 0): **STOP and tell the owner**, section 9.
 
 ### 8.1 Web service (Gunicorn)
 
-`/etc/systemd/system/leg-platform-web.service`:
+`/etc/systemd/system/leg-platform-web@.service` (template; instance `leg-platform-web@<ID>.service`):
 
 ```ini
 [Unit]
 Description=LEG-Platform web application (Gunicorn)
-After=network-online.target mariadb.service leg-setup.service
+After=network-online.target mariadb.service leg-setup@%i.service
 Wants=network-online.target mariadb.service
-Requires=leg-setup.service
-ConditionPathExists=!/var/lib/leg-platform-lock/locked
+Requires=leg-setup@%i.service
+ConditionPathExists=!/var/lib/leg-platform-lock-%i/locked
 
 [Service]
 Type=notify
 NotifyAccess=main
-User=leg-platform
-Group=leg-platform
-EnvironmentFile=/etc/leg-platform/app.env
+User=leg-platform-%i
+Group=leg-platform-%i
+EnvironmentFile=/etc/leg-platform/%i.env
 Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-WorkingDirectory=/opt/leg-platform/app
-RuntimeDirectory=leg-platform
-StateDirectory=leg-platform
-LogsDirectory=leg-platform
+WorkingDirectory=/opt/leg-platform/%i/app
+RuntimeDirectory=leg-platform-%i
+StateDirectory=leg-platform-%i
+StateDirectoryMode=0700
+LogsDirectory=leg-platform-%i
 LogsDirectoryMode=0700
-ExecStartPre=/opt/leg-platform/venv/bin/python manage.py migrate --check --database=default
-ExecStart=/opt/leg-platform/venv/bin/gunicorn leg_platform.wsgi:application \
-    --bind 127.0.0.1:8000 --workers 3 --timeout 30 --graceful-timeout 30 \
-    --max-requests 2000 --max-requests-jitter 200 --worker-tmp-dir /run/leg-platform --no-control-socket
+ExecStartPre=/opt/leg-platform/%i/venv/bin/python manage.py migrate --check --database=default
+ExecStart=/opt/leg-platform/%i/venv/bin/gunicorn leg_platform.wsgi:application \
+    --bind 127.0.0.1:${LEG_WEB_PORT} --workers 3 --timeout 30 --graceful-timeout 30 \
+    --max-requests 2000 --max-requests-jitter 200 --worker-tmp-dir /run/leg-platform-%i --no-control-socket
 ExecReload=/bin/kill -s HUP $MAINPID
 KillMode=mixed
 TimeoutStopSec=40
@@ -887,10 +978,10 @@ WantedBy=multi-user.target
 ```
 
 * No Gunicorn access log (it would log token URLs).
-* **Lock of the portal (D-145, 12.6):** `ConditionPathExists=!/var/lib/leg-platform-lock/locked` in `[Unit]` (also in the setup unit, 8.0, and through the copy in 8.2 to 8.4). While the root-owned lock file exists, every start (boot, `needrestart`, `Restart=`, the timer, by hand) is skipped without failing (`systemd.unit(5)`, conditions). It does not stop a running service: `leg-lock.service` does that.
+* **Lock of the portal (D-145, 12.6):** `ConditionPathExists=!/var/lib/leg-platform-lock-<ID>/locked` in `[Unit]` (also in the setup unit, 8.0, and through the copy in 8.2 to 8.4). While the root-owned lock file exists, every start (boot, `needrestart`, `Restart=`, the timer, by hand) is skipped without failing (`systemd.unit(5)`, conditions). It does not stop a running service: `leg-lock@<ID>.service` does that.
 * **Start lock (`ExecStartPre=`, 8.0; D-076):** the same line in web, mail, scheduled tasks and importer.
   * It runs with the unit's `User=`, `EnvironmentFile=`, `WorkingDirectory=` and block H (`systemd.exec(5)`: the options define the execution environment of the processes a unit spawns). It needs only the database connection, no state folder (the mail unit has none). `migrate` runs Django's system checks for the default database first: an error-level check refuses the start, as it already fails the setup.
-  * Exit status: "Makes `migrate` exit with a non-zero status when unapplied migrations are detected" (django-admin `migrate --check`, Django 6.0 and 6.1 documentation). Installed source (Django 6.1.4, `django/core/management/commands/migrate.py`): `sys.exit(1)` when the plan is not empty, before anything is applied and without creating the `django_migrations` table. It prints nothing; `systemctl status` shows `ExecStartPre=... (code=exited, status=1/FAILURE)`. The pending ones: `sudo leg-manage web migrate --database=default --plan`. The project's `migrate` override only marks the process as directory writer (`addresses/management/commands/migrate.py`); test `addresses/tests/test_migrate_check.py`.
+  * Exit status: "Makes `migrate` exit with a non-zero status when unapplied migrations are detected" (django-admin `migrate --check`, Django 6.0 and 6.1 documentation). Installed source (Django 6.1.4, `django/core/management/commands/migrate.py`): `sys.exit(1)` when the plan is not empty, before anything is applied and without creating the `django_migrations` table. It prints nothing; `systemctl status` shows `ExecStartPre=... (code=exited, status=1/FAILURE)`. The pending ones: `sudo leg-manage <ID> web migrate --database=default --plan`. The project's `migrate` override only marks the process as directory writer (`addresses/management/commands/migrate.py`); test `addresses/tests/test_migrate_check.py`.
   * It also fails while MariaDB is unreachable (before, Gunicorn started and answered with errors).
   * Order: at boot and in 12.3 step 7 the setup runs first (`Before=`/`After=`), so the check runs after the migrations and passes. Restarts by `needrestart` (2.5) or by hand: the check passes and adds one Python start per service start (a few seconds, **UNVERIFIED** on the VPS; counted in `TimeoutStartSec=`).
   * A failed check and `Restart=always`: `Restart=` also covers a failed `ExecStartPre=` (`systemd.service(5)`, `Restart=`). The delay grows (`RestartSteps=5`, `RestartMaxDelaySec=5min`; the ratio is (max / `RestartSec=`)^(1/steps)): web 5, 11, 26, 58, 132 s, then every 5 minutes; mail and importer (`RestartSec=10`) 10, 20, 39, 77, 152 s, then every 5 minutes. The default start limit (5 starts within 10 s, `DefaultStartLimitIntervalSec=`, `DefaultStartLimitBurst=`, `systemd-system.conf(5)`) is not reached: they retry without end, after about 10 minutes once every 5 minutes, state `activating (auto-restart)` (`systemctl is-active` prints `activating`, not in `systemctl --failed`; 12.4). They come up by themselves once MariaDB answers again (within at most 5 minutes); a pending migration needs 12.3 steps 3 to 8. The scheduled tasks (oneshot, no `Restart=`) end `failed` and stay in `systemctl --failed` until a timer run passes.
@@ -899,8 +990,8 @@ WantedBy=multi-user.target
   * Why the scheduled tasks carry it too: their cleanups and imports write to the default database, and the unit has no `Requires=` on the setup (8.3), so the lock is its only protection against new code on the old schema. Cost: one Python start every 15 minutes.
   * **UNVERIFIED on a server:** all of the above (V4d).
 * `--no-control-socket`: Gunicorn 25.1 and newer open a control socket for `gunicornc` (show, add and kill workers, reload, shut down) in `$XDG_RUNTIME_DIR` or `$HOME/.gunicorn/` (Gunicorn 27.0.1, `gunicorn/config.py`, `ControlSocket`). systemd manages the service, so the interface is not needed; without the flag Gunicorn logs `Control server error: [Errno 30] Read-only file system: '/nonexistent'` (home of the service user under `ProtectSystem=strict`) and runs without it. An older Gunicorn refuses the unknown flag: 4.2 installs the newest release.
-* `LogsDirectory=leg-platform` with `LogsDirectoryMode=0700` creates `/var/log/leg-platform`. The portal writes `application.log` and `security.log` there (`LOG_DIRECTORY`, default outside local; D-099). Units 8.2 to 8.4 keep both lines, so several processes write one file.
-* `LOG_DIRECTORY=off` in `app.env`: journald only (`sudo journalctl -u leg-platform-web -u leg-platform-mail --since today`).
+* `LogsDirectory=leg-platform-%i` with `LogsDirectoryMode=0700` creates `/var/log/leg-platform-<ID>`. The portal writes `application.log` and `security.log` there (`LOG_DIRECTORY`, default outside local; D-099). Units 8.2 to 8.4 keep both lines, so several processes write one file.
+* `LOG_DIRECTORY=off` in `/etc/leg-platform/<ID>.env`: journald only (`sudo journalctl -u leg-platform-web@<ID> -u leg-platform-mail@<ID> --since today`).
 * The web unit **runs no import** (D-133): the administrator's button only queues it; the import worker (8.4) runs it and the automatic refresh is the daily run of 8.3. `--max-requests` may stay: a recycled or restarted web worker no longer touches an import.
 * The web unit also needs outbound HTTPS to **`api3.geo.admin.ch`**: the building search for signed-in persons (`addresses/swisstopo.py`, `docs/SERVICES.md` S-4) sends postal code, house number and street of an address the local directory does not know. Neither the units nor `ufw` (2.4) filter destination hosts; the allowed hosts are in 0.2, rule 5. The transformer station scan (tasks unit and import worker) also asks `api3.geo.admin.ch`, for the boundary of each municipality of the service area (D-118, amendment of 2026-12-02; only the name of the municipality is sent). An operator who filters egress by host adds `api3.geo.admin.ch` (web unit, tasks unit, import worker), `data.geo.admin.ch` (tasks unit and import worker; the web unit only queues an import, D-133) and `qgisserver-extern.bkw.ch` (tasks unit, import worker). A blocked host makes the building search "unavailable"; the import fails with a fixed sentence.
 * The web unit also needs outbound **FTPES to `datahub.swisseldex.ch`**: TCP 21 (control channel, explicit TLS) and the passive data ports that the Datahub names in its `PASV`/`EPSV` answer (D-139). The Datahub manual (as of 2026-09-28) states no port range for its own server (40000-40249 is the range for a server of the market partner): **UNVERIFIED**. `ufw` allows all outgoing traffic (2.4); an operator who filters egress allows TCP 21 and the high ports to that host, otherwise the connection test ends with "Server not reachable" or "Directory could not be listed".
@@ -915,14 +1006,14 @@ Registration, password reset and email change only queue mail. Without this serv
 
 **Creating the units of 8.2 to 8.4:** copy the complete unit file of 8.1 (with `# <block H>` replaced by block H of 8.0). Keep the line order. Apply **exactly** the listed changes. Every other line stays as in 8.1, in particular `After=`, `ConditionPathExists=` (lock, 12.6), `User=`, `Group=`, `EnvironmentFile=`, `Environment=`, `WorkingDirectory=`, `ExecStartPre=` (start lock, 8.1) and block H. Never drop or alter a hardening line (0.2 rule 8).
 
-`/etc/systemd/system/leg-platform-mail.service` differs from 8.1 in:
+`/etc/systemd/system/leg-platform-mail@.service` (template; instance `leg-platform-mail@<ID>.service`) differs from 8.1 in:
 
 * `Description=LEG-Platform mail worker (process_mail_queue)`
 * `Type=simple` (instead of `Type=notify`)
-* delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform`, `StateDirectory=leg-platform`, `ExecReload=...`, `KillMode=mixed`, `TimeoutStopSec=40`
-* `ExecStart=/opt/leg-platform/venv/bin/python manage.py process_mail_queue --loop` (one line)
+* delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform-%i`, `StateDirectory=leg-platform-%i`, `StateDirectoryMode=0700`, `ExecReload=...`, `KillMode=mixed`, `TimeoutStopSec=40`
+* `ExecStart=/opt/leg-platform/%i/venv/bin/python manage.py process_mail_queue --loop` (one line)
 * `RestartSec=10` (instead of `5`); `Restart=always`, `RestartSteps=5` and `RestartMaxDelaySec=5min` stay
-* `[Unit]` (`After=`, `Wants=`, `Requires=leg-setup.service`) and `[Install]` stay as in 8.1
+* `[Unit]` (`After=`, `Wants=`, `Requires=leg-setup@%i.service`) and `[Install]` stay as in 8.1
 
 Outbound HTTPS to `login.microsoftonline.com` and `graph.microsoft.com` is needed.
 
@@ -932,24 +1023,24 @@ Outbound HTTPS to `login.microsoftonline.com` and `graph.microsoft.com` is neede
 
 **Queued imports take priority:** the address task consumes an already queued request (also the one setup queues after a missing or changed schema) before the daily time, once-per-day, missing-column backoff and `ADDRESS_IMPORT_AUTOMATIC` checks. The download waits for the next task tick (up to 15 minutes plus timer delay), or the import worker's next poll (8.4). Without a running consumer the job stays queued. Normal automatic refresh follows the daily policy below.
 
-`/etc/systemd/system/leg-platform-tasks.service` differs from 8.1 in:
+`/etc/systemd/system/leg-platform-tasks@.service` (template; instance `leg-platform-tasks@<ID>.service`) differs from 8.1 in:
 
 * `Description=LEG-Platform scheduled tasks (cleanup, daily address directory run)`
-* `[Unit]`: delete `Requires=leg-setup.service`; `After=` and `Wants=` stay as in 8.1 (the address import needs the network)
+* `[Unit]`: delete `Requires=leg-setup@%i.service`; `After=` and `Wants=` stay as in 8.1 (the address import needs the network)
 * `Type=oneshot` (instead of `Type=notify`)
-* delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform`, `ExecReload=...`, `KillMode=mixed`, `TimeoutStopSec=40`, `Restart=always`, `RestartSec=5`, `RestartSteps=5`, `RestartMaxDelaySec=5min`
-* `StateDirectory=leg-platform` stays (the daily run writes the address directory file; at least 3 GiB free, 10.2)
+* delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform-%i`, `ExecReload=...`, `KillMode=mixed`, `TimeoutStopSec=40`, `Restart=always`, `RestartSec=5`, `RestartSteps=5`, `RestartMaxDelaySec=5min`
+* `StateDirectory=leg-platform-%i` and `StateDirectoryMode=0700` stay (the daily run writes the address directory file; at least 3 GiB free, 10.2)
 * `TimeoutStartSec=2h` (a longer run is stopped)
-* `ExecStart=/opt/leg-platform/venv/bin/python manage.py run_scheduled_tasks` (one line); `ExecStartPre=` stays (start lock, 8.1)
+* `ExecStart=/opt/leg-platform/%i/venv/bin/python manage.py run_scheduled_tasks` (one line); `ExecStartPre=` stays (start lock, 8.1)
 * delete the whole `[Install]` section (the timer starts the unit)
 
-* **The daily address run** (`scheduled_address_import`) does nothing before the configured time of day (default 03:00, instance time zone; `schedule.import_run_time()`), once the day's check is done, or when nothing is due. It downloads the directory when the update flag is set (an address was found neither locally nor at swisstopo), when the published directory has no building numbers yet, or when the regular refresh is due (every 90 days; 24 hours while the directory is missing). At most one download per day; the administrator's button starts at once. `ADDRESS_IMPORT_AUTOMATIC=False` in `app.env` turns the run off.
+* **The daily address run** (`scheduled_address_import`) does nothing before the configured time of day (default 03:00, instance time zone; `schedule.import_run_time()`), once the day's check is done, or when nothing is due. It downloads the directory when the update flag is set (an address was found neither locally nor at swisstopo), when the published directory has no building numbers yet, or when the regular refresh is due (every 90 days; 24 hours while the directory is missing). At most one download per day; the administrator's button starts at once. `ADDRESS_IMPORT_AUTOMATIC=False` in `/etc/leg-platform/<ID>.env` turns the run off.
 * **Two imports in sequence (D-117).** The daily run imports the address directory first, then the plant register (BFE), in the same process and under the same claim. The plant register runs every day from the configured time (default 03:00), also when the address import failed. Its download (about 20 MB) has a deadline of 30 minutes. `TimeoutStartSec=2h` must cover both imports; their duration is **UNVERIFIED** on a server.
 * All tasks run in one process. A task that writes the address directory declares itself the writer and replaces the read-only connection an earlier task opened (D-075, 2026-12-01): `housekeeping` only when its weekly run starts, `scheduled_address_import` (the last task) on every run.
 * The timer does not start the unit again while it runs. The run writes heartbeats like the import worker, so a killed run counts as dead after about 90 seconds. The import is the last task, so the cleanups never wait for it. A failed import fails the unit once per day (`Result=exit-code`, reason on the page "Adressverzeichnis" and in `application.log`); it is not repeated the same day. A file that lacks a required column (`BDG_EGID`, `ADR_EDID`) is not downloaded again by the run for 7 days (the unit then ends successfully with the word "waiting"); the button still works.
 * Outbound HTTPS to `data.geo.admin.ch` (the import), `qgisserver-extern.bkw.ch` and `api3.geo.admin.ch` (the Saturday transformer scan) must work directly from this unit (proxy variables and `.netrc` are ignored). **UNVERIFIED:** that the hardening of block H allows the import and the SQLite file in this unit as it does in the web unit (V50 and V54).
 
-`/etc/systemd/system/leg-platform-tasks.timer`:
+`/etc/systemd/system/leg-platform-tasks@.timer` (template; instance `leg-platform-tasks@<ID>.timer`):
 
 ```ini
 [Unit]
@@ -969,71 +1060,75 @@ Check with `systemd-analyze calendar '*:0/15'`.
 ### 8.4 Import worker (required, D-133)
 
 * **Required for the buttons of the page "Data imports".** The web service only queues an import; this service claims the queue (`ImportQueueEntry`, one claim over all processes, D-090) and runs the address directory, the PV plants and the transformer scan one after the other, with a heartbeat. Without it a queued import waits for the next tick of the scheduled tasks (8.3, at most 15 minutes), which works the queue off as a fallback.
-* It uses `app.env`. The daily run of 8.3 uses the same claim, so they never import at the same time.
+* It uses `/etc/leg-platform/<ID>.env`. The daily run of 8.3 uses the same claim, so they never import at the same time.
 * **Stop and restart (D-133):** on `SIGTERM` the running job is interrupted at once, stored with the reason and the time ("The import was interrupted because the import service was stopped" on the page and in the import log, WARNING with the source in `application.log`) and put at the front of the queue; it runs again when the service starts. The directory in use stays. The stop releases the import lease on the directory at once and does not delete the rows the job had loaded: they stay invisible (not published) until the next import of that source that publishes a new generation deletes them (Stop and failure, below). A killed process (`SIGKILL`, crash) is found by its stale heartbeat after about 90 seconds and reported as "stopped responding or was restarted"; that job is not queued again by itself.
-* **Deployment script (`leg-deploy` or equivalent):** it follows 12.3. It runs `systemctl enable leg-platform-imports` once, stops the import worker in step 3 (a stop requeues a running import, it does not lose it), stops `leg-setup.service` only after web, mail and the import worker are stopped, and starts the import worker again in step 8, so the new code runs before the web service serves the new button text. It never only restarts the services after a checkout: a restart does not run the setup (8.0) and would run the new code on the old schema.
+* **Deployment script (`leg-deploy` or equivalent):** it follows 12.3. It runs `systemctl enable leg-platform-imports@<ID>` once, stops the import worker in step 3 (a stop requeues a running import, it does not lose it), stops `leg-setup@<ID>.service` only after web, mail and the import worker are stopped, and starts the import worker again in step 8, so the new code runs before the web service serves the new button text. It never only restarts the services after a checkout: a restart does not run the setup (8.0) and would run the new code on the old schema.
 
-`/etc/systemd/system/leg-platform-imports.service` differs from 8.1 in:
+`/etc/systemd/system/leg-platform-imports@.service` (template; instance `leg-platform-imports@<ID>.service`) differs from 8.1 in:
 
 * `Description=LEG-Platform import worker (process_import_queue)`
-* `[Unit]`: `Wants=network-online.target mariadb.service leg-setup.service` (instead of the `Wants=` of 8.1); delete `Requires=leg-setup.service`; `After=` stays as in 8.1
+* `[Unit]`: `Wants=network-online.target mariadb.service leg-setup@%i.service` (instead of the `Wants=` of 8.1); delete `Requires=leg-setup@%i.service`; `After=` stays as in 8.1
 * `Type=simple` (instead of `Type=notify`)
-* delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform`, `ExecReload=...`, `KillMode=mixed`
-* `StateDirectory=leg-platform` stays (at least 3 GiB free there, as in 8.1 before D-133). Outbound HTTPS to `data.geo.admin.ch` (address directory, PV plants), `qgisserver-extern.bkw.ch` (map tiles of the transformer scan) and `api3.geo.admin.ch` (municipality boundaries of the transformer scan, D-118)
-* `ExecStart=/opt/leg-platform/venv/bin/python manage.py process_import_queue --loop` (one line); `ExecStartPre=` stays (start lock, 8.1)
+* delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform-%i`, `ExecReload=...`, `KillMode=mixed`
+* `StateDirectory=leg-platform-%i` and `StateDirectoryMode=0700` stay (at least 3 GiB free there, as in 8.1 before D-133). Outbound HTTPS to `data.geo.admin.ch` (address directory, PV plants), `qgisserver-extern.bkw.ch` (map tiles of the transformer scan) and `api3.geo.admin.ch` (municipality boundaries of the transformer scan, D-118)
+* `ExecStart=/opt/leg-platform/%i/venv/bin/python manage.py process_import_queue --loop` (one line); `ExecStartPre=` stays (start lock, 8.1)
 * `TimeoutStopSec=60` (instead of deleting it: time to record an interrupted job)
 * `Restart=always`, `RestartSec=10` (instead of `RestartSec=5`); `RestartSteps=5` and `RestartMaxDelaySec=5min` stay
 * `User=`, `Group=`, `EnvironmentFile=` and block H stay as in 8.1, in particular `ProtectSystem`, `PrivateTmp=yes` (the address SQLite import needs it: without it the import fails with "disk I/O error") and the writable `StateDirectory`
 * `[Install]` stays as in 8.1
 
-After creating the files, the four commands must print nothing:
+After creating the files, the six commands must print nothing (the last one finds a name of the single-instance layout before D-147):
 
 ```bash
-sudo grep -L '^SystemCallErrorNumber=EPERM' /etc/systemd/system/leg-platform-*.service /etc/systemd/system/leg-setup.service
-sudo grep -L '^ExecStartPre=/opt/leg-platform/venv/bin/python manage.py migrate --check --database=default$' /etc/systemd/system/leg-platform-*.service
+sudo grep -L '^SystemCallErrorNumber=EPERM' /etc/systemd/system/leg-platform-*@.service /etc/systemd/system/leg-setup@.service
+sudo grep -L '^ExecStartPre=/opt/leg-platform/%i/venv/bin/python manage.py migrate --check --database=default$' /etc/systemd/system/leg-platform-*@.service
 sudo grep -l 'block H' /etc/systemd/system/leg-*.service
-sudo grep -L '^ConditionPathExists=!/var/lib/leg-platform-lock/locked$' /etc/systemd/system/leg-platform-*.service /etc/systemd/system/leg-setup.service
+sudo grep -L '^ConditionPathExists=!/var/lib/leg-platform-lock-%i/locked$' /etc/systemd/system/leg-platform-*@.service /etc/systemd/system/leg-setup@.service
+sudo grep -L '^StateDirectoryMode=0700$' /etc/systemd/system/leg-setup@.service /etc/systemd/system/leg-platform-web@.service /etc/systemd/system/leg-platform-tasks@.service /etc/systemd/system/leg-platform-imports@.service
+sudo grep -n '/opt/leg-platform/app\|/opt/leg-platform/venv\|/etc/leg-platform/app\.env\|=leg-platform$\|/var/lib/leg-platform-lock/\|/var/lib/leg-platform/' /etc/systemd/system/leg-*.service /etc/systemd/system/leg-*.timer /etc/systemd/system/leg-*.path
 ```
 
 Import runtime rules:
 
-* The archive (at most 256 MiB) is an unnamed temporary file in the folder of the directory file (`/var/lib/leg-platform`, disk-backed), not in `/tmp` (`PrivateTmp=yes`, can be memory-backed).
+* The archive (at most 256 MiB) is an unnamed temporary file in the folder of the directory file (`/var/lib/leg-platform-<ID>`, disk-backed), not in `/tmp` (`PrivateTmp=yes`, can be memory-backed).
 * SQLite temporary files also go to that folder: the application sets `SQLITE_TMPDIR` there unless the unit sets it (https://www.sqlite.org/tempfiles.html, section 5).
-* Before the download the importer checks the free space of **that one disk** against 3 GiB (`MIN_FREE_DISK_BYTES`) and refuses with a log line (`df /var/lib/leg-platform`). `/tmp` is not checked.
+* Before the download the importer checks the free space of **that one disk** against 3 GiB (`MIN_FREE_DISK_BYTES`) and refuses with a log line (`df /var/lib/leg-platform-<ID>`). `/tmp` is not checked.
 * Outbound HTTPS to `data.geo.admin.ch`, `qgisserver-extern.bkw.ch` and `api3.geo.admin.ch` must work directly (proxy variables and `.netrc` are ignored).
 
-**Stop and failure (D-133).** A stop is safe (above): the lease on the directory is released at once and the unpublished rows of the stopped job stay in the file (invisible). A stopped run leaves one unpublished generation (about 1.7 GB for the addresses); the next import that loads deletes it before it loads, so they do not accumulate (at most two generations, D-075). A stop during the clean-up after a successful switch leaves the generation published before until the next import that loads (still within the two). If the free space of `/var/lib/leg-platform` falls below the 3 GiB check (10.2), every import is refused until the operator acts: check `df /var/lib/leg-platform` and report to the owner; never delete rows by hand (the owner may decide to install a prebuilt file, 10.3). Prefer stopping the import worker while no import runs (below). A hard-killed worker (out-of-memory kill, power loss, or `SIGKILL` after `TimeoutStopSec`) leaves the state `running`, but its heartbeat stops: the next claim takes the job over after about 90 seconds (`HEARTBEAT_STALE_AFTER`), stores "stopped responding or was restarted" and frees the lease the killed address import left. That job is not queued again by itself. Only a hard kill can keep the lease (`importer.IMPORT_LEASE`, 6 hours): until the takeover frees it, or for the full 6 hours for `manage.py import_address_directory`, which does not use the claim, an address import is refused with "Another import is running.". Then wait; never reset the lease by hand. In `manage.py import_address_directory` a second Ctrl-C can interrupt the release itself; the lease then also lasts up to 6 hours, as before (wait; never reset it by hand).
+**Stop and failure (D-133).** A stop is safe (above): the lease on the directory is released at once and the unpublished rows of the stopped job stay in the file (invisible). A stopped run leaves one unpublished generation (about 1.7 GB for the addresses); the next import that loads deletes it before it loads, so they do not accumulate (at most two generations, D-075). A stop during the clean-up after a successful switch leaves the generation published before until the next import that loads (still within the two). If the free space of `/var/lib/leg-platform-<ID>` falls below the 3 GiB check (10.2), every import is refused until the operator acts: check `df /var/lib/leg-platform-<ID>` and report to the owner; never delete rows by hand (the owner may decide to install a prebuilt file, 10.3). Prefer stopping the import worker while no import runs (below). A hard-killed worker (out-of-memory kill, power loss, or `SIGKILL` after `TimeoutStopSec`) leaves the state `running`, but its heartbeat stops: the next claim takes the job over after about 90 seconds (`HEARTBEAT_STALE_AFTER`), stores "stopped responding or was restarted" and frees the lease the killed address import left. That job is not queued again by itself. Only a hard kill can keep the lease (`importer.IMPORT_LEASE`, 6 hours): until the takeover frees it, or for the full 6 hours for `manage.py import_address_directory`, which does not use the claim, an address import is refused with "Another import is running.". Then wait; never reset the lease by hand. In `manage.py import_address_directory` a second Ctrl-C can interrupt the release itself; the lease then also lasts up to 6 hours, as before (wait; never reset it by hand).
 
 * The page "Data imports" says "The import service is not running" while imports wait and the worker has not looked at the queue for a minute (`ImportRequest.worker_seen_at`). Start the service (8.4); until then the next tick of the scheduled tasks works the queue off.
 * Press the button again for a job that was taken over. Never reset the state by hand (`docs/INSTALLATION.md`).
-* A restart of `leg-platform-web` does not touch an import (D-133). Before `systemctl stop|restart leg-platform-imports` or a reboot, prefer a state that is not `running`; a stop is safe, though: the running job is stored as interrupted and runs again at the next start of the service (8.4). Prevent new import requests during maintenance.
-* Never stop or restart `leg-setup.service` while web or mail run (8.0).
+* A restart of `leg-platform-web@<ID>` does not touch an import (D-133). Before `systemctl stop|restart leg-platform-imports@<ID>` or a reboot, prefer a state that is not `running`; a stop is safe, though: the running job is stored as interrupted and runs again at the next start of the service (8.4). Prevent new import requests during maintenance.
+* Never stop or restart `leg-setup@<ID>.service` while web or mail run (8.0).
 
-### 8.5 Enable and start (in this order)
+### 8.5 Enable and start (in this order; per instance)
 
-Before the first start: `app.env` contains the two administrator variables (section 9), the database from 3.4 is **empty**, the checkout, venv and `leg-manage` exist.
+First once per host: copy the unit templates of 8.0 to 8.4 to `/etc/systemd/system/` and `sudo systemctl daemon-reload`. Then for each instance:
+
+Before the first start: `/etc/leg-platform/<ID>.env` contains the two administrator variables (section 9), the database from 3.4 is **empty**, the checkout, venv and `leg-manage` exist.
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable leg-setup.service
-sudo systemctl enable --now leg-platform-web.service leg-platform-mail.service
-sudo systemctl enable --now leg-platform-imports.service
-sudo systemctl enable --now leg-platform-tasks.timer
-sudo systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports
-sudo systemctl list-timers leg-platform-tasks.timer
-sudo systemctl show -p ActiveState,SubState,Result,ExecMainStatus leg-setup.service
-sudo journalctl -u leg-setup -u leg-platform-web -u leg-platform-mail -u leg-platform-imports -n 60 --no-pager
+sudo systemctl enable leg-setup@<ID>.service
+sudo systemctl enable --now leg-platform-web@<ID>.service leg-platform-mail@<ID>.service
+sudo systemctl enable --now leg-platform-imports@<ID>.service
+sudo systemctl enable --now leg-platform-tasks@<ID>.timer
+sudo systemctl is-active leg-platform-web@<ID> leg-platform-mail@<ID> leg-platform-imports@<ID>
+sudo systemctl list-timers leg-platform-tasks@<ID>.timer
+sudo systemctl show -p ActiveState,SubState,Result,ExecMainStatus leg-setup@<ID>.service
+sudo journalctl -u leg-setup@<ID> -u leg-platform-web@<ID> -u leg-platform-mail@<ID> -u leg-platform-imports@<ID> -n 60 --no-pager
 ```
 
-Starting web runs `leg-setup.service` first, once; mail and the import worker find it active and do not run it again (8.0). Expected: the three services `active`; `leg-setup` `ActiveState=active`, `SubState=exited`, `Result=success`, `ExecMainStatus=0` with the lines of 8.0; timer next run within 15 minutes; Gunicorn on `127.0.0.1:8000`; no tracebacks.
+Starting web runs `leg-setup@<ID>.service` first, once; mail and the import worker find it active and do not run it again (8.0). Expected: the three services `active`; `leg-setup@<ID>` `ActiveState=active`, `SubState=exited`, `Result=success`, `ExecMainStatus=0` with the lines of 8.0; timer next run within 15 minutes; Gunicorn on `127.0.0.1:<PORT>`; no tracebacks.
 
-* **STOP** if `leg-setup` failed (the journal line names the refusal, no secret in it). Correct `app.env`, then `sudo systemctl reset-failed leg-setup.service; sudo systemctl start leg-platform-web leg-platform-mail leg-platform-imports`.
+* **STOP** if `leg-setup@<ID>` failed (the journal line names the refusal, no secret in it). Correct `/etc/leg-platform/<ID>.env`, then `sudo systemctl reset-failed leg-setup@<ID>.service; sudo systemctl start leg-platform-web@<ID> leg-platform-mail@<ID> leg-platform-imports@<ID>`.
 * The setup queues the first address import itself ("import queued"); the import worker (8.4, D-133) runs it. Further imports are requested in the administration (10.2).
 * Install the final nginx configuration of 7.2 **restricted to the administrator's address until the first login is complete** (section 9).
 
 ## 9. First administrator
 
-`leg-setup.service` (8.0) creates the first system administrator **automatically** at the first start (D-076) from `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` and `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` of `/etc/leg-platform/app.env`, **only while the account table is completely empty**.
+`leg-setup@<ID>.service` (8.0) creates the first system administrator **automatically** at the first start (D-076) from `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` and `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` of `/etc/leg-platform/<ID>.env`, **only while the account table is completely empty**.
 
 * The password must pass the project's validators (at least 8 characters), weak or invalid value fails the unit with a message that does not contain it.
 * The account has a forced password change and must set up the second factor at its first login (D-041).
@@ -1057,7 +1152,7 @@ Starting web runs `leg-setup.service` first, once; mail and the import worker fi
 
 ```bash
 # Make sure the file ends with a newline, so that the first appended line does not join the last one.
-sudo sh -c '[ -z "$(tail -c1 /etc/leg-platform/app.env)" ] || echo >> /etc/leg-platform/app.env'
+sudo sh -c '[ -z "$(tail -c1 /etc/leg-platform/<ID>.env)" ] || echo >> /etc/leg-platform/<ID>.env'
 admin_bad=
 IFS= read -rsp 'Initial administrator email: ' admin_email; echo
 IFS= read -rsp 'Initial password (15+ characters, only letters, digits, - _ .): ' admin_password; echo
@@ -1068,11 +1163,11 @@ case "${admin_bad:-}" in
   *) if [ -z "$admin_email" ] || [ "${#admin_password}" -lt 15 ]; then
        echo 'Refused: empty email or password shorter than 15 characters. Nothing written.' >&2
      else
-       printf 'BOOTSTRAP_SYSTEM_ADMIN_EMAIL=%s\nBOOTSTRAP_SYSTEM_ADMIN_PASSWORD=%s\n' "$admin_email" "$admin_password" | sudo tee -a /etc/leg-platform/app.env >/dev/null
+       printf 'BOOTSTRAP_SYSTEM_ADMIN_EMAIL=%s\nBOOTSTRAP_SYSTEM_ADMIN_PASSWORD=%s\n' "$admin_email" "$admin_password" | sudo tee -a /etc/leg-platform/<ID>.env >/dev/null
      fi ;;
 esac
 unset admin_email admin_password admin_bad
-sudo grep -c '^BOOTSTRAP_SYSTEM_ADMIN_' /etc/leg-platform/app.env
+sudo grep -c '^BOOTSTRAP_SYSTEM_ADMIN_' /etc/leg-platform/<ID>.env
 ```
 
 The check prints `2` (`0`: a value was refused and nothing was written; repeat). The snippet refuses the characters that `EnvironmentFile=` treats specially. Then start the services (8.5).
@@ -1080,27 +1175,27 @@ The check prints `2` (`0`: a value was refused and nothing was written; repeat).
 **After the first start:**
 
 1. The administrator logs in at `https://<HOST>/login/` (from the permitted address), replaces the password and sets up the authenticator app (D-041, D-042).
-2. **The human removes the password line:** `sudo sed -i '/^BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=/d' /etc/leg-platform/app.env`. `sudo stat -c '%a %U:%G' /etc/leg-platform/app.env` prints `600 root:root`. The email variable may stay.
-3. **Restart the services:** `sudo systemctl restart leg-platform-web leg-platform-mail` and `leg-platform-imports` (8.4; a running import is queued again and restarts from the beginning).
+2. **The human removes the password line:** `sudo sed -i '/^BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=/d' /etc/leg-platform/<ID>.env`. `sudo stat -c '%a %U:%G' /etc/leg-platform/<ID>.env` prints `600 root:root`. The email variable may stay.
+3. **Restart the services:** `sudo systemctl restart leg-platform-web@<ID> leg-platform-mail@<ID>` and `leg-platform-imports@<ID>` (8.4; a running import is queued again and restarts from the beginning).
 4. Only then remove the address restriction.
-5. Check: `sudo leg-manage web shell -c "from leg_platform.accounts.models import User; print(User.objects.filter(is_superuser=True).count())"` prints `1`.
+5. Check: `sudo leg-manage <ID> web shell -c "from leg_platform.accounts.models import User; print(User.objects.filter(is_superuser=True).count())"` prints `1`.
 
-**No administrator although accounts exist** (`leg-setup` journal: `NONE EXISTS, but accounts exist ...`, e.g. a database restored without an administrator): nothing was created, on purpose (8.0). **STOP and tell the owner.** The owner decides: restore a backup containing the administrator, or deliberately create a new administrator (new account, new email address; no promotion) with the command below. `manage.py emergency_access` (`docs/OPERATIONS.md` D12) only unblocks an account or removes its second factor. Never insert or change rows by hand.
+**No administrator although accounts exist** (`leg-setup@<ID>` journal: `NONE EXISTS, but accounts exist ...`, e.g. a database restored without an administrator): nothing was created, on purpose (8.0). **STOP and tell the owner.** The owner decides: restore a backup containing the administrator, or deliberately create a new administrator (new account, new email address; no promotion) with the command below. `manage.py emergency_access` (`docs/OPERATIONS.md` D12) only unblocks an account or removes its second factor. Never insert or change rows by hand.
 
-**Alternative without a password in a file:** leave `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` unset. Run `setup_initial_administrator` once after the first successful start of `leg-setup.service`. It asks twice for the password (hidden input), needs a terminal, runs only while no system administrator exists and logs its use:
+**Alternative without a password in a file:** leave `BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` unset. Run `setup_initial_administrator` once after the first successful start of `leg-setup@<ID>.service`. It asks twice for the password (hidden input), needs a terminal, runs only while no system administrator exists and logs its use:
 
 ```bash
 sudo systemd-run --pty --wait --collect --quiet \
-  --uid=leg-platform --gid=leg-platform \
-  --property=EnvironmentFile=/etc/leg-platform/app.env \
-  --property=WorkingDirectory=/opt/leg-platform/app \
+  --uid=leg-platform-<ID> --gid=leg-platform-<ID> \
+  --property=EnvironmentFile=/etc/leg-platform/<ID>.env \
+  --property=WorkingDirectory=/opt/leg-platform/<ID>/app \
   --property=NoNewPrivileges=yes --property=ProtectSystem=strict --property=ProtectHome=yes --property=PrivateTmp=yes \
   --setenv=PYTHONDONTWRITEBYTECODE=1 \
   --setenv=BOOTSTRAP_SYSTEM_ADMIN_EMAIL=<ADMIN_EMAIL> \
-  /opt/leg-platform/venv/bin/python manage.py setup_initial_administrator
+  /opt/leg-platform/<ID>/venv/bin/python manage.py setup_initial_administrator
 ```
 
-With this alternative do **not** put the email variable into `app.env` while no administrator exists (`leg-setup.service` would refuse: email set, password not). Expected: `The initial system administrator was created (internal number N)...`.
+With this alternative do **not** put the email variable into `/etc/leg-platform/<ID>.env` while no administrator exists (`leg-setup@<ID>.service` would refuse: email set, password not). Expected: `The initial system administrator was created (internal number N)...`.
 
 ## 10. Microsoft Graph and the address directory
 
@@ -1120,9 +1215,9 @@ The importer (`leg_platform/addresses/importer.py`; run by the import worker (8.
 
 **Disk and duration are UNVERIFIED on a server.**
 
-* The file is about 1.7 GB per generation for 3.3 million addresses. At most two generations exist (D-075): the published one and the one being loaded (about 3.4 GB); the old one is deleted after the switch, leftovers of stopped runs before the next load (8.4, "Stop and failure"). Deleting rows does not shrink the file: it settles at about two generations and the next import reuses the freed pages. The weekly housekeeping `VACUUM` (12.5, D-119) shrinks it; after a `VACUUM`, an installed prebuilt file (10.3) or on the first import the next import grows it by a whole generation. During loading the import stops below 1 GiB free (same failure text, its own rows are deleted, the published directory stays). With `ADDRESS_DIRECTORY_CANTONS=BE` (stage) a generation is far smaller: canton Bern is about 15 % of the addresses, about 0.26 GB per generation (estimate from the local file, **UNVERIFIED**); the 3 GiB free-space check stays the same (it is not lowered for a filter). Reserve 8 GB for `/var/lib/leg-platform` (two generations plus the 3 GiB an import needs free, with margin); nothing large goes to `/tmp`.
-* Less than 3 GiB free on the disk of `/var/lib/leg-platform`: the import is refused (job `failed`, reason on the page, nothing written). The database must never run out of space because of the directory (12.4).
-* Measure `du -sh /var/lib/leg-platform` and the import duration after the first and second import and report (F-4).
+* The file is about 1.7 GB per generation for 3.3 million addresses. At most two generations exist (D-075): the published one and the one being loaded (about 3.4 GB); the old one is deleted after the switch, leftovers of stopped runs before the next load (8.4, "Stop and failure"). Deleting rows does not shrink the file: it settles at about two generations and the next import reuses the freed pages. The weekly housekeeping `VACUUM` (12.5, D-119) shrinks it; after a `VACUUM`, an installed prebuilt file (10.3) or on the first import the next import grows it by a whole generation. During loading the import stops below 1 GiB free (same failure text, its own rows are deleted, the published directory stays). With `ADDRESS_DIRECTORY_CANTONS=BE` (stage) a generation is far smaller: canton Bern is about 15 % of the addresses, about 0.26 GB per generation (estimate from the local file, **UNVERIFIED**); the 3 GiB free-space check stays the same (it is not lowered for a filter). Reserve 8 GB for `/var/lib/leg-platform-<ID>` (two generations plus the 3 GiB an import needs free, with margin); nothing large goes to `/tmp`.
+* Less than 3 GiB free on the disk of `/var/lib/leg-platform-<ID>`: the import is refused (job `failed`, reason on the page, nothing written). The database must never run out of space because of the directory (12.4).
+* Measure `du -sh /var/lib/leg-platform-<ID>` and the import duration after the first and second import and report (F-4).
 * The plant download is temporary (3.5).
 
 **Observe the first import** (the import worker of 8.4 runs it; without it the next scheduled-task tick does):
@@ -1133,7 +1228,7 @@ The importer (`leg_platform/addresses/importer.py`; run by the import worker (8.
 4. Watch it:
 
    ```bash
-   sudo journalctl -u leg-platform-web -f          # or the files of LOG_DIRECTORY (administration, "Protokolldateien"); a scheduled run: journalctl -u leg-platform-tasks
+   sudo journalctl -u leg-platform-web@<ID> -f          # or the files of LOG_DIRECTORY (administration, "Protokolldateien"); a scheduled run: journalctl -u leg-platform-tasks@<ID>
    ```
 
 Bounds (N-2): a catalogue entry **older** than the published directory is refused. After a failed repair of a damaged directory the next repair is refused for **6 hours**.
@@ -1141,9 +1236,9 @@ Bounds (N-2): a catalogue entry **older** than the published directory is refuse
 **Verify** (read-only, no secrets):
 
 ```bash
-sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRequest as R; print(list(R.objects.values_list('state','is_automatic','started_at','finished_at','last_error')))"
-sudo leg-manage web shell -c "from leg_platform.addresses.models import Directory as D, Address as A; d = D.objects.get(pk=1); print(d.row_count, d.data_date, d.imported_at, d.checksum[:8], d.import_token is None); print(list(A.objects.values('generation').order_by('generation').distinct()))"
-sudo ls -l /var/lib/leg-platform/
+sudo leg-manage <ID> web shell -c "from leg_platform.addresses.models import ImportRequest as R; print(list(R.objects.values_list('state','is_automatic','started_at','finished_at','last_error')))"
+sudo leg-manage <ID> web shell -c "from leg_platform.addresses.models import Directory as D, Address as A; d = D.objects.get(pk=1); print(d.row_count, d.data_date, d.imported_at, d.checksum[:8], d.import_token is None); print(list(A.objects.values('generation').order_by('generation').distinct()))"
+sudo ls -l /var/lib/leg-platform-<ID>/
 ```
 
 * Success: state `succeeded`; `row_count` about 3.3 million; `True` (no import holds the lease); at most two generations; a recent `data_date`; `address-directory.sqlite3` `-rw-------` (`-wal`/`-shm` exist while a process has the file open).
@@ -1152,16 +1247,16 @@ sudo ls -l /var/lib/leg-platform/
 
 **Recovery of a corrupted directory file** (L-12; e.g. `file is not a database`, or `PRAGMA quick_check` reports errors). The file is public and rebuildable; the application database is not touched.
 
-1. Quiesce address consumers as in 12.3: stop the task timer, wait for any active task/import, stop web, mail and the import worker (8.4; queued mail waits, D-138), then `sudo systemctl stop leg-setup.service` (8.0: an active setup unit does not run again on start). No manual reader/writer may remain.
-2. `sudo rm -f /var/lib/leg-platform/address-directory.sqlite3 /var/lib/leg-platform/address-directory.sqlite3-wal /var/lib/leg-platform/address-directory.sqlite3-shm /var/lib/leg-platform/address-directory.sqlite3-journal` (use only the exact configured `ADDRESS_DIRECTORY_FILE` and its three sidecars if set). Do not remove coordination files or any application database. Suggestions are missing until the rebuild.
-3. `sudo systemctl start leg-setup.service`. Check `sudo journalctl -u leg-setup -n 20 --no-pager` for `Address directory: file prepared`. Then `sudo systemctl start leg-platform-web leg-platform-mail`.
+1. Quiesce address consumers as in 12.3: stop the task timer, wait for any active task/import, stop web, mail and the import worker (8.4; queued mail waits, D-138), then `sudo systemctl stop leg-setup@<ID>.service` (8.0: an active setup unit does not run again on start). No manual reader/writer may remain.
+2. `sudo rm -f /var/lib/leg-platform-<ID>/address-directory.sqlite3 /var/lib/leg-platform-<ID>/address-directory.sqlite3-wal /var/lib/leg-platform-<ID>/address-directory.sqlite3-shm /var/lib/leg-platform-<ID>/address-directory.sqlite3-journal` (use only the exact configured `ADDRESS_DIRECTORY_FILE` and its three sidecars if set). Do not remove coordination files or any application database. Suggestions are missing until the rebuild.
+3. `sudo systemctl start leg-setup@<ID>.service`. Check `sudo journalctl -u leg-setup@<ID> -n 20 --no-pager` for `Address directory: file prepared`. Then `sudo systemctl start leg-platform-web@<ID> leg-platform-mail@<ID>`.
 4. Restore the recorded service states of the timer and the import worker. Setup has queued the import; the next worker poll or task tick processes it independently of the daily time. Check as above.
 
 **Repair: `no such table: addresses_directory`** (the import or the page fails). The file exists but has no tables: the setup unit never ran (missing, or the units differ from 8.0 to 8.3). Any process that opens the directory may create an empty file (`INSTALLATION.md`, "Address Directory"). There is no separate importer migration step and no manual `migrate addresses` on a server.
 
-1. Compare the units with 8.0 to 8.3 (`systemctl cat <unit>`; do not dump files with inline credentials). Create `leg-setup.service` as in 8.0 with the **same** `User=`, `Group=`, `EnvironmentFile=` and `WorkingDirectory=` as the web unit. Add `StateDirectory=leg-platform` to the web unit and to the scheduled-tasks unit (and the import worker). **Remove** any hand-added `ReadWritePaths=` for `/var/lib/leg-platform`. Web and mail name the setup unit with `Requires=` and `After=` (8.1, 8.2). Web, mail, scheduled tasks and importer carry the start lock `ExecStartPre=` (8.1; the check after 8.4).
-2. `sudo systemctl daemon-reload`, `sudo systemctl enable leg-setup.service`. Check `ls -ld /var/lib/leg-platform /var/lib/leg-platform/*`: directory and file must belong to the service user and group. If the file is owned by someone else (for example a hand-run `migrate` as root) or holds no tables and no import ran, treat it as rebuildable: stop the web service when no import runs (state not `running`), delete the file and its `-wal`/`-shm` as in the recovery above.
-3. If `systemctl is-active leg-setup.service` prints `active`, stop web, mail and the import worker (when no import runs) and then `sudo systemctl stop leg-setup.service` (8.0: an active setup unit does not run again on start). `sudo systemctl start leg-setup.service`, then `sudo journalctl -u leg-setup -n 20 --no-pager` must show `Address directory: file prepared, N migration(s) applied.` (or `file ready`), no `NOT set up`. Start web, mail and the import worker again and run V3 and V3a.
+1. Compare the units with 8.0 to 8.3 (`systemctl cat <unit>`; do not dump files with inline credentials). Create `leg-setup@<ID>.service` as in 8.0 with the **same** `User=`, `Group=`, `EnvironmentFile=` and `WorkingDirectory=` as the web unit. Add `StateDirectory=leg-platform-%i` and `StateDirectoryMode=0700` to the web unit and to the scheduled-tasks unit (and the import worker). **Remove** any hand-added `ReadWritePaths=` for `/var/lib/leg-platform-<ID>`. Web and mail name the setup unit with `Requires=` and `After=` (8.1, 8.2). Web, mail, scheduled tasks and importer carry the start lock `ExecStartPre=` (8.1; the check after 8.4).
+2. `sudo systemctl daemon-reload`, `sudo systemctl enable leg-setup@<ID>.service`. Check `ls -ld /var/lib/leg-platform-<ID> /var/lib/leg-platform-<ID>/*`: directory and file must belong to the service user and group. If the file is owned by someone else (for example a hand-run `migrate` as root) or holds no tables and no import ran, treat it as rebuildable: stop the web service when no import runs (state not `running`), delete the file and its `-wal`/`-shm` as in the recovery above.
+3. If `systemctl is-active leg-setup@<ID>.service` prints `active`, stop web, mail and the import worker (when no import runs) and then `sudo systemctl stop leg-setup@<ID>.service` (8.0: an active setup unit does not run again on start). `sudo systemctl start leg-setup@<ID>.service`, then `sudo journalctl -u leg-setup@<ID> -n 20 --no-pager` must show `Address directory: file prepared, N migration(s) applied.` (or `file ready`), no `NOT set up`. Start web, mail and the import worker again and run V3 and V3a.
 4. Setup has queued the import; the import worker (8.4) or the next scheduled-task tick (8.3) processes it. If no consumer runs it remains queued. Do not reset the MariaDB job/account database to repair the catalogue.
 
 ### 10.3 Install a prebuilt address directory (D-134)
@@ -1174,24 +1269,24 @@ The full import takes hours on a one-core server (the transformer scan most of i
 2. Queue the three sources in this order: `python manage.py shell -c "from leg_platform.addresses import jobs; from leg_platform.addresses.models import ImportRequest as R; jobs.enqueue([R.Source.ADDRESS, R.Source.PLANT, R.Source.TRANSFORMER], in_order=True)"`, then `python manage.py process_import_queue` (runs until the queue is empty). The queue, the results and the postal codes of the transformer scan (`ServicePostalCode`) are those of the local application database; the scan needs `requirements/transformers.txt` and the postal codes of the instance.
 3. One single file: `python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()" <file>`; delete `<file>-wal` and `<file>-shm` if left; record `Get-FileHash -Algorithm SHA256 <file>`.
 
-**Upload.** Room in `/var/lib/leg-platform` for the upload next to the file in use (about 3.5 GB; the install needs no other copy). `rsync -avP --partial <file> <user>@<host>:address-directory.sqlite3.upload`, then on the server:
+**Upload.** Room in `/var/lib/leg-platform-<ID>` for the upload next to the file in use (about 3.5 GB; the install needs no other copy). `rsync -avP --partial <file> <user>@<host>:address-directory.sqlite3.upload`, then on the server:
 
 ```bash
-sudo -u leg-platform sh -c 'umask 077 && cat > /var/lib/leg-platform/address-directory.sqlite3.upload' < ~/address-directory.sqlite3.upload && rm ~/address-directory.sqlite3.upload
+sudo -u leg-platform-<ID> sh -c 'umask 077 && cat > /var/lib/leg-platform-<ID>/address-directory.sqlite3.upload' < ~/address-directory.sqlite3.upload && rm ~/address-directory.sqlite3.upload
 ```
 
 **Install** with web, import worker and the scheduled tasks stopped (12.3, step 3), and in an update after the setup unit has run (12.3, step 7: a schema change would otherwise rebuild the installed file), before anything starts:
 
 ```bash
-sudo leg-manage web install_address_directory /var/lib/leg-platform/address-directory.sqlite3.upload --sha256 <SHA256>
+sudo leg-manage <ID> web install_address_directory /var/lib/leg-platform-<ID>/address-directory.sqlite3.upload --sha256 <SHA256>
 ```
 
 * The command refuses (nothing changed): a checksum that differs, an upload outside the folder, a link, a journal file with data, a live import, a housekeeping run, a reset marker left by an unfinished rebuild (run `setup_instance` first). It then swaps the file with the reset marker in place, runs the checks of the import (same migrations, same tables, the lookup tables, `quick_check`, the address count of the published generation) and puts the old file back when one fails. On success the old file is deleted (public and rebuildable, D-075), the figures of the page are refreshed, the results of the sources the file holds (address directory, PV plants, transformer scan: times and counts of the file's own rows) replace an older result or failure and close its open import log rows, the imports that setup had queued for these sources are removed and the next regular refresh counts from now. The page reads these results from the application database, not from the file.
-* A file installed before this was added (the page still shows an old failure for a source the file holds): `sudo leg-manage web install_address_directory --record-only` takes over the results of the file in place (refused while an import is alive).
+* A file installed before this was added (the page still shows an old failure for a source the file holds): `sudo leg-manage <ID> web install_address_directory --record-only` takes over the results of the file in place (refused while an import is alive).
 * An exit that is not 0 prints one sentence. The reset marker stays only when the old file could not be put back; `setup_instance` then rebuilds the file and queues the import (10.2).
-* Verify as in 10.2 and: `sudo leg-manage web shell -c "from leg_platform.addresses.models import Plant, TransformerStation; print(Plant.objects.count(), TransformerStation.objects.count())"`. Start the services and check the page "Data imports".
+* Verify as in 10.2 and: `sudo leg-manage <ID> web shell -c "from leg_platform.addresses.models import Plant, TransformerStation; print(Plant.objects.count(), TransformerStation.objects.count())"`. Start the services and check the page "Data imports".
 
-**Open operator step (D-065, D-075, UNVERIFIED):** after the first import run `EXPLAIN QUERY PLAN` (`leg-manage web shell`, connection `addresses`) for the two lookup queries of `PrefixSearchTests` (`leg_platform/addresses/tests/test_directory.py`) on the largest postal code.
+**Open operator step (D-065, D-075, UNVERIFIED):** after the first import run `EXPLAIN QUERY PLAN` (`leg-manage <ID> web shell`, connection `addresses`) for the two lookup queries of `PrefixSearchTests` (`leg_platform/addresses/tests/test_directory.py`) on the largest postal code.
 
 * Expected: `SEARCH ... USING (COVERING) INDEX addr_generation_postal_street` and `addr_generation_street`; no `SCAN addresses_address`.
 * Also the town queries (D-111; `test_typeahead.QueryPlanTests`, on the town "Bern" and on a postal code): `addr_generation_locality` for the town prefix, `addr_generation_postal_street` for a postal code (migration `addresses.0007`).
@@ -1203,21 +1298,21 @@ sudo leg-manage web install_address_directory /var/lib/leg-platform/address-dire
 
 ## 11. Verification checklist
 
-Run after sections 2 to 10 and after every update. Report command and observed result (no secrets). Replace `<HOST>`. Run outside checks from another machine.
+Run after sections 2 to 10 and after every update. Report command and observed result (no secrets). Replace `<HOST>`. Run outside checks from another machine. **Per instance:** every check with `<ID>`, `<HOST>` or `<PORT>` runs for each instance of the host with its own names (D-147); 11.7 adds the checks between instances.
 
 ### 11.1 Application and database
 
 | No. | Command | Expected |
 | --- | --- | --- |
-| V1 | `sudo leg-manage web check --deploy --fail-level WARNING` | `System check identified no issues (N silenced).`, exit 0, with the real target environment (never lower the level for stage) |
-| V3 | `sudo leg-manage web migrate addresses --database=addresses --plan`; `sudo ls -l /var/lib/leg-platform/` | `No planned migration operations.`; `address-directory.sqlite3` `-rw-------` owned by `leg-platform` |
-| V3a | `systemctl show -p Result,ExecMainStatus leg-setup.service`; `sudo journalctl -u leg-setup -n 20 --no-pager`; `sudo journalctl -u leg-setup --no-pager \| grep -c 'NONE EXISTS'` | `Result=success`, `ExecMainStatus=0`, the lines of 8.0, no `NOT set up`; `NONE EXISTS` count `0` (else **STOP**, tell the owner, section 9; M-2, N-6); after the first login `sudo grep -c '^BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=' /etc/leg-platform/app.env` prints `0` |
-| V4a | (**once**, first deployment) `sudo systemctl restart leg-platform-web`; `systemctl show -p InvocationID,ActiveState,SubState leg-setup.service` before and after; `sudo journalctl -u leg-setup --since "-2min" --no-pager` | same setup invocation before and after, `active`/`exited`, no new setup lines (8.0, `RemainAfterExit=yes`); mail and importer not restarted by it |
-| V4b | (**once, stage only**, maintenance window; M-7, N-1) stop web, mail and importer, then `sudo systemctl stop leg-setup.service` (8.0); stop MariaDB, start web, start MariaDB after 2 minutes; repeat with the importer started too and MariaDB stopped 7 minutes; afterwards start mail and importer | `leg-setup` retries and web becomes `active`; record whether the importer's restarts cause `Result=start-limit-hit` of `leg-setup` (then `sudo systemctl reset-failed leg-setup.service`, start the services, review the importer's `Wants=`, 8.0) |
-| V4c | (**stage**, after every change of the setup unit; needrestart case of 8.0) Precondition: `systemctl is-active leg-setup` prints `active`; record `systemctl show -p InvocationID leg-setup.service` before the loop; no import `running` (a restart of the importer requeues it, D-133). Then `for i in 1 2 3 4 5 6 7; do sudo systemctl restart leg-platform-web; sleep 3; done; sudo systemctl restart leg-platform-mail leg-platform-imports`; then `systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports leg-setup`; `systemctl show -p Result,InvocationID,StartLimitBurst,StartLimitIntervalUSec leg-setup.service`; `sudo journalctl -u leg-setup --since "-5min" --no-pager` | four times `active`; setup `Result=success`, InvocationID unchanged, `StartLimitBurst=5`, `StartLimitIntervalUSec=15min`; no setup lines and no `start-limit-hit` in the last 5 minutes |
-| V4d | (**once, stage only**, maintenance window of an update whose diff contains a migration of the default database; 8.1 start lock) In 12.3 step 3 stop web, mail, importer and timer but **not yet** `leg-setup` (it stays `active`); do step 4 and step 5. Then `sudo systemctl start leg-platform-tasks.service`; `systemctl show -p Result leg-platform-tasks.service`; `systemctl --failed`; `sudo systemctl start --no-block leg-platform-web leg-platform-mail`; after 60 s `systemctl is-active leg-platform-web leg-platform-mail`; `systemctl show -p NRestarts,Result leg-platform-web leg-platform-mail`; `sudo journalctl -u leg-platform-web -u leg-platform-mail --since "-2min" --no-pager`; `sudo leg-manage web migrate --database=default --plan`. Afterwards `sudo systemctl stop leg-platform-web leg-platform-mail`, `sudo systemctl reset-failed leg-platform-tasks.service leg-platform-web.service leg-platform-mail.service`, then the rest of step 3 (`sudo systemctl stop leg-setup.service`) and steps 6 to 8 | tasks `Result=exit-code`, listed in `systemctl --failed`; web and mail `activating`; web `NRestarts` about 3 after 60 s (delays 5, 11, 26 s plus the time of each check; 8.1), mail about 2 (10, 20 s); the gaps between the failed starts in the journal growing, no Gunicorn and no mail worker line; `leg-setup` InvocationID unchanged (no setup run); the plan still lists the new migrations (nothing applied); after step 7 every service `active` |
-| V5 | `sudo ss -ltnp` | 22, 80, 443 on all addresses; `127.0.0.1:3306` and `127.0.0.1:8000` only; nothing else except system services |
-| V6 | `sudo stat -c '%a %U:%G %n' /etc/leg-platform/*.env`; `ls /etc/leg-platform/` | `600 root:root`; only `app.env` (D-075) |
+| V1 | `sudo leg-manage <ID> web check --deploy --fail-level WARNING` | `System check identified no issues (N silenced).`, exit 0, with the real target environment (never lower the level for stage) |
+| V3 | `sudo leg-manage <ID> web migrate addresses --database=addresses --plan`; `sudo ls -l /var/lib/leg-platform-<ID>/` | `No planned migration operations.`; `address-directory.sqlite3` `-rw-------` owned by `leg-platform-<ID>` |
+| V3a | `systemctl show -p Result,ExecMainStatus leg-setup@<ID>.service`; `sudo journalctl -u leg-setup@<ID> -n 20 --no-pager`; `sudo journalctl -u leg-setup@<ID> --no-pager \| grep -c 'NONE EXISTS'` | `Result=success`, `ExecMainStatus=0`, the lines of 8.0, no `NOT set up`; `NONE EXISTS` count `0` (else **STOP**, tell the owner, section 9; M-2, N-6); after the first login `sudo grep -c '^BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=' /etc/leg-platform/<ID>.env` prints `0` |
+| V4a | (**once**, first deployment) `sudo systemctl restart leg-platform-web@<ID>`; `systemctl show -p InvocationID,ActiveState,SubState leg-setup@<ID>.service` before and after; `sudo journalctl -u leg-setup@<ID> --since "-2min" --no-pager` | same setup invocation before and after, `active`/`exited`, no new setup lines (8.0, `RemainAfterExit=yes`); mail and importer not restarted by it |
+| V4b | (**once, stage only**, maintenance window; M-7, N-1) stop web, mail and importer, then `sudo systemctl stop leg-setup@<ID>.service` (8.0); stop MariaDB, start web, start MariaDB after 2 minutes; repeat with the importer started too and MariaDB stopped 7 minutes; afterwards start mail and importer | `leg-setup@<ID>` retries and web becomes `active`; record whether the importer's restarts cause `Result=start-limit-hit` of `leg-setup@<ID>` (then `sudo systemctl reset-failed leg-setup@<ID>.service`, start the services, review the importer's `Wants=`, 8.0) |
+| V4c | (**stage**, after every change of the setup unit; needrestart case of 8.0) Precondition: `systemctl is-active leg-setup@<ID>` prints `active`; record `systemctl show -p InvocationID leg-setup@<ID>.service` before the loop; no import `running` (a restart of the importer requeues it, D-133). Then `for i in 1 2 3 4 5 6 7; do sudo systemctl restart leg-platform-web@<ID>; sleep 3; done; sudo systemctl restart leg-platform-mail@<ID> leg-platform-imports@<ID>`; then `systemctl is-active leg-platform-web@<ID> leg-platform-mail@<ID> leg-platform-imports@<ID> leg-setup@<ID>`; `systemctl show -p Result,InvocationID,StartLimitBurst,StartLimitIntervalUSec leg-setup@<ID>.service`; `sudo journalctl -u leg-setup@<ID> --since "-5min" --no-pager` | four times `active`; setup `Result=success`, InvocationID unchanged, `StartLimitBurst=5`, `StartLimitIntervalUSec=15min`; no setup lines and no `start-limit-hit` in the last 5 minutes |
+| V4d | (**once, stage only**, maintenance window of an update whose diff contains a migration of the default database; 8.1 start lock) In 12.3 step 3 stop web, mail, importer and timer but **not yet** `leg-setup@<ID>` (it stays `active`); do step 4 and step 5. Then `sudo systemctl start leg-platform-tasks@<ID>.service`; `systemctl show -p Result leg-platform-tasks@<ID>.service`; `systemctl --failed`; `sudo systemctl start --no-block leg-platform-web@<ID> leg-platform-mail@<ID>`; after 60 s `systemctl is-active leg-platform-web@<ID> leg-platform-mail@<ID>`; `systemctl show -p NRestarts,Result leg-platform-web@<ID> leg-platform-mail@<ID>`; `sudo journalctl -u leg-platform-web@<ID> -u leg-platform-mail@<ID> --since "-2min" --no-pager`; `sudo leg-manage <ID> web migrate --database=default --plan`. Afterwards `sudo systemctl stop leg-platform-web@<ID> leg-platform-mail@<ID>`, `sudo systemctl reset-failed leg-platform-tasks@<ID>.service leg-platform-web@<ID>.service leg-platform-mail@<ID>.service`, then the rest of step 3 (`sudo systemctl stop leg-setup@<ID>.service`) and steps 6 to 8 | tasks `Result=exit-code`, listed in `systemctl --failed`; web and mail `activating`; web `NRestarts` about 3 after 60 s (delays 5, 11, 26 s plus the time of each check; 8.1), mail about 2 (10, 20 s); the gaps between the failed starts in the journal growing, no Gunicorn and no mail worker line; `leg-setup@<ID>` InvocationID unchanged (no setup run); the plan still lists the new migrations (nothing applied); after step 7 every service `active` |
+| V5 | `sudo ss -ltnp` | 22, 80, 443 on all addresses; `127.0.0.1:3306` and `127.0.0.1:<PORT>` of every instance (one Gunicorn per port, `sudo ss -ltnp \| grep gunicorn`) only; nothing else except system services |
+| V6 | `sudo stat -c '%a %U:%G %n' /etc/leg-platform/*.env`; `ls /etc/leg-platform/` | `600 root:root` for every file; one `<ID>.env` per instance of the registry and nothing else except `instances` (644) and instance records (D-075, D-147) |
 | V7 | `sudo mariadb -e "SELECT @@local_infile, @@bind_address"` | `0` and `127.0.0.1` (3.3; also after MariaDB updates) |
 
 ### 11.2 HTTP and TLS (from outside)
@@ -1254,10 +1349,10 @@ Then the administrator uploads the real certificate and key (10.1): 16384 bytes 
 
 | No. | Command | Expected |
 | --- | --- | --- |
-| V40 | The script below (failed login from the server with forged `X-Forwarded-For: 203.0.113.9`) | `200` (form error); then `sudo leg-manage web shell -c "from leg_platform.accounts.login_protection import client_ip_digest as d; from leg_platform.accounts.models import LoginIpBucket as B; print(B.objects.filter(digest=d('127.0.0.1')).exists(), B.objects.filter(digest=d('203.0.113.9')).exists())"` prints `True False` (forged header ignored) |
+| V40 | The script below (failed login from the server with forged `X-Forwarded-For: 203.0.113.9`) | `200` (form error); then `sudo leg-manage <ID> web shell -c "from leg_platform.accounts.login_protection import client_ip_digest as d; from leg_platform.accounts.models import LoginIpBucket as B; print(B.objects.filter(digest=d('127.0.0.1')).exists(), B.objects.filter(digest=d('203.0.113.9')).exists())"` prints `True False` (forged header ignored) |
 | V41 | `seq 1 100 \| xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code}\n' https://<HOST>/login/ \| sort \| uniq -c` | mostly `200`, some `429`; wait a minute afterwards |
-| V42 | `curl -s -o /dev/null https://<HOST>/register/verify/DUMMYTOKENDUMMYTOKENDUMMYTOKENDUMMYTOKEN1/`; `sudo grep -c DUMMYTOKEN /var/log/nginx/leg-platform.access.log`; `sudo journalctl -u leg-platform-web --since '5 min ago' \| grep -c DUMMYTOKEN` | `0` and `0`; `sudo grep -c 'verify/<redacted>/' /var/log/nginx/leg-platform.access.log` at least `1` |
-| V43 | `sudo systemctl stop leg-platform-web`; request the dummy URL again (`502`); `sudo grep -c DUMMYTOKEN /var/log/nginx/error.log`; `sudo systemctl start leg-platform-web` | `0`; otherwise the nginx error log keeps token URLs: report F-5 with file permissions and rotation; no production without the owner's decision |
+| V42 | `curl -s -o /dev/null https://<HOST>/register/verify/DUMMYTOKENDUMMYTOKENDUMMYTOKENDUMMYTOKEN1/`; `sudo grep -c DUMMYTOKEN /var/log/nginx/leg-platform-<ID>.access.log`; `sudo journalctl -u leg-platform-web@<ID> --since '5 min ago' \| grep -c DUMMYTOKEN` | `0` and `0`; `sudo grep -c 'verify/<redacted>/' /var/log/nginx/leg-platform-<ID>.access.log` at least `1` |
+| V43 | `sudo systemctl stop leg-platform-web@<ID>`; request the dummy URL again (`502`); `sudo grep -c DUMMYTOKEN /var/log/nginx/error.log`; `sudo systemctl start leg-platform-web@<ID>` | `0`; otherwise the nginx error log keeps token URLs: report F-5 with file permissions and rotation; no production without the owner's decision |
 
 Script for V40 (**UNVERIFIED**: if the answer is not `200`, read the field names from the page):
 
@@ -1278,76 +1373,93 @@ unset token
 
 | No. | Command | Expected |
 | --- | --- | --- |
-| V50 | `sudo systemctl start leg-platform-tasks.service; systemctl show -p Result,ExecMainStatus leg-platform-tasks.service; journalctl -u leg-platform-tasks -n 20 --no-pager`; `systemctl list-timers leg-platform-tasks.timer` | `Result=success`, `ExecMainStatus=0`; next timer run within 15 minutes |
-| V52 | after the Graph test send: `sudo leg-manage web shell -c "from leg_platform.accounts.models import MailJob; print(MailJob.objects.count())"`; `journalctl -u leg-platform-mail -n 30` | `0`, no repeated errors |
+| V50 | `sudo systemctl start leg-platform-tasks@<ID>.service; systemctl show -p Result,ExecMainStatus leg-platform-tasks@<ID>.service; journalctl -u leg-platform-tasks@<ID> -n 20 --no-pager`; `systemctl list-timers leg-platform-tasks@<ID>.timer` | `Result=success`, `ExecMainStatus=0`; next timer run within 15 minutes |
+| V52 | after the Graph test send: `sudo leg-manage <ID> web shell -c "from leg_platform.accounts.models import MailJob; print(MailJob.objects.count())"`; `journalctl -u leg-platform-mail@<ID> -n 30` | `0`, no repeated errors |
 | V53 | the real test send of 10.1 | receipt confirmed by the administrator; sender and links use `<HOST>` |
-| V54 | the state query of 10.2 and the page "Adressverzeichnis" | state `succeeded` after the first import (the import worker of 8.4 runs it: `sudo systemctl is-active leg-platform-imports` is `active`) |
+| V54 | the state query of 10.2 and the page "Adressverzeichnis" | state `succeeded` after the first import (the import worker of 8.4 runs it: `sudo systemctl is-active leg-platform-imports@<ID>` is `active`) |
 
 ### 11.6 After the verification
 
 * **STOP** and ask before this step if anything above failed.
-* Delete `DJANGO_SECURE_HSTS_SECONDS=3600` from the environment file (O-20). Run `sudo systemctl restart leg-platform-web leg-platform-mail`. `curl -sI https://<HOST>/login/` must show `max-age=31536000`.
+* Delete `DJANGO_SECURE_HSTS_SECONDS=3600` from the environment file (O-20). Run `sudo systemctl restart leg-platform-web@<ID> leg-platform-mail@<ID>`. `curl -sI https://<HOST>/login/` must show `max-age=31536000`.
 * Never test with the one-year value on a host that may still change.
+
+### 11.7 Several instances on one host (D-147)
+
+Run on every host with more than one instance, after the first installation of the second instance, after the conversion (12.8) and after a change of a unit template, `leg-manage`, `leg-unlock` or the nginx files. `<A>` and `<B>` are two instances of the registry; run each check once with `<A>` and `<B>` swapped.
+
+| No. | Command | Expected |
+| --- | --- | --- |
+| V80 | The isolation check of 2.7 (modes and the `sudo -u leg-platform-<B> ...` commands against the folders of <A>) | every mode as in the table of 2.7; every access of <B> to the environment file, state, logs, code and venv, lock folder, backups and dump status of <A> refused |
+| V81 | Before: `systemctl show -p ActiveState,InvocationID leg-platform-web@<B> leg-platform-mail@<B> leg-platform-imports@<B>`; `test -e /var/lib/leg-platform-lock-<B>/locked; echo $?`; `curl -s -o /dev/null -w '%{http_code}\n' https://<HOST_B>/login/`; the same `curl` for every other site of nginx (for example the homepage). Then lock <A> (V71 or V75), check, unlock <A> (V74), check, run the automatic update of <A> once (`sudo systemctl start leg-security-update@<A>.service`, V76), check; each "check" repeats the "before" commands and `sudo journalctl -u leg-lock@<A> -u leg-security-update@<A> --since "-10min" --no-pager \| grep -c '@<B>\.'` | after each step: B's three units `active` with the **same** InvocationID as before, `1` (B not locked), B's login page `200`, every other site with its status of before; the journal count `0` (no command named a unit of <B>); while A is locked `https://<HOST_A>/` answers 503 with A's maintenance page and `https://<HOST_B>/` does not |
+| V82 | `systemctl show -p User,Group,EnvironmentFiles,WorkingDirectory,StateDirectory,LogsDirectory,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths <unit>@<ID>.service` for every template of section 8, 12.2, 12.5, 12.6, 12.7; `systemctl show -p Paths,Unit leg-lock@<ID>.path`; `sudo stat -c '%a %U:%G %n' /var/lib/leg-platform-lock-<ID> /var/lib/leg-platform-lock-<ID>/*` after the first lock | the names of `<ID>` everywhere, no `%i` left (**STOP** otherwise: a specifier that systemd did not expand); `leg-lock@<ID>.service` shows `Group=leg-platform-<ID>` and the lock folder and its files belong to group `leg-platform-<ID>` (12.6) |
+| V83 | `sudo leg-manage ../x web check`; `sudo leg-manage nosuch web check`; `sudo leg-unlock ../x`; `sudo leg-unlock nosuch`; `sudo /usr/bin/python3 -I /opt/leg-platform/<A>/app/scripts/server/unlock.py <B>` | each refused with exit code 2 and nothing changed (invalid identifier; not in the registry; the tool of <A> refuses to act on <B>) |
 
 ## 12. Backups, updates, rollback, monitoring
 
 ### 12.1 What to back up
 
-* **Database `leg_platform`:** accounts, tokens, security log, mail queue, encrypted Graph certificate and key, encrypted second-factor keys, portal settings with the **uploaded logos and favicon** (D-073).
-* **Not** the address directory (`/var/lib/leg-platform/address-directory.sqlite3`, `-wal`, `-shm`): public, rebuildable, **not part of any backup** (D-075). After a restore the setup unit recreates the file (8.0); the first import runs within 24 hours (about 12 minutes), or an administrator presses the button. Never copy the file while the importer runs. Corrupted file: 10.2.
+* **Database `leg_platform_<ID>` of every instance:** accounts, tokens, security log, mail queue, encrypted Graph certificate and key, encrypted second-factor keys, portal settings with the **uploaded logos and favicon** (D-073).
+* **Not** the address directory (`/var/lib/leg-platform-<ID>/address-directory.sqlite3`, `-wal`, `-shm`): public, rebuildable, **not part of any backup** (D-075). After a restore the setup unit recreates the file (8.0); the first import runs within 24 hours (about 12 minutes), or an administrator presses the button. Never copy the file while the importer runs. Corrupted file: 10.2.
 * **Secrets:** environment files and the owner's copy of `DJANGO_SECRET_KEY` and `DJANGO_SECRET_KEY_FALLBACKS` go to the owner's secret store, **separately from the dumps** (`docs/SECURITY.md` section 7). Without the key a restored database loses the second-factor keys; the Graph certificate must be uploaded again.
 * The environment branding files (6.3), the commit hash and the package list of the hand-over.
 * Deleted data stays in backups until they expire (`docs/SECURITY.md` section 5); the retention (O-13) goes into the privacy notice.
 
 ### 12.2 Backup and restore
 
-`/usr/local/sbin/leg-backup` (owner `root`, group `leg-backup`, mode 0750), run daily by `leg-backup.service` as the system user `leg-backup`. MariaDB authenticates it by its Unix user (`unix_socket`), no password (D-119, second amendment of 2026-12-20):
+`/usr/local/sbin/leg-backup` (**host**, one script for every instance; owner `root:root`, mode 0755), run daily per instance by `leg-backup@<ID>.service` (`ExecStart=/usr/local/sbin/leg-backup %i`) as the system user `leg-backup-<ID>`. MariaDB authenticates it by its Unix user (`unix_socket`), no password (D-119, second amendment of 2026-12-20). The script checks the identifier before it builds a path from it and refuses to run as any other user than the backup user of that instance (D-147):
 
 ```bash
 #!/bin/bash
 set -euo pipefail
 umask 077
-dir=/var/backups/leg-platform
+id="${1:-}"
+[[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] || { echo "invalid instance identifier" >&2; exit 2; }
+[ "$(id -un)" = "leg-backup-$id" ] || { echo "not the backup user of $id" >&2; exit 2; }
+dir="/var/backups/leg-platform-$id"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-mariadb-dump --user="$(id -un)" --single-transaction --routines --skip-triggers --no-tablespaces --default-character-set=utf8mb4 leg_platform \
+mariadb-dump --user="$(id -un)" --single-transaction --routines --skip-triggers --no-tablespaces --default-character-set=utf8mb4 "leg_platform_$id" \
   | gzip -9 > "$dir/leg_platform-$stamp.sql.gz.tmp"
 mv "$dir/leg_platform-$stamp.sql.gz.tmp" "$dir/leg_platform-$stamp.sql.gz"
 find "$dir" -name 'leg_platform-*.sql.gz' -mtime +14 -delete
 ```
 
-* Local retention 14 days is a proposal. Off-server copy, encryption and protocol per O-13 (Swiss Backup on a VPS Lite **UNVERIFIED**).
-* Install `leg-backup.timer` (`OnCalendar=*-*-* 01:30 Europe/Zurich`, `Persistent=true`) with a `Type=oneshot` service (`ExecStart=/usr/local/sbin/leg-backup`) whose `[Service]` section ends with **block B** below.
+* Local retention 14 days is a proposal. Off-server copy, encryption and protocol per O-13 (Swiss Backup on a VPS Lite **UNVERIFIED**). Each instance writes only its own folder; the dump file name keeps the prefix `leg_platform-` (the folder names the instance).
+* The scripts are world-readable (0755): they hold no secret (their text is in this runbook) and do nothing for a user that is not the backup user of the named instance (the user check, the MariaDB account and the folder modes). Group-only access (`root:leg-backup` 0750 before D-147) is not possible for one script and several backup users.
+* Install per **host** the templates `leg-backup@.timer` (`OnCalendar=*-*-* 01:30 Europe/Zurich`, `Persistent=true`) and `leg-backup@.service` (`Type=oneshot`, `ExecStart=/usr/local/sbin/leg-backup %i`, its `[Service]` section ends with **block B** below), then per instance `sudo systemctl enable --now leg-backup@<ID>.timer`. Two instances dump at the same time of night; each dump is small, so this is accepted (the timers may be offset per instance with a drop-in `leg-backup@<ID>.timer.d/time.conf` if the disk or the CPU shows it).
 
-**Backup user and database account** (once per server, after 3.4; the user is created in 2.7). The owner runs the SQL as root; no code or migration creates database accounts:
+**Backup user and database account** (once per instance, after 3.4; the user is created in 2.7). The owner runs the SQL as root; no code or migration creates database accounts. **One account per instance (D-147):** `'leg-backup-<ID>'@'localhost'` reads only `leg_platform_<ID>`. Why not one account with grants on every database: a backup unit (and anything that runs as its user) of one instance could then read the other instance's database, and stage's backup units, which test changes first, would hold read access to production data; with one account per instance each backup user reads one database and writes one folder, as D-013 asks for the accounts of an instance.
 
 ```bash
 sudo mariadb -N -e "SELECT VERSION()"
 sudo mariadb <<'SQL'
-CREATE USER 'leg-backup'@'localhost' IDENTIFIED VIA unix_socket;
-GRANT SELECT, SHOW VIEW, SHOW CREATE ROUTINE ON `leg\_platform`.* TO 'leg-backup'@'localhost';
+CREATE USER 'leg-backup-<ID>'@'localhost' IDENTIFIED VIA unix_socket;
+GRANT SELECT, SHOW VIEW, SHOW CREATE ROUTINE ON `leg\_platform\_<ID>`.* TO 'leg-backup-<ID>'@'localhost';
 SQL
-sudo mariadb -e "SHOW GRANTS FOR 'leg-backup'@'localhost'"
-sudo -u leg-backup mariadb --user=leg-backup leg_platform -e "SELECT COUNT(*) FROM django_migrations"
-sudo -u leg-backup mariadb --user=leg-backup leg_platform -e "CREATE TABLE backup_write_test (i INT)"
+sudo mariadb -e "SHOW GRANTS FOR 'leg-backup-<ID>'@'localhost'"
+sudo -u leg-backup-<ID> mariadb --user=leg-backup-<ID> leg_platform_<ID> -e "SELECT COUNT(*) FROM django_migrations"
+sudo -u leg-backup-<ID> mariadb --user=leg-backup-<ID> leg_platform_<ID> -e "CREATE TABLE backup_write_test (i INT)"
 ```
 
+With a second instance `<OTHER>` on the host also: `sudo -u leg-backup-<ID> mariadb --user=leg-backup-<ID> leg_platform_<OTHER> -e "SELECT 1"` is refused (access denied).
+
 * **MariaDB older than 11.3** (the minimum is 10.11, D-030): `SHOW CREATE ROUTINE` does not exist there and the whole `GRANT` fails. Use `GRANT SELECT, SHOW VIEW ON ...` instead; mariadb-dump then writes only the comment `insufficient privileges` for a routine, harmless while none exist (guarded by the tests named under "Dump options").
-* Expected: two grant lines, `USAGE ON *.*` (`IDENTIFIED VIA unix_socket`) and `SELECT, SHOW VIEW, SHOW CREATE ROUTINE ON` `leg\_platform`.* (older than 11.3: `SELECT, SHOW VIEW`); the count prints; the `CREATE TABLE` is refused (access denied). Anything else: **STOP**. If the `CREATE TABLE` succeeded, remove the table first (`sudo mariadb leg_platform -e "DROP TABLE backup_write_test"`) and tell the owner.
-* **Privileges (D-119, owner decision 2026-12-20: read only).** `SELECT` reads every table: the dumps and the cleanup's read of `addresses_housekeepingstatus` and `addresses_housekeepingerror` (12.5). `SHOW VIEW` and `SHOW CREATE ROUTINE` (MariaDB 11.3 and newer) only show definitions. No write privilege, no `TRIGGER` and no `EVENT` (both also create and drop those objects), no global privilege. The account name equals the Unix user name (the plugin compares them); a host with another name maps both in its instance record (0.6).
+* Expected: two grant lines, `USAGE ON *.*` (`IDENTIFIED VIA unix_socket`) and `SELECT, SHOW VIEW, SHOW CREATE ROUTINE ON` `leg\_platform\_<ID>`.* (older than 11.3: `SELECT, SHOW VIEW`); the count prints; the `CREATE TABLE` is refused (access denied). Anything else: **STOP**. If the `CREATE TABLE` succeeded, remove the table first (`sudo mariadb leg_platform_<ID> -e "DROP TABLE backup_write_test"`) and tell the owner.
+* **Privileges (D-119, owner decision 2026-12-20: read only).** `SELECT` reads every table: the dumps and the cleanup's read of `addresses_housekeepingstatus` and `addresses_housekeepingerror` (12.5). `SHOW VIEW` and `SHOW CREATE ROUTINE` (MariaDB 11.3 and newer) only show definitions. No write privilege, no `TRIGGER` and no `EVENT` (both also create and drop those objects), no global privilege. The account name equals the Unix user name (the plugin compares them): `leg-backup-<ID>` for both (2.7).
 * **Dump options.** `--skip-triggers` and no `--events`: the account may not read them (`SHOW EVENTS` "Requires the EVENT privilege", and mariadb-dump stops when it fails; `SHOW TRIGGERS` requires `TRIGGER`). `--no-tablespaces` skips the default query on `INFORMATION_SCHEMA.FILES` (undo log files of NDB only; its privilege is not documented). `--routines` stays: without `SHOW CREATE ROUTINE` mariadb-dump writes only the comment `insufficient privileges` instead of a routine and goes on. The application has no triggers, events, routines or views; three things keep it so: the application account cannot create them (no `TRIGGER`, `EVENT`, `CREATE ROUTINE`, `CREATE VIEW`; 3.4), `StoredObjectTests` (`leg_platform/tests/test_database.py`) finds none in the migrated test schema (also of third-party apps), and `BackupGrantTests` (`leg_platform/tests/test_repository.py`) scans code and migrations as an early warning. Such a change needs a new grant decision of the owner first (D-119).
 * **`unix_socket`.** The server reads the uid of the connecting process (`SO_PEERCRED`) and accepts the MariaDB account of the same name, only over the socket file. Root's own socket login stays unchanged (restore, 3.4).
 * Sources (checked 2026-12-20): MariaDB `GRANT` https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/grant (`SELECT`, `SHOW VIEW`, `TRIGGER`, `EVENT`, `SHOW CREATE ROUTINE` from 11.3.0); `SHOW EVENTS` https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-events; `SHOW TRIGGERS` https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-triggers; mariadb-dump https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump (`--routines`, `--single-transaction`, `--no-tablespaces`); unix_socket https://mariadb.com/docs/server/reference/plugins/authentication-plugins/authentication-plugin-unix-socket; mariadb-dump source https://github.com/MariaDB/server/blob/12.3/client/mysqldump.cc (`dump_events_for_db`, `dump_routines_for_db`, `dump_tablespaces`, `start_transaction`: `--single-transaction` without `--master-data` needs no `RELOAD`).
 
-**Block B** (D-119, amendments of 2026-12-20): the same 37 lines in `leg-backup.service` and in the two units of 12.5. Other text shows "block B": insert these lines.
+**Block B** (D-119, amendments of 2026-12-20; per instance through `%i`, D-147): the same 37 lines in the templates `leg-backup@.service`, `leg-housekeeping-cleanup@.service` and, with the one difference named in 12.5 (`Group=`), `leg-housekeeping-backup@.service`. Other text shows "block B": insert these lines.
 
 ```ini
-User=leg-backup
-Group=leg-backup
+User=leg-backup-%i
+Group=leg-backup-%i
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/backups/leg-platform
-InaccessiblePaths=-/etc/leg-platform -/opt/leg-platform -/var/lib/leg-platform -/var/log/leg-platform
+ReadWritePaths=/var/backups/leg-platform-%i
+InaccessiblePaths=-/etc/leg-platform -/opt/leg-platform -/var/lib/leg-platform-%i -/var/log/leg-platform-%i -/var/lib/leg-platform-lock-%i
 InaccessiblePaths=-/etc/letsencrypt -/etc/ssh -/etc/shadow -/etc/gshadow
 ProtectHome=yes
 PrivateTmp=yes
@@ -1380,30 +1492,23 @@ SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
 ```
 
-* **What the scripts need, and nothing else:** read the scripts (group `leg-backup`) and the MariaDB client, connect to MariaDB's Unix socket `/run/mysqld/mysqld.sock` as `leg-backup`, write `/var/backups/leg-platform` (`leg-backup`, 0700) and, for the housekeeping dump, `/var/lib/leg-platform-backup` (its `StateDirectory=`: systemd makes it owned by `User=`/`Group=`, recursively when another owner exists, mode 0755 by default; `systemd.exec(5)`). The socket folder is `0755 mysql:root` (MariaDB `support-files/tmpfiles.conf.in`); check the socket's own mode (world-writable expected) before the first start (`stat -c '%a %U:%G %n' /run/mysqld /run/mysqld/mysqld.sock`).
-* **A system user without capabilities.** `leg-backup` has no login shell, no home and no extra groups (2.7). `CapabilityBoundingSet=` and `AmbientCapabilities=` (empty) keep it without any capability, also through a set-uid program (`NoNewPrivileges=`, `RestrictSUIDSGID=` block those as well). `RemoveIPC=yes` removes the user's System V and POSIX IPC objects when the last unit of that user stops (systemd 232 and newer; effective only for a non-root `User=`).
-* **Hidden paths.** The file modes already keep `leg-backup` out of the environment file (0600 root, folder 0750), the log folder (0700), the address file (0600), the TLS and SSH keys and the password hashes. `InaccessiblePaths=` stays as a second barrier and also hides the application code (`/opt`, world-readable). The `-` prefix ignores a path that does not exist on a host.
+* **What the scripts need, and nothing else:** read the scripts and the MariaDB client, connect to MariaDB's Unix socket `/run/mysqld/mysqld.sock` as `leg-backup-<ID>`, write `/var/backups/leg-platform-<ID>` (`leg-backup-<ID>`, 0700) and, for the housekeeping dump, `/var/lib/leg-platform-backup-<ID>` (its `StateDirectory=`: systemd makes it owned by `User=`/`Group=`, recursively when another owner exists, mode from `StateDirectoryMode=`; `systemd.exec(5)`; 12.5). The socket folder is `0755 mysql:root` (MariaDB `support-files/tmpfiles.conf.in`); check the socket's own mode (world-writable expected) before the first start (`stat -c '%a %U:%G %n' /run/mysqld /run/mysqld/mysqld.sock`).
+* **A system user without capabilities.** `leg-backup-<ID>` has no login shell, no home and no extra groups (2.7). `CapabilityBoundingSet=` and `AmbientCapabilities=` (empty) keep it without any capability, also through a set-uid program (`NoNewPrivileges=`, `RestrictSUIDSGID=` block those as well). `RemoveIPC=yes` removes the user's System V and POSIX IPC objects when the last unit of that user stops (systemd 232 and newer; effective only for a non-root `User=`).
+* **Hidden paths.** The file modes already keep `leg-backup-<ID>` out of the environment files (0600 root, folder 0750), the state and log folders (0700), the code folders (0750, 2.7), the TLS and SSH keys and the password hashes. `InaccessiblePaths=` stays as a second barrier: `/etc/leg-platform` and `/opt/leg-platform` cover every instance; the state, log and lock folders of its own instance are named (D-147 added the lock folder: the housekeeping dump unit runs with the service group, 12.5, which may read the lock folder). The folders of another instance are closed by their modes (2.7); `InaccessiblePaths=` takes no wildcard. The `-` prefix ignores a path that does not exist on a host.
 * **Network.** `PrivateNetwork=yes` gives the unit its own network namespace without IP; Unix sockets bound in the file system stay reachable (only the abstract socket namespace is cut off), so the MariaDB socket works. `RestrictAddressFamilies=AF_UNIX` and `IPAddressDeny=any` (eBPF, IPv4 and IPv6) close IP twice more.
-* **No `PrivateUsers=`.** It would move the unit into a user namespace; whether MariaDB still sees the uid of `leg-backup` through `SO_PEERCRED` there is **UNVERIFIED**, so it stays out.
+* **No `PrivateUsers=`.** It would move the unit into a user namespace; whether MariaDB still sees the uid of `leg-backup-<ID>` through `SO_PEERCRED` there is **UNVERIFIED**, so it stays out.
 * **Differences from block H (8.0).** Same lines where they fit. Added because the unit needs no IP and nothing of the application: `PrivateNetwork=`, `IPAddressDeny=`, `RestrictAddressFamilies=AF_UNIX` only, `InaccessiblePaths=`, `ProtectProc=`/`ProcSubset=`, `PrivateMounts=`, `DevicePolicy=closed`, `KeyringMode=private`, `RemoveIPC=`, `SystemCallFilter=~@privileged @resources`. `MemoryDenyWriteExecute=yes` fits bash, gzip and the MariaDB client (no code generated at run time) but stays out of block H (Python).
 * **Syscall filter.** `@system-service` with `~@privileged @resources` merged (the allow list comes first, so the second line removes from it). `@privileged` holds `@chown`, `setuid` and friends; the scripts call none of them (`mv` renames within one folder; gzip writes to a pipe). `getrlimit`/`prlimit64` stay allowed (`@default`). A blocked call returns `EPERM` instead of killing the process, so a failure usually shows as an error in the journal. The statements on `mv` and gzip describe GNU coreutils and GNU gzip; the stage test is the authority.
 * **Expected `systemd-analyze security` rating:** 8.7 EXPOSED with the first block R, **0.7 SAFE** with the root variant of block R (stage, Ubuntu 26.04.1, systemd 259.9, MariaDB 12.3.4, 2026-12-20). With block B about **0.3 to 0.4** (**UNVERIFIED** prediction: in `analyze-security.c` uid 0 weighs 2000 with badness 10 of 10, a static non-root user scores 0); the rest is no `PrivateUsers=`, no `RootDirectory=` and the allowed `AF_UNIX`. Record the value of each server in the hand-over (13.1). A rating above 1.0 means a line did not apply: compare with `systemd-analyze security --no-pager <unit>`.
-* **Verified on stage (2026-12-20), root variant only:** all three units ended `success` with the lines of block R as a drop-in; dumps passed `gzip -t`, status file written, both cleanups deleted their dummy dumps. **UNVERIFIED** until the switch below has run on stage: block B, the account and the new dump options. An older systemd may not know some of these settings (it logs and ignores them; the version per setting is **UNVERIFIED**; the project minimum 244 is itself **UNVERIFIED**, 8.0). A line that breaks a script is removed only through a reviewed correction (0.2 rule 8).
+* **Verified on stage (2026-12-20), root variant only:** all three units ended `success` with the lines of block R as a drop-in; dumps passed `gzip -t`, status file written, both cleanups deleted their dummy dumps. **UNVERIFIED** until 12.8 has run on stage: block B, the accounts per instance and the new dump options. An older systemd may not know some of these settings (it logs and ignores them; the version per setting is **UNVERIFIED**; the project minimum 244 is itself **UNVERIFIED**, 8.0). A line that breaks a script is removed only through a reviewed correction (0.2 rule 8).
 * Sources (checked 2026-12-20, systemd 263 pages): `systemd.exec(5)` https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html (`User=`, `RemoveIPC=`, `StateDirectory=`, `StateDirectoryMode=`, `CapabilityBoundingSet=`, `PrivateNetwork=`, `PrivateDevices=`, `ProtectProc=`, `ProcSubset=`, `InaccessiblePaths=`, `KeyringMode=`, `SystemCallFilter=`, `SystemCallErrorNumber=`, `RestrictAddressFamilies=`, `MemoryDenyWriteExecute=`, `ProtectClock=`, `ProtectKernelLogs=`, `UMask=`); `systemd.resource-control(5)` https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html (`IPAddressDeny=`, `DevicePolicy=`); `systemd-analyze(1)` https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html (`security`, `verify`); syscall groups https://github.com/systemd/systemd/blob/main/src/shared/seccomp-util.c; assessment weights https://github.com/systemd/systemd/blob/main/src/analyze/analyze-security.c; socket path and folder mode https://github.com/MariaDB/server/blob/main/cmake/install_layout.cmake (`INSTALL_UNIX_ADDRDIR_DEB`) and https://github.com/MariaDB/server/blob/main/support-files/tmpfiles.conf.in.
 
-**Switch an existing server from root to `leg-backup`** (stage probe VM; any server that runs the root variant of block R). Not between Saturday 23:00 and Sunday 06:00 (housekeeping) or around 01:30 (daily dump), Swiss time.
+**A server with the root variant of block R or the single `leg-backup` user of before D-147** changes to block B per instance with the conversion of 12.8 (its step 2 saves the old units and scripts, its step 7 installs block B and the accounts per instance, its rollback puts the old files back). Until then the root variant is a temporary deviation from `docs/SECURITY.md` section 9 (backups never as root): tell the owner and record it in the hand-over (13.1).
 
-1. `systemctl is-active leg-backup.service leg-housekeeping-backup.service leg-housekeeping-cleanup.service` prints `inactive` three times. Keep the old state for the rollback, with the full paths (`--parents`, so the three `hardening.conf` drop-ins do not overwrite each other): `sudo install -d -m 0700 /root/leg-backup-rollback`, then `cd / && sudo cp -a --parents usr/local/sbin/leg-backup usr/local/sbin/leg-housekeeping-backup usr/local/sbin/leg-housekeeping-cleanup etc/systemd/system/leg-backup.service etc/systemd/system/leg-housekeeping-backup.service etc/systemd/system/leg-housekeeping-cleanup.service /root/leg-backup-rollback/`, and for each of the three units whose folder `/etc/systemd/system/<unit>.service.d` exists also `sudo cp -a --parents etc/systemd/system/<unit>.service.d /root/leg-backup-rollback/`. Check: `sudo find /root/leg-backup-rollback -type f`. Record the folder modes for step 6: `stat -c '%a %U:%G %n' / /usr/local/sbin /etc/systemd/system | sudo tee /root/leg-backup-rollback/modes.txt`; the first line must be `755 root:root /` (the other two differ by release, for example `2775 root:staff` for `/usr/local/sbin`).
-2. Create the user (the `useradd` line of 2.7) and the account (SQL and checks above).
-3. Files: `sudo chown -R leg-backup:leg-backup /var/backups/leg-platform`, `sudo chmod 0700 /var/backups/leg-platform`; `sudo chown root:leg-backup` and `sudo chmod 0750` on the three scripts; in `leg-backup` and `leg-housekeeping-backup` replace the `mariadb-dump` line by the one of 12.2 and 12.5; in `leg-housekeeping-cleanup` the `mariadb` line by the one of 12.5. `/var/lib/leg-platform-backup` needs nothing: systemd changes its owner at the next start of `leg-housekeeping-backup.service`.
-4. Units: block R stands inline in the unit file or in the drop-in `/etc/systemd/system/<unit>.service.d/hardening.conf` (the earlier test form); remove it there (both are saved in step 1; list settings such as `InaccessiblePaths=` add up). Then put block B inline, or test it first in a new drop-in `/etc/systemd/system/<unit>.service.d/leg-backup-user.conf` (`[Service]` plus block B); after a passed test move the lines inline and delete that file. `sudo systemctl daemon-reload`; `sudo systemd-analyze verify /etc/systemd/system/leg-backup.service /etc/systemd/system/leg-housekeeping-backup.service /etc/systemd/system/leg-housekeeping-cleanup.service` prints nothing; `systemctl show -p User leg-backup.service` prints `User=leg-backup`.
-5. Test: `sudo systemctl start leg-backup.service leg-housekeeping-backup.service`, then `sudo systemctl start leg-housekeeping-cleanup.service`. Expected: `systemctl show -p Result <unit>` `Result=success` for all three; `sudo ls -l /var/backups/leg-platform` the new dumps owned by `leg-backup`, `sudo gzip -t` passes; `sudo zcat <new dump> | grep -c 'CREATE TABLE'` equals the number of tables (`sudo mariadb -N -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='leg_platform'"`); `ls -ld /var/lib/leg-platform-backup` `drwxr-xr-x leg-backup leg-backup`, `housekeeping-backup.json` `-rw-r--r-- leg-backup` with `"ok":true`; `sudo -u leg-platform cat /var/lib/leg-platform-backup/housekeeping-backup.json` reads it; `systemd-analyze security --no-pager` of the three units (record it). A restore test (below) with the new dump.
-6. **Rollback** (any step fails): `sudo rm -f /etc/systemd/system/leg-backup.service.d/leg-backup-user.conf /etc/systemd/system/leg-housekeeping-backup.service.d/leg-backup-user.conf /etc/systemd/system/leg-housekeeping-cleanup.service.d/leg-backup-user.conf` (only these files, never a `.service.d` folder); put back every saved file, one file at a time onto its own path (the scripts, the unit files and saved drop-ins such as `hardening.conf`): `sudo bash -c 'set -euo pipefail; cd /root/leg-backup-rollback; find usr etc -type f -print0 | while IFS= read -r -d "" f; do d="/$(dirname "$f")"; [ -d "$d" ] || install -d -m 0755 -o root -g root "$d" || exit 1; cp -a -- "$f" "/$f" || exit 1; done' && echo RESTORED`. It must end with `RESTORED`; otherwise **STOP** (the failing file is named above it). Only a missing folder (a deleted `.service.d`) is created; an existing folder keeps its owner and mode. **Never** copy the rollback folder itself or a folder of it onto `/` (for example `cp -a /root/leg-backup-rollback/. /`): `cp -a` would give `/` the owner and mode of the copied folder (0700 root) and lock every non-root service out of the file system. Check: `stat -c '%a %U:%G %n' / /usr/local/sbin /etc/systemd/system | sudo diff /root/leg-backup-rollback/modes.txt -` prints nothing (`/` stays `755 root:root`); `sudo chown -R root:root /var/backups/leg-platform /var/lib/leg-platform-backup`; `sudo systemctl daemon-reload`; `systemctl cat leg-backup.service leg-housekeeping-backup.service leg-housekeeping-cleanup.service` shows block R and no `leg-backup-user.conf` in each of the three; start `leg-backup.service` and check `Result=success`. **The root variant is a temporary deviation** from `docs/SECURITY.md` section 9 (backups never as root): tell the owner and record it in the hand-over (13.1) until the switch is repeated. The account and the user may stay; to remove them, after the `chown`: `sudo mariadb -e "DROP USER 'leg-backup'@'localhost'"`, `sudo userdel leg-backup`.
-
-* Restore test before go-live, then at the owner's interval (proves the dump, not the application), in a root shell (`sudo -i`). Root reads the dumps of `leg-backup` (0600); the restore uses root's own database login, never the read-only backup account:
+* Restore test per instance before go-live, then at the owner's interval (proves the dump, not the application), in a root shell (`sudo -i`). Root reads the dumps of `leg-backup-<ID>` (0600); the restore uses root's own database login, never the read-only backup account:
 
 ```bash
-latest=$(ls -1 /var/backups/leg-platform/leg_platform-*.sql.gz | tail -1)
+latest=$(ls -1 /var/backups/leg-platform-<ID>/leg_platform-*.sql.gz | tail -1)
 mariadb -e "CREATE DATABASE leg_platform_restoretest CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci"
 zcat "$latest" | mariadb --sandbox leg_platform_restoretest
 mariadb -e "SELECT COUNT(*) AS accounts FROM leg_platform_restoretest.accounts_user; SELECT MAX(name) AS last_migration FROM leg_platform_restoretest.django_migrations WHERE app='accounts'"
@@ -1414,7 +1519,7 @@ Dropping the scratch database is the only deletion. Never run it against another
 
 ### 12.3 Updates and rollback
 
-Use the paths, profiles and unit names of the instance record (0.6). Do the steps in order on **both stage and production**. At a failure stop, retain recovery material and report the exact state.
+Use the paths, profiles and unit names of the instance (2.7, `<ID>` of the instance record, 0.6). Do the steps in order on **both stage and production**; on a host with both, every step of an update names the one instance being updated, and nothing of the other instance is stopped, started or changed (its timers keep running; check afterwards with V81). At a failure stop, retain recovery material and report the exact state.
 
 1. **Preflight and release.** Complete 0.5.
    * Record the current full SHA (no local changes in the checkout). Resolve `<NEW_COMMIT_SHA>` and verify its CI on both variants.
@@ -1424,18 +1529,18 @@ Use the paths, profiles and unit names of the instance record (0.6). Do the step
 3. **Quiesce.**
    * Announce the interruption per the maintenance policy. Block new requests with the instance's maintenance mechanism.
    * Stop web, mail and the cleanup timer (wait for an active cleanup job). Wait for a running import (page "Adressverzeichnis"; then stop the import worker of 8.4 when idle). Prevent new jobs and recheck. Note the enabled/active states.
-   * Only then `sudo systemctl stop leg-setup.service` (8.0: it stays `active (exited)` after a run; stopped, its next start in step 7 applies the migrations). Never before web and mail are stopped (`Requires=` would stop them with it).
+   * Only then `sudo systemctl stop leg-setup@<ID>.service` (8.0: it stays `active (exited)` after a run; stopped, its next start in step 7 applies the migrations). Never before web and mail are stopped (`Requires=` would stop them with it).
    * No old application, worker or task may run while checkout, packages or schema change. Keep nginx and MariaDB running.
-   * With the automatic patch update (12.7): `sudo systemctl stop leg-security-update.timer`, and wait until `leg-security-update.service` is not active; start the timer again in step 8.
+   * With the automatic patch update (12.7): `sudo systemctl stop leg-security-update@<ID>.timer`, and wait until `leg-security-update@<ID>.service` is not active; start the timer again in step 8.
    * No safe way to quiesce: report the missing mechanism. Do not kill.
-4. **Pre-update backup, stage as well.** **Update to the version with the municipalities of the service area (migrations `addresses.0026` and `0027`, D-118 amendment of 2026-12-02): it clears the service area.** Before it, note the postal codes (`sudo leg-manage web shell -c "from django.db import connection; c = connection.cursor(); c.execute('SELECT postal_code FROM addresses_servicepostalcode ORDER BY 1'); print([r[0] for r in c.fetchall()])"`) and keep them with the hand-over; after the update import the address directory once and choose the municipalities in the administration. The schema migration `0027` is not transactional on MariaDB (DDL): if it stops half-way, do not edit tables by hand; restore the pre-update backup (12.2), fix the cause and run the update again. With writers stopped run the recorded backup command (e.g. `sudo systemctl start leg-backup.service`: the dump of 12.2 as `leg-backup` with block B). Check `systemctl show -p Result leg-backup.service` (`Result=success`) and `sudo gzip -t <BACKUP_FILE>`. Record file name and timestamp. Recovery secrets must already be in the owner's secret store. No valid backup means no migration.
+4. **Pre-update backup, stage as well.** **Update to the version with the municipalities of the service area (migrations `addresses.0026` and `0027`, D-118 amendment of 2026-12-02): it clears the service area.** Before it, note the postal codes (`sudo leg-manage <ID> web shell -c "from django.db import connection; c = connection.cursor(); c.execute('SELECT postal_code FROM addresses_servicepostalcode ORDER BY 1'); print([r[0] for r in c.fetchall()])"`) and keep them with the hand-over; after the update import the address directory once and choose the municipalities in the administration. The schema migration `0027` is not transactional on MariaDB (DDL): if it stops half-way, do not edit tables by hand; restore the pre-update backup (12.2), fix the cause and run the update again. With writers stopped run the recorded backup command (e.g. `sudo systemctl start leg-backup@<ID>.service`: the dump of 12.2 as `leg-backup-<ID>` with block B). Check `systemctl show -p Result leg-backup@<ID>.service` (`Result=success`) and `sudo gzip -t <BACKUP_FILE>`. Record file name and timestamp. Recovery secrets must already be in the owner's secret store. No valid backup means no migration.
 5. **Activate code and packages.** Check out `<NEW_COMMIT_SHA>` detached. Verify full SHA and clean status (4.1). Install dependencies and Gunicorn in the recorded venv, `pip check`, `compileall` (4.2). Record the package versions. No OS/MariaDB upgrade in the same step unless authorised.
 6. **Check and plan.**
 
    ```bash
-   sudo leg-manage web check --deploy --fail-level WARNING
-   sudo leg-manage web migrate --database=default --plan
-   sudo leg-manage web migrate addresses --database=addresses --plan
+   sudo leg-manage <ID> web check --deploy --fail-level WARNING
+   sudo leg-manage <ID> web migrate --database=default --plan
+   sudo leg-manage <ID> web migrate addresses --database=addresses --plan
    ```
 
    * Read the pending migration source. Evaluate data loss and reversibility. A plan alone is insufficient.
@@ -1445,21 +1550,21 @@ Use the paths, profiles and unit names of the instance record (0.6). Do the step
 7. **Apply the migrations and publish static files.** The setup unit applies them (D-076). With web, mail and importer still stopped, run it once and check before starting anything (the step 4 backup comes **before**):
 
    ```bash
-   sudo systemctl start leg-setup.service
-   sudo systemctl show -p Result,ExecMainStatus leg-setup.service
-   sudo journalctl -u leg-setup --since "-5min" --no-pager
-   sudo leg-manage web migrate --check --database=default
-   sudo leg-manage web migrate addresses --database=addresses --plan
+   sudo systemctl start leg-setup@<ID>.service
+   sudo systemctl show -p Result,ExecMainStatus leg-setup@<ID>.service
+   sudo journalctl -u leg-setup@<ID> --since "-5min" --no-pager
+   sudo leg-manage <ID> web migrate --check --database=default
+   sudo leg-manage <ID> web migrate addresses --database=addresses --plan
    ```
 
    * Expected: `Result=success`, `ExecMainStatus=0`, `Database migrations: N applied.` (or `none pending.`), `System administrator: exists; no account was created.`, `Address directory: file ready ...`; `migrate --check` exits 0; `No planned migration operations.`.
-   * **STOP** if the unit failed (never `--fake`, `flush` or manual table changes). Only *start* (never restart) `leg-setup.service` (8.0).
+   * **STOP** if the unit failed (never `--fake`, `flush` or manual table changes). Only *start* (never restart) `leg-setup@<ID>.service` (8.0).
    * `migrate --check` is the start lock of step 8 (8.1): while it fails, web, mail, importer and tasks refuse to start.
-   * No new setup lines in the journal and `migrate --check` fails: the unit was still active (step 3 missed). With web, mail and importer still stopped run `sudo systemctl stop leg-setup.service`, then repeat this step.
+   * No new setup lines in the journal and `migrate --check` fails: the unit was still active (step 3 missed). With web, mail and importer still stopped run `sudo systemctl stop leg-setup@<ID>.service`, then repeat this step.
    * Collect and publish static files as in 6.2.
    * A prebuilt address directory file is installed now, before step 8 (10.3).
    * During an update do not run the bootstrap administrator command, change the administrator variables or force a full address import.
-8. **Restart all changed processes** (web, mail, importer, cleanup timer, as recorded; `leg-setup.service` is active after step 7, so these starts do not run it again). Check active state, timer next run, failures and the sanitised journal. A service that stays `activating` with a failed `ExecStartPre=` (start lock, 8.1): step 7 is incomplete; stop it, repeat step 7, run `sudo systemctl reset-failed <unit>` (restart counter, 8.1) and start it. Keep maintenance enabled until the basic application, database and static-file checks pass, then reopen traffic.
+8. **Restart all changed processes** (web, mail, importer, cleanup timer, as recorded; `leg-setup@<ID>.service` is active after step 7, so these starts do not run it again). Check active state, timer next run, failures and the sanitised journal. A service that stays `activating` with a failed `ExecStartPre=` (start lock, 8.1): step 7 is incomplete; stop it, repeat step 7, run `sudo systemctl reset-failed <unit>` (restart counter, 8.1) and start it. Keep maintenance enabled until the basic application, database and static-file checks pass, then reopen traffic.
 9. **Verify:** section 11 against the target (trusted HTTPS without `-k`) with test accounts. Never send to arbitrary real users. Report a missing test; never assume it passed. Fault-injection or load probes (V41, V43) need the maintenance window and must not expose users or real security links. Confirm the checkout still resolves to `<NEW_COMMIT_SHA>`.
 10. **Persist the hand-over:** update the instance record and the 13.1 report. For stage record the tested SHA; owner acceptance is recorded separately before the SHA can be selected for production. Never mark an incomplete release as accepted.
 
@@ -1479,51 +1584,55 @@ Use the paths, profiles and unit names of the instance record (0.6). Do the step
 **`SECRET_KEY` rotation** (`docs/INSTALLATION.md`, "Changing `SECRET_KEY`"):
 
 1. New key into `DJANGO_SECRET_KEY`, old key into `DJANGO_SECRET_KEY_FALLBACKS` (never displayed). Restart the services.
-2. Run `sudo leg-manage web emergency_access reencrypt-second-factor-keys` (asks for confirmation) and `sudo leg-manage web reencrypt_ibans` (D-087). Both report keys that cannot be decrypted.
+2. Run `sudo leg-manage <ID> web emergency_access reencrypt-second-factor-keys` (asks for confirmation) and `sudo leg-manage <ID> web reencrypt_ibans` (D-087). Both report keys that cannot be decrypted.
 3. Only when both report none, remove the old key from the fallbacks (recovery codes work only while it stays there).
 
 ### 12.4 Monitoring and routine log checks (O-14)
 
-No monitoring system is decided. Minimum routine, daily or at every visit:
+No monitoring system is decided. Minimum routine, daily or at every visit; the lines with `<ID>` for **every** instance of `/etc/leg-platform/instances`:
 
 ```bash
 systemctl --failed
-systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports   # all active; a dependency failure leaves them inactive, a failing start lock activating (8.1); neither shows as failed
-sudo journalctl -u leg-setup --no-pager | grep -c 'NONE EXISTS'   # must print 0 (M-2, N-6)
+systemctl is-active leg-platform-web@<ID> leg-platform-mail@<ID> leg-platform-imports@<ID>   # all active; a dependency failure leaves them inactive, a failing start lock activating (8.1); neither shows as failed
+sudo journalctl -u leg-setup@<ID> --no-pager | grep -c 'NONE EXISTS'   # must print 0 (M-2, N-6)
 sudo journalctl -p warning --since '24 hours ago' --no-pager | tail -n 50
-sudo journalctl -u leg-platform-web --since '24 hours ago' | grep -i 'customer numbers have been issued'
-df -h / ; free -m
-systemctl list-timers 'leg-*'   # every timer listed with a next run
-systemctl is-active leg-lock.path   # active (12.6); a stopped path unit cannot lock
-test -e /var/lib/leg-platform-lock/locked && echo 'PORTAL LOCKED (12.6)'
-sudo ls -t /var/backups/leg-platform | head -3   # newest leg_platform-* at most about a day old
+sudo journalctl -u leg-platform-web@<ID> --since '24 hours ago' | grep -i 'customer numbers have been issued'
+df -h / ; free -m ; sudo du -sh /var/lib/leg-platform-* /var/backups/leg-platform-*   # two address directories on one disk (2.6, F-4)
+systemctl list-timers 'leg-*'   # every timer of every instance listed with a next run
+systemctl is-active leg-lock@<ID>.path   # active (12.6); a stopped path unit cannot lock
+test -e /var/lib/leg-platform-lock-<ID>/locked && echo 'PORTAL LOCKED (12.6)'
+sudo ls -t /var/backups/leg-platform-<ID> | head -3   # newest leg_platform-* at most about a day old
 sudo certbot certificates
-sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRequest as R; print(list(R.objects.values_list('state','finished_at')))"
+sudo leg-manage <ID> web shell -c "from leg_platform.addresses.models import ImportRequest as R; print(list(R.objects.values_list('state','finished_at')))"
 ```
 
-* **Timers and backups:** `list-timers` shows `leg-platform-tasks.timer`, `leg-backup.timer`, `leg-housekeeping-backup.timer` and `leg-housekeeping-cleanup.timer`, each with a next run (a missing or disabled timer runs nothing and reports nothing). The newest `leg_platform-*.sql.gz` is at most about a day old; otherwise check `systemctl status leg-backup.timer leg-backup.service` and tell the owner.
+* **Timers and backups:** `list-timers` shows `leg-platform-tasks@<ID>.timer`, `leg-backup@<ID>.timer`, `leg-housekeeping-backup@<ID>.timer` and `leg-housekeeping-cleanup@<ID>.timer`, each with a next run (a missing or disabled timer runs nothing and reports nothing). The newest `leg_platform-*.sql.gz` is at most about a day old; otherwise check `systemctl status leg-backup@<ID>.timer leg-backup@<ID>.service` and tell the owner.
 * **Customer number warning:** from 90 % of the six-digit numbers issued, each issue logs "N of 1000000 customer numbers have been issued". The owner decides how it becomes an alarm.
-* **Start lock (8.1):** web, mail or importer `activating` with a failed `ExecStartPre=` in `systemctl status`, or `leg-platform-tasks.service` failed in its `ExecStartPre=`: either MariaDB does not answer (they start by themselves when it does) or a migration of the default database is pending because the code changed outside 12.3. Then `sudo leg-manage web migrate --database=default --plan` lists them; tell the owner and follow 12.3 from step 3 (backup first). Never stop or restart the setup while web or mail run or retry (8.0).
-* **Setup unit (alert on both):** `leg-setup.service` not `failed` (start limit or refused migration) **and** no `NONE EXISTS` in its journal (**STOP**, tell the owner, section 9).
+* **Start lock (8.1):** web, mail or importer `activating` with a failed `ExecStartPre=` in `systemctl status`, or `leg-platform-tasks@<ID>.service` failed in its `ExecStartPre=`: either MariaDB does not answer (they start by themselves when it does) or a migration of the default database is pending because the code changed outside 12.3. Then `sudo leg-manage <ID> web migrate --database=default --plan` lists them; tell the owner and follow 12.3 from step 3 (backup first). Never stop or restart the setup while web or mail run or retry (8.0).
+* **Setup unit (alert on both):** `leg-setup@<ID>.service` not `failed` (start limit or refused migration) **and** no `NONE EXISTS` in its journal (**STOP**, tell the owner, section 9).
 * **Importer:** state `running` for more than an hour, or `failed` (the page names the reason): tell the owner. "Interrupted" with the reason "stopped responding or was restarted" = the import worker was killed during the import: request it again; a job stored as "stopped" waits in the queue and runs by itself when the worker runs (8.4). A failure with a fixed reason is one ERROR line with that sentence and no traceback; a traceback in the journal is an unexpected failure (stored as "failed unexpectedly"): report it to the owner.
 * **Vulnerabilities (D-145):** the page "Security updates" of the administration shows the last successful check (at most about an hour old) and the findings; a severe one without an update needs a manual update (12.3). Lock and unlock: 12.6.
-* **Mail:** `MailJob` count near 0 (V52). `leg-platform-tasks.service` not in `systemctl --failed`.
+* **Mail:** `MailJob` count near 0 (V52). `leg-platform-tasks@<ID>.service` not in `systemctl --failed`.
 * **Certificates:** TLS renews through Certbot (`sudo certbot renew --dry-run` every quarter). The **Graph certificate** expiry is warned in the administration (D-006, D-048); the owner renews it with the person of O-11 before it lapses (otherwise all email stops).
 * **Journald:** `journalctl --disk-usage`. A persistent journal needs `/var/log/journal` (**UNVERIFIED** default). Access logs contain IP addresses; rotation and deletion follow O-15.
-* **Lock behaviour of the counter statements (D-072; UNVERIFIED):** once per instance and after a MariaDB major upgrade run `EXPLAIN DELETE` (`sudo mariadb leg_platform -e`) for the cleanup deletes of `accounts_confirmationfailure` (`account_id`, `occurred_at`), `accounts_sessioncodefailure` (`account_id`, `updated_at`) and `accounts_loginipattempt` (`bucket_id`, `attempted_at`) on real data. Expected: key `accounts_cf_account_time`, an index starting with `account_id`, and `accounts_lia_bucket_time`. `type` `ALL`: tell the owner. Never widen the application account for deadlock diagnosis (D-046, D-072).
+* **Lock behaviour of the counter statements (D-072; UNVERIFIED):** once per instance and after a MariaDB major upgrade run `EXPLAIN DELETE` (`sudo mariadb leg_platform_<ID> -e`) for the cleanup deletes of `accounts_confirmationfailure` (`account_id`, `occurred_at`), `accounts_sessioncodefailure` (`account_id`, `updated_at`) and `accounts_loginipattempt` (`bucket_id`, `attempted_at`) on real data. Expected: key `accounts_cf_account_time`, an index starting with `account_id`, and `accounts_lia_bucket_time`. `type` `ALL`: tell the owner. Never widen the application account for deadlock diagnosis (D-046, D-072).
 
 ### 12.5 Housekeeping of the databases (D-119)
 
-The application runs the housekeeping (`addresses/housekeeping.py`): weekly from `run_scheduled_tasks` (Sunday from 04:30 instance time, once per ISO week) and by the button "Housekeeping" in the administration (right `addresses.run_housekeeping`). It never creates, deletes or changes a dump. The steps of the backup units below (system user `leg-backup`, 12.2) are not run by the application. The daily dump (12.2) and its retention are not touched.
+The application runs the housekeeping (`addresses/housekeeping.py`): weekly from `run_scheduled_tasks` (Sunday from 04:30 instance time, once per ISO week) and by the button "Housekeeping" in the administration (right `addresses.run_housekeeping`). It never creates, deletes or changes a dump. The steps of the backup units below (system user `leg-backup-<ID>`, 12.2; one set per instance, each reads and writes only its own database, folder and status file, D-147) are not run by the application. The daily dump (12.2) and its retention are not touched.
 
-* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block B of 12.2 plus `StateDirectory=leg-platform-backup`; systemd makes the folder owned by `leg-backup` (`User=`); its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; observed on stage 2026-12-20 with the root variant), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00 Europe/Zurich`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
+* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (**host**, owner `root:root`, mode 0755, as 12.2), run by `leg-housekeeping-backup@<ID>.service` (template `leg-housekeeping-backup@.service`: `Type=oneshot`, `ExecStart=/usr/local/sbin/leg-housekeeping-backup %i`, block B of 12.2 with `Group=leg-platform-%i` instead of `Group=leg-backup-%i`, plus `StateDirectory=leg-platform-backup-%i` and `StateDirectoryMode=0750`), started by `leg-housekeeping-backup@<ID>.timer` with `OnCalendar=Sun *-*-* 04:20:00 Europe/Zurich`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform-<ID>` and checks it with `gzip -t`.
+  * **Why the service group (D-147):** systemd makes the status folder owned by `User=` and `Group=` of the unit and sets `StateDirectoryMode=` also on an existing folder (observed on stage 2026-12-20 for the mode). With the group of the service user of the same instance and mode 0750, file 0640, that service user reads the status file and the service user of another instance cannot (2.7). Before D-147 the folder was 0755 and the file 0644, readable by every local user. The process gets no more than that group's access: the state and log folders of the instance are 0700 (no group bits), its code folder and lock folder are hidden by `InaccessiblePaths=` (12.2), and MariaDB's `unix_socket` uses the uid, not the group. The dumps it writes are still 0600 in a 0700 folder.
 
 ```bash
 #!/bin/bash
 set -euo pipefail
 umask 077
-dir=/var/backups/leg-platform
-status_dir=/var/lib/leg-platform-backup
+id="${1:-}"
+[[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] || { echo "invalid instance identifier" >&2; exit 2; }
+[ "$(id -un)" = "leg-backup-$id" ] || { echo "not the backup user of $id" >&2; exit 2; }
+dir="/var/backups/leg-platform-$id"
+status_dir="/var/lib/leg-platform-backup-$id"
 status_file="$status_dir/housekeeping-backup.json"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name="housekeeping-$stamp.sql.gz"
@@ -1531,10 +1640,10 @@ write_status() {  # $1 = true or false, $2 = file name ("" when failed)
   local tmp
   tmp=$(mktemp "$status_dir/.housekeeping-backup.XXXXXX")
   printf '{"finished_at":"%s","ok":%s,"file_name":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" > "$tmp"
-  chmod 0644 "$tmp"
+  chmod 0640 "$tmp"
   mv -f "$tmp" "$status_file"
 }
-if mariadb-dump --user="$(id -un)" --single-transaction --routines --skip-triggers --no-tablespaces --default-character-set=utf8mb4 leg_platform \
+if mariadb-dump --user="$(id -un)" --single-transaction --routines --skip-triggers --no-tablespaces --default-character-set=utf8mb4 "leg_platform_$id" \
     | gzip -9 > "$dir/$name.tmp" && gzip -t "$dir/$name.tmp"; then
   mv "$dir/$name.tmp" "$dir/$name"
   write_status true "$name"
@@ -1545,15 +1654,18 @@ else
 fi
 ```
 
-* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-cleanup.service` (Type=oneshot, block B of 12.2; it only reads the two housekeeping tables, `SELECT` of the backup account), started by `leg-housekeeping-cleanup.timer` with `OnCalendar=Sun *-*-* 05:30:00 Europe/Zurich`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
+* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (**host**, owner `root:root`, mode 0755), run by `leg-housekeeping-cleanup@<ID>.service` (template: `Type=oneshot`, `ExecStart=/usr/local/sbin/leg-housekeeping-cleanup %i`, block B of 12.2; it only reads the two housekeeping tables, `SELECT` of the backup account), started by `leg-housekeeping-cleanup@<ID>.timer` with `OnCalendar=Sun *-*-* 05:30:00 Europe/Zurich`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
 
 ```bash
 #!/bin/bash
 set -euo pipefail
 umask 077
-dir=/var/backups/leg-platform
+id="${1:-}"
+[[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] || { echo "invalid instance identifier" >&2; exit 2; }
+[ "$(id -un)" = "leg-backup-$id" ] || { echo "not the backup user of $id" >&2; exit 2; }
+dir="/var/backups/leg-platform-$id"
 rm -f -- "$dir"/housekeeping-*.sql.gz.tmp  # leftovers of killed runs, always
-row=$(mariadb --user="$(id -un)" --batch --skip-column-names leg_platform -e "SELECT running_until IS NULL, (SELECT COUNT(*) FROM addresses_housekeepingerror WHERE cleared_at IS NULL) FROM addresses_housekeepingstatus WHERE id=1")
+row=$(mariadb --user="$(id -un)" --batch --skip-column-names "leg_platform_$id" -e "SELECT running_until IS NULL, (SELECT COUNT(*) FROM addresses_housekeepingerror WHERE cleared_at IS NULL) FROM addresses_housekeepingstatus WHERE id=1")
 IFS=$'\t' read -r finished open <<< "$row"
 if [ "$finished" != "1" ]; then
   echo "A housekeeping run still runs; no dump deleted." >&2
@@ -1567,50 +1679,49 @@ if [ "$open" != "0" ]; then keep=2; fi
 
 * **Retention of the housekeeping dumps.** The cleanup removes `housekeeping-*.sql.gz.tmp` leftovers in every case. With no open error it keeps the newest dump only. While an error is open it keeps the newest two, so the dump of a failed run stays for a manual restore. The daily dump (12.2) is not touched.
 * **Restore (owner decision open).** No restore button or code exists. A restore is a manual root procedure: 12.2 (restore into a scratch database first, then the owner's decision on the live database).
-* **Status file.** `/var/lib/leg-platform-backup` (`leg-backup`, 0755, created by systemd) holds `housekeeping-backup.json` (0644, `leg-backup`); never in the state folder of the service user. The application only reads it. A file that is missing, unreadable, reports a failure or is older than two hours skips the optimisation of the application tables; the reason is shown on the page.
-* **Owner steps on the server.** Verified on stage 2026-12-20 for the root variant only; the `leg-backup` variant is **UNVERIFIED** (12.2). (1) Create the two scripts, mode 0750, owner `root`, group `leg-backup` (user and account: 2.7, 12.2). (2) Create the four units and enable the timers: `systemctl enable --now leg-housekeeping-backup.timer leg-housekeeping-cleanup.timer`. (3) Run `systemctl start leg-housekeeping-backup.service`, then check `/var/lib/leg-platform-backup/housekeeping-backup.json` (`ls -ld` of its folder: `drwxr-xr-x leg-backup leg-backup`), `gzip -t` the new dump and, after the first cleanup run, its journal; `systemd-analyze security --no-pager` of the three block-B units (12.2): about 0.3 to 0.4 expected (**UNVERIFIED**; record the real value). Install 12.2 and 12.5 before the first Sunday housekeeping: a run without the status file opens the error `backup_missing` (seen on stage, 2026-12-20), and the weekly run stays blocked until it is acknowledged ("Fehler quittieren" on the page "Datenbankwartung") or a manual run succeeds. (4) Keep `run_scheduled_tasks` on its 15-minute schedule. (5) Keep free disk space in the folder of the address directory at least twice its size (file plus `-wal`) plus 1 GiB; `VACUUM` needs the temporary copy there.
+* **Status file.** `/var/lib/leg-platform-backup-<ID>` (`leg-backup-<ID>:leg-platform-<ID>`, 0750, created by systemd) holds `housekeeping-backup.json` (0640); never in the state folder of the service user. The application of this instance only reads it (`housekeeping.backup_status_path`, derived from `LEG_INSTANCE`); the application of another instance never names it and cannot read it. A file that is missing, unreadable, reports a failure or is older than two hours skips the optimisation of the application tables; the reason is shown on the page.
+* **Owner steps on the server.** Verified on stage 2026-12-20 for the root variant only; the variant with `leg-backup-<ID>` is **UNVERIFIED** (12.2). (1) Host: create the two scripts, mode 0755, owner `root:root` (user and account per instance: 2.7, 12.2), and the four templates. (2) Per instance enable the timers: `systemctl enable --now leg-housekeeping-backup@<ID>.timer leg-housekeeping-cleanup@<ID>.timer`. (3) Run `systemctl start leg-housekeeping-backup@<ID>.service`, then check `/var/lib/leg-platform-backup-<ID>/housekeeping-backup.json` (`ls -ld` of its folder: `drwxr-x--- leg-backup-<ID> leg-platform-<ID>`, the file `-rw-r----- leg-backup-<ID> leg-platform-<ID>`; `sudo -u leg-platform-<ID> cat` reads it, `sudo -u leg-platform-<OTHER> cat` is refused), `gzip -t` the new dump and, after the first cleanup run, its journal; `systemd-analyze security --no-pager` of the three block-B units (12.2): about 0.3 to 0.4 expected (**UNVERIFIED**; record the real value). Install 12.2 and 12.5 before the first Sunday housekeeping: a run without the status file opens the error `backup_missing` (seen on stage, 2026-12-20), and the weekly run stays blocked until it is acknowledged ("Fehler quittieren" on the page "Datenbankwartung") or a manual run succeeds. (4) Keep `run_scheduled_tasks` on its 15-minute schedule. (5) Keep free disk space in the folder of the address directory at least twice its size (file plus `-wal`) plus 1 GiB; `VACUUM` needs the temporary copy there.
 * **Time zone of the timers.** The application starts the run on Sunday from 04:30 in its own time zone (`SCHEDULED_TIME`, Europe/Zurich) and optimises only with a dump that is at most two hours old (`BACKUP_MAX_AGE`). The server runs in UTC (2.6), so the timers name `Europe/Zurich`; a plain `Sun *-*-* 04:20:00` would mean 04:20 UTC = 05:20 (winter) or 06:20 (summer) Swiss time, after the run: the run finds last week's dump, skips the optimisation and opens the error `backup_old` every Sunday (`addresses/housekeeping.py` `backup_verdict`, `_errors_of`), and the next week's run waits until it is acknowledged. No timer lies between 02:00 and 03:00 Swiss time: that hour is skipped in March and repeated in October (daylight saving time), and systemd.time(7) does not say how a calendar event behaves then; hence the daily dump at 01:30, before the address import at 03:00. Check: `systemd-analyze calendar --iterations=2 'Sun *-*-* 04:20:00 Europe/Zurich'` shows 03:20 UTC in winter and 02:20 UTC in summer; `systemctl list-timers 'leg-*'` shows the next dump before 04:30 Swiss time. **Existing server with the old lines:** add ` Europe/Zurich` to the `OnCalendar=` line of the three timers (daily dump `*-*-* 01:30 Europe/Zurich`), `systemctl daemon-reload`, then `systemctl list-timers 'leg-*'`; acknowledge an open `backup_old` on the page "Datenbankwartung" (found on a server set up by this runbook, 2026-12-20).
 * **Lock time.** `OPTIMIZE TABLE` locks each table while it runs. The default time is Sunday 04:30; the daily address import (03:00) must have finished by then.
 
 ### 12.6 Published vulnerabilities: check, lock, unlock (D-145)
 
-The scheduled tasks (8.3) check the installed packages against OSV.dev every hour and mail the address of the log notice (administration, "Log menu"; also while that notice is switched off). Rules, stages and sources: D-145. This section installs the lock of the portal and describes the way back. Nothing here sends anything but package names and versions (`api.osv.dev`) and the KEV download (`www.cisa.gov`); 0.2 rule 5.
+The scheduled tasks (8.3) check the installed packages against OSV.dev every hour and mail the address of the log notice (administration, "Log menu"; also while that notice is switched off). Rules, stages and sources: D-145. This section installs the lock of the portal and describes the way back. **Everything here acts on one instance** (D-147): the lock of `<ID>` stops, locks and unlocks only `<ID>`; every other instance and every other site of nginx keep running and stay reachable. Nothing here sends anything but package names and versions (`api.osv.dev`) and the KEV download (`www.cisa.gov`); 0.2 rule 5.
 
-**What the lock does.** The kill switch (page "Security updates", system administrators only) or the automatic lock (option there, default off) creates the empty file `/var/lib/leg-platform/lock-request` as the service user. `leg-lock.path` starts `leg-lock.service` as root, which:
+**What the lock does.** The kill switch (page "Security updates", system administrators only) or the automatic lock (option there, default off) creates the empty file `/var/lib/leg-platform-<ID>/lock-request` as the service user. `leg-lock@<ID>.path` starts `leg-lock@<ID>.service` as root, which:
 
-1. writes `/var/lib/leg-platform-lock/locked` (root, 0644; folder root 0755: the service user reads it, cannot remove it);
-2. stops web, mail worker, import worker and the scheduled tasks (MariaDB, nginx and the backups keep running);
-3. removes the request file without reading it;
-4. records `security_lock_executed` through `leg-manage`.
+1. writes `/var/lib/leg-platform-lock-<ID>/locked` (root, group `leg-platform-<ID>`, 0640; folder `root:leg-platform-<ID>` 0751: the service user of the instance reads it, cannot remove it; nginx and others only test the name);
+2. stops web, mail worker, import worker and the scheduled tasks of `<ID>` (`leg-platform-*@<ID>.service`; MariaDB, nginx, the backups and the other instances keep running);
+3. removes the request file of `<ID>` without reading it;
+4. records `security_lock_executed` through `leg-manage <ID>`.
 
-While the file exists: nginx answers every request with 503 and the maintenance page (7.2), the units of 8.0 to 8.4 do not start (`ConditionPathExists=!`, also at boot and after `needrestart`), and a web process started by hand refuses every request (WSGI gate). The mail with the cause was sent before the request (D-145).
+While the file exists: nginx answers every request to the host name of `<ID>` with 503 and its maintenance page (7.2), the units of 8.0 to 8.4 of `<ID>` do not start (`ConditionPathExists=!`, also at boot and after `needrestart`), and a web process started by hand refuses every request (WSGI gate). The mail with the cause was sent before the request (D-145).
 
-**Installation (once, after section 8; the code must contain D-145):**
+**Installation (after section 8; the code must contain D-145 and D-147).** The two unit templates and the `leg-unlock` wrapper once per **host**; the maintenance page and `enable` per instance. The tools take the instance from the unit (`%i`) or the first argument, accept it only when it is a valid identifier listed in `/etc/leg-platform/instances` (2.7), and refuse to act on an instance whose checkout they do not belong to (`server_common.instance_layout_for`). They never read a file the service user can write to find their instance.
 
 ```bash
-sudo install -d -m 0755 -o root -g root /var/www/leg-platform/maintenance
-sudo /usr/bin/python3 -I /opt/leg-platform/app/scripts/server/maintenance_page.py "<INSTANCE_NAME>" "<INSTANCE_WEBSITE_URL>"
-sudo tee /etc/systemd/system/leg-lock.path >/dev/null <<'UNIT'
+sudo tee /etc/systemd/system/leg-lock@.path >/dev/null <<'UNIT'
 [Unit]
-Description=LEG-Platform: lock request of the application (D-145)
+Description=LEG-Platform: lock request of the application of %i (D-145, D-147)
 
 [Path]
-PathExists=/var/lib/leg-platform/lock-request
-Unit=leg-lock.service
+PathExists=/var/lib/leg-platform-%i/lock-request
+Unit=leg-lock@%i.service
 
 [Install]
 WantedBy=paths.target
 UNIT
-sudo tee /etc/systemd/system/leg-lock.service >/dev/null <<'UNIT'
+sudo tee /etc/systemd/system/leg-lock@.service >/dev/null <<'UNIT'
 [Unit]
-Description=LEG-Platform: lock the portal (D-145)
+Description=LEG-Platform: lock the portal %i (D-145, D-147)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I /opt/leg-platform/app/scripts/server/lock_execute.py
-StateDirectory=leg-platform-lock
-StateDirectoryMode=0755
-ReadWritePaths=/var/lib/leg-platform
+ExecStart=/usr/bin/python3 -I /opt/leg-platform/%i/app/scripts/server/lock_execute.py %i
+Group=leg-platform-%i
+StateDirectory=leg-platform-lock-%i
+StateDirectoryMode=0751
+ReadWritePaths=/var/lib/leg-platform-%i
 TimeoutStartSec=5min
 UMask=0022
 NoNewPrivileges=yes
@@ -1637,72 +1748,94 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 UNIT
-printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I /opt/leg-platform/app/scripts/server/unlock.py "$@"' | sudo tee /usr/local/sbin/leg-unlock >/dev/null
+sudo tee /usr/local/sbin/leg-unlock >/dev/null <<'SCRIPT'
+#!/bin/sh
+# Usage: leg-unlock <ID> [--accept-advisory <ID> ...] [--without-check]   (D-145, D-147)
+set -eu
+id="${1:?usage: leg-unlock <ID> [options]}"
+case "$id" in [a-z]*) ;; *) echo "invalid instance identifier" >&2; exit 2 ;; esac
+case "$id" in *[!a-z0-9]*) echo "invalid instance identifier" >&2; exit 2 ;; esac
+[ "${#id}" -le 12 ] || { echo "invalid instance identifier" >&2; exit 2; }
+grep -qxF -- "$id" /etc/leg-platform/instances || { echo "instance not in /etc/leg-platform/instances" >&2; exit 2; }
+exec /usr/bin/python3 -I "/opt/leg-platform/$id/app/scripts/server/unlock.py" "$@"
+SCRIPT
 sudo chown root:root /usr/local/sbin/leg-unlock && sudo chmod 0755 /usr/local/sbin/leg-unlock
 sudo systemctl daemon-reload
-sudo systemctl enable --now leg-lock.path
+```
+
+Per instance:
+
+```bash
+sudo install -d -m 0755 -o root -g root /var/www/leg-platform-<ID>/maintenance
+sudo /usr/bin/python3 -I /opt/leg-platform/<ID>/app/scripts/server/maintenance_page.py <ID> "<INSTANCE_NAME>" "<INSTANCE_WEBSITE_URL>"
+sudo stat -c '%a %U:%G %n' /var/lib/leg-platform-lock-<ID>      # 751 root:leg-platform-<ID> (2.7)
+sudo systemctl enable --now leg-lock@<ID>.path
+systemctl show -p Paths,Unit leg-lock@<ID>.path                  # /var/lib/leg-platform-<ID>/lock-request, leg-lock@<ID>.service; no %i
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+* **Changes to the units of D-145 (D-147), each needed for one instance among several:** `%i` in the path, the command (`lock_execute.py %i`: the instance argument, checked against the registry) and the folders. `Group=leg-platform-%i` (new): the root process runs with the service group of the instance, so systemd makes the lock folder `root:leg-platform-<ID>` (`StateDirectory=` follows `User=`/`Group=`) and the files the script creates belong to that group; no further capability (`CAP_CHOWN`) is needed. uid 0 already reaches every file of the host through `CAP_DAC_OVERRIDE`, so the group adds no access. `StateDirectoryMode=0751` instead of 0755: the own service user reads the folder through its group, nginx and the other instance can only test a known name (needed for the `-f` test of 7.2), nobody else lists it. All hardening lines are unchanged. **UNVERIFIED** (V82): that `Group=` without `User=` takes effect for the root unit, and the ownership of the folder and of `locked` after the first lock (`stat`, expected `751 root:leg-platform-<ID>` and `640 root:leg-platform-<ID>`).
+* `leg-unlock` checks the identifier before it builds the path of the tool from it (a `..` or `/` never reaches the path), then the registry; `unlock.py` checks both again and refuses a checkout of another instance.
+
 * The page (`scripts/server/maintenance.html`, owner decision 2026-12-20, designer variant B) gets the instance name and website of the instance record (O-10); leave the website argument out when the instance has none (the line is dropped). The script escapes both and accepts only a plain https address. It never names the cause of the lock. nginx serves it as the 503 page; the web process reads the same file (without it the process answers a short plain text). Run the command again after an update that changes the template (12.3 step 7): its style hash is in the nginx line of 7.2 (`leg_platform/vulnerabilities/maintenance.py`, `STYLE_SHA256`; a test keeps both equal).
-* Add the line `ConditionPathExists=!/var/lib/leg-platform-lock/locked` to `[Unit]` of the setup unit and the four application units if they predate D-145 (8.0, 8.1; check of 8.4), then `sudo systemctl daemon-reload` (no restart needed).
-* Why root and these lines: the unit must stop services and remove a file of the service user (`CAP_DAC_OVERRIDE`, the only capability); it talks to systemd over its local socket only (`AF_UNIX`, no network); `StateDirectory=` creates the root-owned lock folder. `leg-manage` starts the event command as the service user in its own transient unit (6.1). Python is the system interpreter in isolated mode; the scripts import only the standard library and `leg_platform/vulnerabilities/{lock,advisories,cvss,cvss4_tables}.py` from the root-owned checkout, never Django or the venv.
+* The setup unit and the four application units carry `ConditionPathExists=!/var/lib/leg-platform-lock-%i/locked` (8.0, 8.1; check of 8.4).
+* Why root and these lines: the unit must stop services and remove a file of the service user (`CAP_DAC_OVERRIDE`, the only capability; the state folder is 0700); it talks to systemd over its local socket only (`AF_UNIX`, no network); `StateDirectory=` creates the root-owned lock folder of the instance. `leg-manage <ID>` starts the event command as the service user of that instance in its own transient unit (6.1). Python is the system interpreter in isolated mode; the scripts import only the standard library, `leg_platform/instance_layout.py` and `leg_platform/vulnerabilities/{lock,advisories,cvss,cvss4_tables}.py` from the root-owned checkout of the instance, never Django or the venv. The registry is read as root (`/etc/leg-platform` is 0750 root).
 * `python3` of the system must be 3.10 or newer (`/usr/bin/python3 --version`; Ubuntu 26.04 ships a newer one).
 
-**Lock from the server** (no button needed): `sudo systemctl start leg-lock.service`. No mail is sent on this path.
+**Lock from the server** (no button needed): `sudo systemctl start leg-lock@<ID>.service`. No mail is sent on this path.
 
-**`leg-lock.path` failed** (for example a folder planted as request flag hit its trigger limit): remove what is at `/var/lib/leg-platform/lock-request`, then `sudo systemctl reset-failed leg-lock.path leg-lock.service && sudo systemctl start leg-lock.path`. `leg-lock.service` stops the services also when it cannot write the lock state, and removes an empty folder at the flag path itself.
+**`leg-lock@<ID>.path` failed** (for example a folder planted as request flag hit its trigger limit): remove what is at `/var/lib/leg-platform-<ID>/lock-request`, then `sudo systemctl reset-failed leg-lock@<ID>.path leg-lock@<ID>.service && sudo systemctl start leg-lock@<ID>.path`. `leg-lock@<ID>.service` stops the services also when it cannot write the lock state, and removes an empty folder at the flag path itself.
 
 **Unlock (only over SSH, after the update):**
 
-1. Install the fixed version: 12.3 (code with raised minimum) or, for a patch release, the automatic update (12.7) or `sudo /opt/leg-platform/venv/bin/python -m pip install --no-deps '<package>==<fixed version>'` followed by `pip check` (record it in the hand-over). The services stay stopped; the lock does not prevent this.
-2. `sudo leg-unlock`. It asks OSV.dev again for every package of `/opt/leg-platform/venv` and refuses (exit code 1, the list on standard error) while one is severe. On success it removes the request and the lock file, starts web, mail and importer (the setup runs first when it is not active, 8.0) and records `security_lock_released`; the scheduled tasks run at the next tick of the timer.
-3. False alarm (the advisory does not apply, verified against its text): `sudo leg-unlock --accept-advisory <ID>` (repeatable; only an advisory that is severe now). The ID is kept in `/var/lib/leg-platform-lock/accepted-advisories`; the hourly check then neither mails it as severe nor locks for it. Remove a line there (as root) to undo. Record the reason in the hand-over.
-4. OSV.dev not reachable: exit code 2; an unexpected error of the check: exit code 3 (the portal stays locked in both cases). `sudo leg-unlock --without-check` only after checking the advisories yourself; it is recorded. Exit code 2 also when the request flag is a folder with content (remove it by hand).
-5. Check: `systemctl is-active leg-platform-web leg-platform-mail leg-platform-imports`; the login page answers; the page "Security updates" shows a fresh check after the next tick.
+1. Install the fixed version: 12.3 (code with raised minimum) or, for a patch release, the automatic update (12.7) or `sudo /opt/leg-platform/<ID>/venv/bin/python -m pip install --no-deps '<package>==<fixed version>'` followed by `pip check` (record it in the hand-over). The services stay stopped; the lock does not prevent this.
+2. `sudo leg-unlock <ID>`. It acts on `<ID>` only (another instance stays locked or running as it is). It asks OSV.dev again for every package of `/opt/leg-platform/<ID>/venv` and refuses (exit code 1, the list on standard error) while one is severe. On success it removes the request and the lock file, starts web, mail and importer (the setup runs first when it is not active, 8.0) and records `security_lock_released`; the scheduled tasks run at the next tick of the timer.
+3. False alarm (the advisory does not apply, verified against its text): `sudo leg-unlock <ID> --accept-advisory <ADVISORY>` (repeatable; only an advisory that is severe now). The ID is kept in `/var/lib/leg-platform-lock-<ID>/accepted-advisories`; the hourly check then neither mails it as severe nor locks for it. Remove a line there (as root) to undo. Record the reason in the hand-over.
+4. OSV.dev not reachable: exit code 2; an unexpected error of the check: exit code 3 (the portal stays locked in both cases). `sudo leg-unlock <ID> --without-check` only after checking the advisories yourself; it is recorded. Exit code 2 also when the request flag is a folder with content (remove it by hand).
+5. Check: `systemctl is-active leg-platform-web@<ID> leg-platform-mail@<ID> leg-platform-imports@<ID>`; the login page answers; the page "Security updates" shows a fresh check after the next tick.
 
-**Verification (V70 to V75, stage; results into the hand-over):**
+**Verification (V70 to V75, on stage, for every instance of the stage host; results into the hand-over). On a host with two instances V81 (section 11.7) follows each of V71, V73, V74 and V75: the other instance stays running and unlocked.**
 
-* V70 `systemctl is-active leg-lock.path` prints `active`; `systemd-analyze security leg-lock.service` rating recorded.
-* V71 Kill switch on stage: the mail arrives (cause, way back), within seconds `/var/lib/leg-platform-lock/locked` exists, the four services are inactive, `curl -sI https://<HOST>/` gives 503 and the maintenance page, the request file is gone, the security log has `security_lock_requested` and `security_lock_executed`.
-* V72 `sudo -u leg-platform rm /var/lib/leg-platform-lock/locked` fails (permission denied); `sudo -u leg-platform touch /var/lib/leg-platform-lock/x` fails; `sudo -u leg-platform test -r /var/lib/leg-platform-lock && echo readable` prints `readable` (the web process checks the lock fail-closed: an unreadable folder makes it answer 503 to everything).
-* V72a `sudo -u leg-platform ln -s /etc/shadow /var/lib/leg-platform/lock-request`: the portal locks, `/etc/shadow` is unchanged (`ls -l`, checksum before and after), the link is gone. Unlock.
-* V72b `sudo -u leg-platform mkdir /var/lib/leg-platform/lock-request`: the portal locks and the empty folder is removed; with a file inside it the folder stays, `leg-lock.service` reports it, `leg-lock.path` may end `failed` (trigger limit): remove the folder, `sudo systemctl reset-failed leg-lock.path leg-lock.service`, `sudo systemctl start leg-lock.path`.
-* V72c Kill switch while the mail server does not answer (a stage `app.env` with an unreachable SMTP host, or Graph blocked by `ufw` for the test): the page answers within about 15 s, the portal locks, `security_lock_requested` is recorded.
-* V73 Reboot while locked: the four services and the setup stay inactive (`systemctl status` shows "skipped" for the condition), nginx still answers 503; `sudo systemctl restart leg-platform-web` starts nothing.
-* V74 `sudo leg-unlock` with no severe advisory: services active, login page answers, `security_lock_released` recorded. With a severe one (if any): refused with the list.
-* V75 `sudo systemctl start leg-lock.service` locks without a request file; `sudo leg-unlock` unlocks.
+* V70 `systemctl is-active leg-lock@<ID>.path` prints `active`; `systemd-analyze security leg-lock@<ID>.service` rating recorded.
+* V71 Kill switch on stage: the mail arrives (cause, way back), within seconds `/var/lib/leg-platform-lock-<ID>/locked` exists, the four services of `<ID>` are inactive, `curl -sI https://<HOST>/` gives 503 and the maintenance page of `<ID>`, the request file is gone, the security log has `security_lock_requested` and `security_lock_executed`.
+* V72 `sudo -u leg-platform-<ID> rm /var/lib/leg-platform-lock-<ID>/locked` fails (permission denied); `sudo -u leg-platform-<ID> touch /var/lib/leg-platform-lock-<ID>/x` fails; `sudo -u leg-platform-<ID> test -r /var/lib/leg-platform-lock-<ID> && echo readable` prints `readable` (the web process checks the lock fail-closed: an unreadable folder makes it answer 503 to everything); `sudo stat -c '%a %U:%G' /var/lib/leg-platform-lock-<ID> /var/lib/leg-platform-lock-<ID>/locked` prints `751 root:leg-platform-<ID>` and `640 root:leg-platform-<ID>`; with a second instance `<OTHER>`: `sudo -u leg-platform-<OTHER> ls /var/lib/leg-platform-lock-<ID>` and `sudo -u leg-platform-<OTHER> cat /var/lib/leg-platform-lock-<ID>/locked` fail.
+* V72a `sudo -u leg-platform-<ID> ln -s /etc/shadow /var/lib/leg-platform-<ID>/lock-request`: the portal locks, `/etc/shadow` is unchanged (`ls -l`, checksum before and after), the link is gone. Unlock.
+* V72b `sudo -u leg-platform-<ID> mkdir /var/lib/leg-platform-<ID>/lock-request`: the portal locks and the empty folder is removed; with a file inside it the folder stays, `leg-lock@<ID>.service` reports it, `leg-lock@<ID>.path` may end `failed` (trigger limit): remove the folder, `sudo systemctl reset-failed leg-lock@<ID>.path leg-lock@<ID>.service`, `sudo systemctl start leg-lock@<ID>.path`.
+* V72c Kill switch while the mail server does not answer (a stage environment file with an unreachable SMTP host, or Graph blocked by `ufw` for the test): the page answers within about 15 s, the portal locks, `security_lock_requested` is recorded.
+* V73 Reboot while locked: the four services and the setup stay inactive (`systemctl status` shows "skipped" for the condition), nginx still answers 503; `sudo systemctl restart leg-platform-web@<ID>` starts nothing.
+* V74 `sudo leg-unlock <ID>` with no severe advisory: services active, login page answers, `security_lock_released` recorded. With a severe one (if any): refused with the list.
+* V75 `sudo systemctl start leg-lock@<ID>.service` locks without a request file; `sudo leg-unlock <ID>` unlocks.
 
 ### 12.7 Automatic patch update with rollback (D-145, stage 1)
 
-`leg-security-update.timer` runs `scripts/server/security_update.py` as root every hour. It asks OSV.dev itself for the packages of `/opt/leg-platform/venv` (their metadata, read by the system Python) and never reads anything the application wrote. **No code of the venv runs as root:** pip and every check run as the service user in a transient sandboxed unit (`systemd-run`, like `leg-manage`); root only copies, changes owners, renames and starts or stops units. For a package whose every severe advisory has a fix in the same release line it installs exactly that fixed version (the highest of the advisories' fixes; asked again at OSV.dev), nothing else:
+`leg-security-update@<ID>.timer` runs `scripts/server/security_update.py <ID>` of that instance's checkout as root every hour; one timer per instance, each with its own venv, attempts file and run lock (D-147). It acts on that instance only: it stops, starts and probes only its units and its Gunicorn port; another instance keeps running, also while this one is updated or rolled back. It asks OSV.dev itself for the packages of `/opt/leg-platform/<ID>/venv` (their metadata, read by the system Python) and never reads anything the application wrote. **No code of the venv runs as root:** pip and every check run as the service user in a transient sandboxed unit (`systemd-run`, like `leg-manage`); root only copies, changes owners, renames and starts or stops units. For a package whose every severe advisory has a fix in the same release line it installs exactly that fixed version (the highest of the advisories' fixes; asked again at OSV.dev), nothing else:
 
-1. Free disk below `/opt/leg-platform` at least twice the venv plus 512 MiB (up to four copies exist for a moment: `venv`, `venv.new`, `venv.prev`, `venv.failed`), else "failed at disk". `cp -a venv venv.new`; `chown -R leg-platform:` on `venv.new`; as the service user, writable only `venv.new`, environment emptied (`env -i`, `PIP_CONFIG_FILE=/dev/null`): `venv.new/bin/python -I -m pip install --isolated --index-url https://pypi.org/simple/ --no-deps --only-binary=:all: --no-cache-dir -- <package>==<version>` and `pip check`; root then refuses the built venv if the service user left a new link (one the old venv did not have) that is absolute, contains `..` or really ends (resolved by root after the unit ended) outside the venv and not where a link of the old venv ends, a hard link or a special file ("failed at copy"); `chown -R root:root` on `venv.new`, then no write bit for group and others, no setuid/setgid bit and no POSIX ACL (an error other than "no ACL" stops the update); the version read back from the metadata; shebangs rewritten without following links.
+1. Free disk below `/opt/leg-platform/<ID>` at least twice the venv plus 512 MiB (up to four copies exist for a moment: `venv`, `venv.new`, `venv.prev`, `venv.failed`), else "failed at disk". `cp -a venv venv.new`; `chown -R leg-platform-<ID>:` on `venv.new`; as the service user, writable only `venv.new`, environment emptied (`env -i`, `PIP_CONFIG_FILE=/dev/null`): `venv.new/bin/python -I -m pip install --isolated --index-url https://pypi.org/simple/ --no-deps --only-binary=:all: --no-cache-dir -- <package>==<version>` and `pip check`; root then refuses the built venv if the service user left a new link (one the old venv did not have) that is absolute, contains `..` or really ends (resolved by root after the unit ended) outside the venv and not where a link of the old venv ends, a hard link or a special file ("failed at copy"); `chown -R root:root` on `venv.new`, then no write bit for group and others, no setuid/setgid bit and no POSIX ACL (an error other than "no ACL" stops the update); the version read back from the metadata; shebangs rewritten without following links.
    * Wheel only: a package without a wheel for this platform (for example `mysqlclient`) is not updated automatically; the mail says "failed at install" and the update is done by hand (4.1, 4.2).
    * No dependency is installed or upgraded: a fix that needs a newer dependency fails at `pip check` and is done by hand.
-2. With `venv.new` as the service user (`systemd-run`, like `leg-manage web`): `manage.py check --deploy --fail-level WARNING` and `manage.py migrate --check --database=default` (the start lock, 8.1).
-3. Stop web, mail, importer and tasks; `venv` becomes `venv.prev`, `venv.new` becomes `venv`; start web, mail and importer; `manage.py probe_login_page` must get HTTP 200 for the login page from `127.0.0.1:8000` within 90 seconds.
+2. With `venv.new` as the service user (`systemd-run`, like `leg-manage <ID> web`): `manage.py check --deploy --fail-level WARNING` and `manage.py migrate --check --database=default` (the start lock, 8.1).
+3. Stop web, mail, importer and tasks; `venv` becomes `venv.prev`, `venv.new` becomes `venv`; start web, mail and importer; `manage.py probe_login_page` must get HTTP 200 for the login page from `127.0.0.1:<PORT>` (`LEG_WEB_PORT` of the instance's environment file) within 90 seconds.
 4. Any failure before the switch: `venv` is unchanged, no service was stopped. A failure after it: stop, `venv` becomes `venv.failed`, `venv.prev` becomes `venv` again, start, probe again. Before the stop the run writes "in progress" into `attempts.json`; a run that was killed in between is completed by the next one, reported as "interrupted": `venv` missing: the old venv put back; killed after the switch (recorded, or `venv.prev` present and `venv.new` gone): the installed fix is probed (succeeded) and rolled back only if the probe fails; killed before it: the old venv stays (failed).
 5. While the portal is locked (12.6; checked again before every start) nothing is started and the new venv is kept, also when the lock appears during the run: never back to the vulnerable venv; `leg-unlock` starts the services.
-6. The run and `leg-unlock` share one lock (`/var/lib/leg-platform-lock/.run.lock`): they never run at the same time (exit code 3 for the run, 2 for `leg-unlock`).
-7. One mail (what, why, result) and one security event (`security_update_succeeded` or `security_update_failed`) per package through `leg-manage web security_update_report`. Each target is tried once (`/var/lib/leg-security-update/attempts.json`); delete its line there (as root) to try again.
+6. The run and `leg-unlock` share one lock (`/var/lib/leg-platform-lock-<ID>/.run.lock`): they never run at the same time (exit code 3 for the run, 2 for `leg-unlock`).
+7. One mail (what, why, result) and one security event (`security_update_succeeded` or `security_update_failed`) per package through `leg-manage <ID> web security_update_report`. Each target is tried once (`/var/lib/leg-security-update-<ID>/attempts.json`); delete its line there (as root) to try again.
 
 Installation (after 12.6; installs immediately, no waiting time after a release, and without hash pinning: accepted risk, D-145):
 
 ```bash
-sudo tee /etc/systemd/system/leg-security-update.service >/dev/null <<'UNIT'
+sudo tee /etc/systemd/system/leg-security-update@.service >/dev/null <<'UNIT'
 [Unit]
-Description=LEG-Platform: automatic patch update with rollback (D-145)
+Description=LEG-Platform: automatic patch update with rollback of %i (D-145, D-147)
 After=network-online.target mariadb.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I /opt/leg-platform/app/scripts/server/security_update.py
-StateDirectory=leg-security-update
+ExecStart=/usr/bin/python3 -I /opt/leg-platform/%i/app/scripts/server/security_update.py %i
+StateDirectory=leg-security-update-%i
 StateDirectoryMode=0700
-ReadWritePaths=/opt/leg-platform /var/lib/leg-platform-lock
-ReadOnlyPaths=/opt/leg-platform/app /opt/leg-platform/instance-static
+ReadWritePaths=/opt/leg-platform/%i /var/lib/leg-platform-lock-%i
+ReadOnlyPaths=/opt/leg-platform/%i/app /opt/leg-platform/%i/instance-static
 TimeoutStartSec=30min
 UMask=0022
 NoNewPrivileges=yes
@@ -1727,9 +1860,9 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 UNIT
-sudo tee /etc/systemd/system/leg-security-update.timer >/dev/null <<'UNIT'
+sudo tee /etc/systemd/system/leg-security-update@.timer >/dev/null <<'UNIT'
 [Unit]
-Description=LEG-Platform: automatic patch update, hourly (D-145)
+Description=LEG-Platform: automatic patch update of %i, hourly (D-145, D-147)
 
 [Timer]
 OnCalendar=hourly
@@ -1740,20 +1873,123 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 sudo systemctl daemon-reload
-sudo systemctl enable --now leg-security-update.timer
+sudo systemctl enable --now leg-security-update@<ID>.timer      # per instance
 ```
 
-* Why these lines: the unit writes the venv folders below `/opt/leg-platform` and the shared run lock only (`ReadWritePaths=`; the checkout and the branding files stay read-only, `ReadOnlyPaths=`); `cp -a` and `chown` need `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE` (**UNVERIFIED** whether fewer suffice); network for OSV.dev (the root part) and PyPI (pip, as the service user).
+* Why these lines: the unit writes the venv folders below `/opt/leg-platform/<ID>` of its own instance and its run lock only (D-147: before, `ReadWritePaths=/opt/leg-platform` covered the whole folder; now the update of one instance cannot write the venv of another) (`ReadWritePaths=`; the checkout and the branding files stay read-only, `ReadOnlyPaths=`); `cp -a` and `chown` need `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE` (**UNVERIFIED** whether fewer suffice); network for OSV.dev (the root part) and PyPI (pip, as the service user).
 * **The sandbox does not contain root code that reaches systemd:** the script can stop, start and create units (`systemd-run`) through the local socket. Its protection is that it runs no code of the venv as root and only fixed commands.
-* **12.3 (updates by hand):** in step 3 also `sudo systemctl stop leg-security-update.timer` (and wait for a running `leg-security-update.service`); in step 8 `sudo systemctl start leg-security-update.timer`. A new venv of 12.3 replaces `venv`; remove `venv.prev` and `venv.failed` afterwards (`sudo rm -rf /opt/leg-platform/venv.prev /opt/leg-platform/venv.failed`) once the update is accepted.
-* **Back by hand** after a successful automatic update that shows a problem later: stop web, mail, importer, tasks; `sudo mv /opt/leg-platform/venv /opt/leg-platform/venv.failed && sudo mv /opt/leg-platform/venv.prev /opt/leg-platform/venv`; start them; tell the owner (the advisory is open again).
+* **12.3 (updates by hand):** in step 3 also `sudo systemctl stop leg-security-update@<ID>.timer` (and wait for a running `leg-security-update@<ID>.service`); in step 8 `sudo systemctl start leg-security-update@<ID>.timer`. A new venv of 12.3 replaces `venv`; remove `venv.prev` and `venv.failed` afterwards (`sudo rm -rf /opt/leg-platform/<ID>/venv.prev /opt/leg-platform/<ID>/venv.failed`) once the update is accepted.
+* **Back by hand** after a successful automatic update that shows a problem later: stop web, mail, importer, tasks; `sudo mv /opt/leg-platform/<ID>/venv /opt/leg-platform/<ID>/venv.failed && sudo mv /opt/leg-platform/<ID>/venv.prev /opt/leg-platform/<ID>/venv`; start them; tell the owner (the advisory is open again).
 
 **Verification (V76 to V79, stage):**
 
-* V76 `systemd-analyze security leg-security-update.service` rating; `sudo systemctl start leg-security-update.service` with nothing to do prints "No update needed." in the journal.
+* V76 (per instance) `systemd-analyze security leg-security-update@<ID>.service` rating; `systemctl show -p ReadWritePaths,StateDirectory leg-security-update@<ID>.service` names `/opt/leg-platform/<ID>`, `/var/lib/leg-platform-lock-<ID>` and `leg-security-update-<ID>` only; `sudo systemctl start leg-security-update@<ID>.service` with nothing to do prints "No update needed." in the journal.
 * V77 On a stage copy with an older patch release of a package that has a severe advisory with a line fix (or a test advisory list, if none exists): the run installs exactly that version (`pip freeze` before and after differ in that line only), the services run, the login page answers, the mail and `security_update_succeeded` arrive.
 * V78 A failing check (for example `check --deploy` with a warning on stage): `venv` unchanged, no service stopped, mail "failed at check-deploy".
-* V79 A failing probe (Gunicorn stopped by hand between switch and probe is not reproducible; instead: block port 8000 for the service user, **UNVERIFIED** method): the old venv is back and the services run.
+* V79 A failing probe (Gunicorn stopped by hand between switch and probe is not reproducible; instead: block the port `<PORT>` for the service user, **UNVERIFIED** method): the old venv is back and the services run.
+
+### 12.8 Convert a single-instance server to the naming scheme of D-147, and add a second instance
+
+For a server set up by this runbook before D-147: one instance with the names `leg-platform` (user), `/opt/leg-platform/{app,venv,instance-static}`, `/etc/leg-platform/app.env`, `/var/lib/leg-platform`, `/var/log/leg-platform`, `/var/lib/leg-platform-lock`, `/var/lib/leg-platform-backup`, `/var/lib/leg-security-update`, `/var/backups/leg-platform`, `/var/www/leg-platform`, database and account `leg_platform`, backup user and account `leg-backup`, units without `@`, nginx files `leg-platform`. A server with other names is first brought to that layout by its operator (out of scope here). Not between Saturday 23:00 and Sunday 06:00 (housekeeping) or around 01:30 (daily dump), Swiss time. Production: only with the owner's approval of this window (O-1).
+
+**Goal (owner decision 2026-12-21, D-147): the existing data keeps working.** Every renamed database, account, folder and the service user take the existing data with them: database rows, the address directory file (no new import), the dumps, the logs, the lock state and the accepted advisories, the attempts of the automatic update. `DJANGO_SECRET_KEY`, `DJANGO_SECRET_KEY_FALLBACKS`, `DB_PASSWORD` and every other secret are **carried over unchanged** (the environment file is moved, not rewritten; second factors, IBANs and the Graph key stay readable). **Never rotate or generate a secret during the conversion.** Only if moving the database fails, a **stage** instance may be rebuilt from empty (step F); never production.
+
+Variables of the procedure: `<ID>` the identifier the existing instance gets (the stage server: `stage`; the production server: `production`), `<PORT>` its Gunicorn port (keep `8000`), `<NEW_COMMIT_SHA>` a release that contains D-147 and passed CI (0.5). Work in a root shell only where a step says so; keep every command's output out of chats when it may hold personal data.
+
+1. **Preflight (read-only).** 0.5 and 12.3 steps 1 and 2 for `<NEW_COMMIT_SHA>`. Record: `systemctl list-unit-files 'leg-*'`, `systemctl list-units 'leg-*' --all`, `systemctl list-timers 'leg-*'`; `sudo stat -c '%a %U:%G %n'` of every old path above; `df -h /`, `sudo du -sh /var/lib/leg-platform /var/backups/leg-platform /opt/leg-platform/venv`; `sudo git -C /opt/leg-platform/app rev-parse HEAD` (the previous SHA). **STOP** if `/var/lib/leg-platform-lock/locked` or `/var/lib/leg-platform/lock-request` exists (unlock first, 12.6), if an import is `running`, or if free disk is below the size of the database dump plus the new venv plus 1 GiB.
+2. **Rollback material** (root shell, `sudo -i`; folder `/root/leg-conversion`, 0700; never copy this folder or a folder of it onto `/`, see 12.2 rollback rules):
+   ```bash
+   install -d -m 0700 /root/leg-conversion
+   cd / && cp -a --parents etc/leg-platform/app.env usr/local/sbin/leg-manage usr/local/sbin/leg-unlock \
+     etc/nginx/sites-available/leg-platform etc/nginx/snippets/leg-platform-proxy.conf etc/nginx/conf.d/00-leg-platform.conf \
+     /root/leg-conversion/
+   for f in /etc/systemd/system/leg-*.service /etc/systemd/system/leg-*.timer /etc/systemd/system/leg-*.path /usr/local/sbin/leg-backup /usr/local/sbin/leg-housekeeping-backup /usr/local/sbin/leg-housekeeping-cleanup; do [ -e "$f" ] && cp -a --parents "${f#/}" /root/leg-conversion/; done
+   for d in /etc/systemd/system/leg-*.service.d; do [ -d "$d" ] && cp -a --parents "${d#/}" /root/leg-conversion/; done
+   systemctl list-unit-files 'leg-*' --state=enabled --no-legend > /root/leg-conversion/enabled.txt
+   stat -c '%a %U:%G %n' / /etc /etc/leg-platform /opt /opt/leg-platform /var/lib /var/backups /var/www > /root/leg-conversion/modes.txt
+   find /root/leg-conversion -type f | sort
+   ```
+   The saved `app.env` is the only copy of the secrets outside the live file: it stays 0600 in the 0700 folder and is deleted with the folder after acceptance (step 13). Never print it.
+3. **Quiesce everything of the old instance.** 12.3 step 3 with the old names, and also stop the other timers and the lock path: `sudo systemctl stop leg-platform-tasks.timer leg-security-update.timer leg-backup.timer leg-housekeeping-backup.timer leg-housekeeping-cleanup.timer leg-lock.path`; wait until no `leg-*.service` is active (`systemctl list-units 'leg-*' --state=active`); then the daily dump of 12.2 once more (`sudo systemctl start leg-backup.service`, `Result=success`, `gzip -t`). nginx keeps running and answers 502 for the portal (announce the window; put up the maintenance answer of 12.3 step 3 if the instance has one).
+4. **Database copy into the new name** (root shell). MariaDB has no `RENAME DATABASE`. `RENAME TABLE old.t TO new.t` moves tables between databases on one file system and is atomic for InnoDB, but refuses tables with triggers and views, and its page says nothing on foreign keys that point to a moved table (MariaDB documentation "RENAME TABLE", read 2026-12-21). This runbook therefore copies with a dump and a restore: the old database stays untouched as the rollback, and the restore recreates every table, key and foreign key from the dump as the restore test of 12.2 does. The database is small (megabytes; the address directory is not in it, D-075).
+   ```bash
+   mariadb -N -e "SELECT 'triggers', COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='leg_platform' UNION ALL SELECT 'views', COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='leg_platform' UNION ALL SELECT 'routines', COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='leg_platform' UNION ALL SELECT 'events', COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA='leg_platform'"   # four times 0 (D-119), else STOP
+   umask 077
+   mariadb-dump --single-transaction --routines --default-character-set=utf8mb4 leg_platform | gzip -9 > /root/leg-conversion/leg_platform-before.sql.gz
+   gzip -t /root/leg-conversion/leg_platform-before.sql.gz
+   mariadb -e "CREATE DATABASE \`leg_platform_<ID>\` CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci"
+   zcat /root/leg-conversion/leg_platform-before.sql.gz | mariadb --sandbox leg_platform_<ID>
+   counts() { mariadb -N -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='$1' ORDER BY 1" | while read -r t; do printf '%s\t%s\n' "$t" "$(mariadb -N -e "SELECT COUNT(*) FROM \`$1\`.\`$t\`")"; done; }
+   counts leg_platform > /root/leg-conversion/counts-old.txt
+   counts leg_platform_<ID> > /root/leg-conversion/counts-new.txt
+   diff /root/leg-conversion/counts-old.txt /root/leg-conversion/counts-new.txt && echo ROWS-EQUAL
+   mariadb -N -e "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='leg_platform'; SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='leg_platform_<ID>'"   # equal
+   mariadb -N -e "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='leg_platform_<ID>' AND REFERENCED_TABLE_SCHEMA IS NOT NULL AND REFERENCED_TABLE_SCHEMA <> 'leg_platform_<ID>'"   # 0
+   ```
+   Expected: four times `0`; `ROWS-EQUAL` (same tables, same row count in every table); the same number of foreign keys; no foreign key of the new database points into another database. Writers were stopped in step 3, so nothing changed between dump and count. Anything else: step **F**.
+5. **Accounts** (root shell). The application account of the new name gets the **same** password, read from the protected file into a variable as in 3.4 (never printed, never generated anew); the backup account per 12.2:
+   ```bash
+   db_password=$(sed -n 's/^DB_PASSWORD=//p' /etc/leg-platform/app.env)
+   mariadb <<SQL
+   CREATE USER 'leg_platform_<ID>'@'127.0.0.1' IDENTIFIED BY '${db_password}';
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX ON \`leg\_platform\_<ID>\`.* TO 'leg_platform_<ID>'@'127.0.0.1';
+   SQL
+   unset db_password
+   ```
+   Then the checks of 3.4 for `<ID>`. The old accounts `'leg_platform'@'127.0.0.1'` and `'leg-backup'@'localhost'` and the old database stay until step 13 (rollback).
+6. **Registry, users, folders** (2.7): the registry with the line `<ID>`; `useradd` of `leg-platform-<ID>` and `leg-backup-<ID>`; `/opt/leg-platform/<ID>` (`root:leg-platform-<ID>` 0750). Then move the data (each `mv` stays on the one file system of the VPS; check `df` before; root shell):
+   ```bash
+   set -euo pipefail
+   mv /etc/leg-platform/app.env /etc/leg-platform/<ID>.env              # the secrets move unchanged
+   sed -i -e 's/^DB_NAME=leg_platform$/DB_NAME=leg_platform_<ID>/' -e 's/^DB_USER=leg_platform$/DB_USER=leg_platform_<ID>/' /etc/leg-platform/<ID>.env
+   printf '%s\n' 'LEG_INSTANCE=<ID>' 'LEG_WEB_PORT=<PORT>' >> /etc/leg-platform/<ID>.env
+   grep -c '^DB_NAME=leg_platform_<ID>$\|^DB_USER=leg_platform_<ID>$\|^LEG_INSTANCE=<ID>$\|^LEG_WEB_PORT=<PORT>$' /etc/leg-platform/<ID>.env   # 4
+   stat -c '%a %U:%G' /etc/leg-platform/<ID>.env                                                              # 600 root:root
+   mv /opt/leg-platform/app /opt/leg-platform/<ID>/app
+   [ -d /opt/leg-platform/instance-static ] && mv /opt/leg-platform/instance-static /opt/leg-platform/<ID>/instance-static
+   [ -d /opt/leg-platform/<ID>/app/staticfiles ] && chown -R leg-platform-<ID>:leg-platform-<ID> /opt/leg-platform/<ID>/app/staticfiles
+   mv /var/lib/leg-platform /var/lib/leg-platform-<ID>
+   chown -R leg-platform-<ID>:leg-platform-<ID> /var/lib/leg-platform-<ID> && chmod 0700 /var/lib/leg-platform-<ID>
+   [ -d /var/log/leg-platform ] && mv /var/log/leg-platform /var/log/leg-platform-<ID> && chown -R leg-platform-<ID>:leg-platform-<ID> /var/log/leg-platform-<ID>
+   mv /var/lib/leg-platform-lock /var/lib/leg-platform-lock-<ID>
+   chown -R root:leg-platform-<ID> /var/lib/leg-platform-lock-<ID> && chmod 0751 /var/lib/leg-platform-lock-<ID>
+   [ -e /var/lib/leg-platform-lock-<ID>/accepted-advisories ] && chmod 0640 /var/lib/leg-platform-lock-<ID>/accepted-advisories
+   [ -d /var/lib/leg-platform-backup ] && mv /var/lib/leg-platform-backup /var/lib/leg-platform-backup-<ID> && chown -R leg-backup-<ID>:leg-platform-<ID> /var/lib/leg-platform-backup-<ID> && chmod 0750 /var/lib/leg-platform-backup-<ID> && chmod 0640 /var/lib/leg-platform-backup-<ID>/housekeeping-backup.json
+   [ -d /var/lib/leg-security-update ] && mv /var/lib/leg-security-update /var/lib/leg-security-update-<ID>
+   mv /var/backups/leg-platform /var/backups/leg-platform-<ID>
+   chown -R leg-backup-<ID>:leg-backup-<ID> /var/backups/leg-platform-<ID> && chmod 0700 /var/backups/leg-platform-<ID>
+   mv /var/www/leg-platform /var/www/leg-platform-<ID>
+   ```
+   The address directory file moves with its folder (no new import; its `-wal`, `-shm`, `.open-lock` and any `.reset` marker move with it, never deleted). The old venv stays at `/opt/leg-platform/venv` for the rollback: it cannot move (pip wrote its path into the scripts and the editable install names the old checkout path).
+7. **Code, venv, tools, units** (the update of 12.3 steps 5 to 7 at the new places). `sudo git -C /opt/leg-platform/<ID>/app checkout --detach <NEW_COMMIT_SHA>` and the checks of 4.1 (the checkout moved with `mv`; Git needs nothing else). A **new** venv `/opt/leg-platform/<ID>/venv` as in 4.2, with the same extra packages as the old one (compare `pip freeze` of both; only the editable project line differs). The wrapper of 6.1, `leg-unlock` and the unit templates of 12.6, the templates of 8.0 to 8.4, 12.2, 12.5 (scripts and units, with block B per instance) and 12.7. Remove the old unit files and the old drop-in folders from `/etc/systemd/system` (they are saved in step 2): `sudo systemctl disable leg-setup.service leg-platform-web.service leg-platform-mail.service leg-platform-imports.service leg-platform-tasks.timer leg-lock.path leg-security-update.timer leg-backup.timer leg-housekeeping-backup.timer leg-housekeeping-cleanup.timer`, then delete exactly the saved files, `sudo systemctl daemon-reload`; the six checks of 8.4 print nothing. The backup account of 12.2 for `<ID>` (with its checks).
+8. **nginx** (7.2): `leg-platform-default` (host) and `leg-platform-<ID>` with the zones of `<ID>` and its snippet; disable and delete the old `sites-enabled/leg-platform` link and `sites-available/leg-platform`, the old snippet and the old zone lines (saved in step 2); `sudo nginx -t && sudo systemctl reload nginx`. The certificate is unchanged (same host name). Other sites: not touched.
+9. **Maintenance page** of `<ID>` (12.6, per instance).
+10. **Start** (12.3 step 7, then step 8): `sudo systemctl start leg-setup@<ID>.service` (it applies the migrations of `<NEW_COMMIT_SHA>` to `leg_platform_<ID>`: the step 4 copy and the step 3 dump are the backups), the checks of 12.3 step 7, `collectstatic` as in 6.2; then `sudo systemctl enable --now leg-platform-web@<ID>.service leg-platform-mail@<ID>.service leg-platform-imports@<ID>.service leg-platform-tasks@<ID>.timer leg-lock@<ID>.path leg-security-update@<ID>.timer leg-backup@<ID>.timer leg-housekeeping-backup@<ID>.timer leg-housekeeping-cleanup@<ID>.timer` and `sudo systemctl enable leg-setup@<ID>.service`.
+11. **Verify the data.** Section 11 for `<ID>`, V80 (single instance: the modes), V82, V83, and:
+    * `sudo leg-manage <ID> web migrate --check --database=default` exits 0; the counts of step 4 of `leg_platform_<ID>` after the start differ only by the rows that the start writes (sessions, security log, mail queue);
+    * a known account (the operator's or the owner's test account, never a customer's) logs in with its password **and its second factor** (TOTP or passkey; this proves that `DJANGO_SECRET_KEY` was carried over); the administration lists the same number of accounts as before;
+    * the page "Data imports" shows the published address generation of before (no import started by the conversion), `sudo ls -l /var/lib/leg-platform-<ID>/` the file `-rw------- leg-platform-<ID>`;
+    * `sudo systemctl start leg-backup@<ID>.service leg-housekeeping-backup@<ID>.service`, then `leg-housekeeping-cleanup@<ID>.service`: `Result=success`, dumps `gzip -t`, the status file `0640 leg-backup-<ID>:leg-platform-<ID>`, the restore test of 12.2 for `<ID>`;
+    * the old dumps are in `/var/backups/leg-platform-<ID>`; the page "Security updates" shows a fresh check after the next tick; the accepted advisories of before are still accepted.
+12. **Rollback** (any failure from step 3 on, before step 13; root shell): stop and disable every `@<ID>` unit (the two `disable --now` commands of 12.9 step 1; check with `systemctl list-units 'leg-*@*' --all` that none is active); delete the new unit templates, wrapper, `leg-unlock`, scripts and the new nginx files; put back every saved file one by one as in 12.2's rollback (`find usr etc -type f` loop from `/root/leg-conversion`, ending with `RESTORED`); move every folder of step 6 back to its old name and give it back to its old owner (`leg-platform`, `leg-backup`, root as recorded in step 1); the environment file back with `mv /etc/leg-platform/<ID>.env /etc/leg-platform/app.env` **and** then replace its content by the saved copy (`cp -a /root/leg-conversion/etc/leg-platform/app.env /etc/leg-platform/app.env`: the saved file has the old `DB_NAME`/`DB_USER` and no `LEG_*` lines); `git -C /opt/leg-platform/app checkout --detach <previous SHA>`; the old venv is still in place; `systemctl daemon-reload`, enable the units of `enabled.txt`, `nginx -t && systemctl reload nginx`; start as in 8.5 with the old names (the old database `leg_platform` was never changed); section 11 with the old names. Then `DROP DATABASE leg_platform_<ID>` and `DROP USER` of the two new accounts only after the old instance runs again (it holds a copy of the data only). What the new instance wrote after step 10 (logins, mails, security events) is lost with it: keep the window closed (12.3 step 3) until step 11 passed. `stat -c '%a %U:%G %n' / /etc /etc/leg-platform /opt /opt/leg-platform /var/lib /var/backups /var/www | diff /root/leg-conversion/modes.txt -` prints nothing. Report the failed step to the owner.
+13. **After acceptance** (production: the owner's acceptance; stage: the operator's check of step 11; each deletion needs the owner's approval, 0.2 rule 6): `mariadb -N -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='leg_platform'"`; keep the old database until the next successful daily dump of `<ID>` and the restore test, then `DROP DATABASE leg_platform`, `DROP USER 'leg_platform'@'127.0.0.1'`, `DROP USER 'leg-backup'@'localhost'`; `userdel leg-platform`, `userdel leg-backup` (only after `find / -xdev \( -user leg-platform -o -user leg-backup \) -print` lists nothing); `rm -rf /opt/leg-platform/venv /opt/leg-platform/venv.prev /opt/leg-platform/venv.failed`; `/root/leg-conversion` (it holds a dump with personal data and the old environment file with the secrets) after the retention of O-13. Update the instance record (0.6) with the new names.
+
+**F. The database cannot be moved** (step 4 or 11 fails: dump or restore refused, rows differ, foreign keys differ, `migrate` fails on the copy, or the login with the second factor fails). **STOP point F:** record the failed command and its output (no secrets, no personal data).
+
+* **Production:** never rebuild. Roll back (step 12), tell the owner, wait for the decision.
+* **Stage only** (owner decision 2026-12-21, D-147): if a second try of step 4 fails too, the stage instance may be rebuilt from empty: `DROP DATABASE leg_platform_<ID>` (the copy only; the old `leg_platform` stays untouched until step 13 and is the evidence), `CREATE DATABASE` as in 3.4, the grants of step 5, then continue with step 6; at the start (step 10) the setup creates every table and the first system administrator from the `BOOTSTRAP_SYSTEM_ADMIN_*` lines (section 9: a human writes them; the AI never sees the password). The accounts, registrations and settings of stage are lost; the address directory file is kept. Record the fallback in the hand-over (13.1) and tell the owner.
+
+**Add a second instance** (for example `stage` next to `production`) after the conversion: sections 2.7 (per instance: registry line, users, folders), 3.1, 3.4, 4.1 (the checkout), 4.2, 5 (its own environment file with its own secrets, `LEG_INSTANCE`, another `LEG_WEB_PORT`, for example `8001`), 6.1 (the wrapper exists; `sudo leg-manage <ID> web check`), 6.2, 6.3, 7.1 (its own host name and certificate), 7.2 (its zones, snippet and server blocks), 8.5, section 9, 10, 12.2, 12.5, 12.6 (per instance), 12.7 (per instance); then section 11 for it and 11.7 (V80 to V83) for the pair. Disk first (2.6).
+
+### 12.9 Remove an instance (owner fallback: stage, when the disk runs short)
+
+If the disk cannot hold both instances (2.6, F-4), stage is removed and testing is local only (owner decision 2026-12-21, D-147). Every deletion needs the owner's approval in this session (0.2 rule 6). Production keeps running throughout; V81 before and after shows it.
+
+1. Stop and disable everything of `<ID>`: `sudo systemctl disable --now leg-lock@<ID>.path leg-platform-tasks@<ID>.timer leg-security-update@<ID>.timer leg-backup@<ID>.timer leg-housekeeping-backup@<ID>.timer leg-housekeeping-cleanup@<ID>.timer`, wait until none of its services is active, then `sudo systemctl disable --now leg-platform-web@<ID>.service leg-platform-mail@<ID>.service leg-platform-imports@<ID>.service` and `sudo systemctl stop leg-setup@<ID>.service; sudo systemctl disable leg-setup@<ID>.service`.
+2. nginx: remove the link `sites-enabled/leg-platform-<ID>`, its `sites-available` file, its snippet and its two zone lines; `sudo nginx -t && sudo systemctl reload nginx`. The certificate of its host name: `sudo certbot delete --cert-name <HOST>` only with the owner's approval.
+3. Last dump kept outside the server per O-13 if the owner wants it; then `DROP DATABASE leg_platform_<ID>`, `DROP USER 'leg_platform_<ID>'@'127.0.0.1'`, `DROP USER 'leg-backup-<ID>'@'localhost'`.
+4. `sudo rm -rf /opt/leg-platform/<ID> /var/lib/leg-platform-<ID> /var/log/leg-platform-<ID> /var/lib/leg-platform-lock-<ID> /var/lib/leg-platform-backup-<ID> /var/lib/leg-security-update-<ID> /var/backups/leg-platform-<ID> /var/www/leg-platform-<ID> /etc/leg-platform/<ID>.env` (each path checked by `ls -ld` first; never with an empty or other `<ID>`); `sudo userdel leg-platform-<ID>`, `sudo userdel leg-backup-<ID>`; remove its line from `/etc/leg-platform/instances` (the file stays root-owned 0644).
+5. The unit templates stay (the other instance uses them). `df -h /` before and after into the hand-over; update the instance records.
 
 ## 13. Hand-over report, known open points and findings
 
@@ -1763,10 +1999,10 @@ No secret values. Contents:
 
 * Instance, date, executing AI/operator; target and task (stage/production, update/initial installation); instance record location.
 * Owner decisions: reused record references, new approvals, unresolved blockers.
-* Server: provider/plan, image, architecture, CPU/RAM/disk, IP address, host name.
+* Server: provider/plan, image, architecture, CPU/RAM/disk, IP address; the instances of the registry with host name and Gunicorn port each; the other sites of nginx (7.1).
 * Code: repository source, previous/new full SHA, CI evidence for both variants, Python version, package inventory location.
 * Per step of sections 2 to 10: done/skipped/failed with command evidence. Per check of section 11: passed/failed/not run with the observed result.
-* Secrets created (names and locations only): `DJANGO_SECRET_KEY`, `DB_PASSWORD` in `/etc/leg-platform/app.env` (0600 root); database account; Graph certificate/key not on the server; initial administrator password written by `<person>`, not seen by the AI, line removed after the first login yes/no.
+* Secrets created (names and locations only): `DJANGO_SECRET_KEY`, `DB_PASSWORD` in `/etc/leg-platform/<ID>.env` (0600 root); database account; Graph certificate/key not on the server; initial administrator password written by `<person>`, not seen by the AI, line removed after the first login yes/no.
 * Open points (every remaining UNVERIFIED point, failed or skipped check, open DECISION); risks and findings (13.3, anything new).
 * Rollback state (backup file name, previous commit); windows/outages.
 
@@ -1785,16 +2021,17 @@ No secret values. Contents:
 * **F-1 (needs decision and security review): single reverse proxy and the client IP.** nginx with the usual `proxy_add_x_forwarded_for` gives a one-entry chain: **no** client address for count 1 (login refused), `127.0.0.1` for count 0. 7.4 sets a two-entry chain; V40 proves it. A native single-proxy mode in the application would be simpler; changing security code needs a review (D-019).
 * **F-2 (UNVERIFIED):** whether a chunked body reaches Gunicorn with a `Content-Length` behind nginx (V32).
 * **F-3 (owner accepts or not):** newest compatible PyPI releases without hash pinning (D-015).
-* **F-4 (risk):** the address directory file keeps its peak size until the next housekeeping `VACUUM`: two generations (about 1.7 GB each for 3.3 million addresses, 3.4 GB), reached at the second import and again at the first import after a `VACUUM`. Reserve 8 GB for `/var/lib/leg-platform` (10.2).
+* **F-4 (risk):** the address directory file keeps its peak size until the next housekeeping `VACUUM`: two generations (about 1.7 GB each for 3.3 million addresses, 3.4 GB), reached at the second import and again at the first import after a `VACUUM`. Reserve 8 GB for `/var/lib/leg-platform-<ID>` (10.2). Two instances on one host have two such files on the same disk (19 GB on the VPS Lite): 2.6; if they do not fit, stage is removed (12.9, D-147).
 * **F-5 (residual):** the nginx error log can contain token request lines, not redacted (V43).
 * **F-6:** a killed import worker leaves its job `running` until the heartbeat is 90 seconds old (a run of the scheduled tasks writes one too; only a process without heartbeat keeps the 6-hour lease, N-3). The page then says "Interrupted" with the reason; the button starts a new one (8.4).
 * **F-7:** MariaDB transport encryption is not applicable on loopback; owner confirms (O-23).
 * **F-8:** Infomaniak guides contradict each other on VPS Lite snapshots. Own backups with an off-server copy are the baseline.
-* **F-10 (UNVERIFIED until the switch of 12.2 ran on stage):** the backup units run as `leg-backup` with a read-only MariaDB account (D-119). The dumps hold no triggers and no events (the account may not read them); the application has none (12.2, "Dump options").
+* **F-10 (UNVERIFIED until 12.8 ran on stage):** the backup units run as `leg-backup-<ID>` with a read-only MariaDB account per instance (D-119, D-147). The dumps hold no triggers and no events (the account may not read them); the application has none (12.2, "Dump options").
 * **F-11 (UNVERIFIED until V4d ran on stage):** the start lock of web, mail, scheduled tasks and importer with its growing restart delay (8.1, D-076).
-* **F-12 (UNVERIFIED until V70 to V75 ran on stage):** the lock of the portal (12.6, D-145): `leg-lock.path` and `leg-lock.service` with their hardening (in particular `systemctl` and `systemd-run` from a unit with `PrivateNetwork=yes`, `NoNewPrivileges=yes` and only `CAP_DAC_OVERRIDE`), `ConditionPathExists=!` across a reboot and `needrestart`, the nginx `if`/`error_page` maintenance page, `leg-unlock`.
+* **F-12 (UNVERIFIED until V70 to V75 ran on stage):** the lock of the portal (12.6, D-145): `leg-lock@<ID>.path` and `leg-lock@<ID>.service` with their hardening (in particular `systemctl` and `systemd-run` from a unit with `PrivateNetwork=yes`, `NoNewPrivileges=yes` and only `CAP_DAC_OVERRIDE`), `ConditionPathExists=!` across a reboot and `needrestart`, the nginx `if`/`error_page` maintenance page, `leg-unlock`.
 * **F-13 (accepted by design, D-145):** the service user can ask for the lock (kill switch and automatic lock). A compromised web process can therefore stop the portal (denial of service), never unlock it or start anything else.
 * **F-14 (residual, D-145):** the check depends on the data of OSV.dev: an advisory without a CVSS vector, or with a vector lower than the truth, is not severe; a false alarm is accepted only at the unlock (`--accept-advisory`).
+* **F-15 (UNVERIFIED until 12.8 and V80 to V83 ran on stage; D-147):** two instances on one host: the template units with `%i` in every line that uses it (V82), `Group=` without `User=` in `leg-lock@.service` and the group of the lock folder and files, `StateDirectoryMode=0700` and `0750` on existing folders, the instance registry read by the root tools, `leg-manage <ID>` and `leg-unlock <ID>`, the zones and server blocks per instance next to another site on the same nginx, the conversion with the database copy (12.8 step 4) and the data checks of step 11, the isolation of V80 and the independence of V81.
 * The security-relevant parts (hardening, proxy headers, secrets handling) are reviewed by the `security-reviewer` and by a human before use (D-019, D-074).
 
 ## 14. Notes for the operator's privacy notice and imprint

@@ -1,6 +1,7 @@
 """Ask the local Gunicorn for the login page (D-145, the check of the automatic patch update): exit code 0 for HTTP 200.
 
-One request to ``127.0.0.1:8000`` (the bind address of the web unit, ``docs/DEPLOYMENT.md`` 8.1) with the host of
+One request to ``127.0.0.1:<LEG_WEB_PORT>`` (the bind address of the web unit of this instance, ``docs/DEPLOYMENT.md``
+8.1, D-147; the port comes from the root-owned environment file) with the host of
 ``INSTANCE_BASE_URL`` (in ``ALLOWED_HOSTS``) and the header nginx sets for HTTPS; no redirect is followed, nothing else
 is sent. Called by the root updater through ``systemd-run`` as the service user.
 """
@@ -19,11 +20,12 @@ class Command(BaseCommand):
     help = "Check that the local Gunicorn answers the login page with 200 (D-145)."
 
     def add_arguments(self, parser):
-        parser.add_argument("--port", type=int, default=8000)
+        parser.add_argument("--port", type=int, default=None)
 
     def handle(self, *args, **options):
         host = urlsplit(settings.INSTANCE_BASE_URL).hostname or ""
-        connection = http.client.HTTPConnection("127.0.0.1", options["port"], timeout=TIMEOUT_SECONDS)
+        port = options["port"] or settings.LEG_WEB_PORT
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT_SECONDS)
         try:
             connection.request(
                 "GET", reverse("accounts:login"), headers={"Host": host, "X-Forwarded-Proto": "https"},

@@ -19,6 +19,8 @@ from urllib.parse import SplitResult, urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
+from leg_platform import instance_layout
+
 APP_ENV_LOCAL = "local"
 APP_ENV_STAGE = "stage"
 APP_ENV_PRODUCTION = "production"
@@ -43,7 +45,8 @@ SMTP_VARIABLES = (
     "EMAIL_SMTP_PASSWORD",
 )
 # Where an operator sets the variables (docs/DEPLOYMENT.md, section 5; docs/STARTUP.md, sections 4 and 6).
-SERVER_ENVIRONMENT_FILE = "/etc/leg-platform/app.env"
+# The file of the instance <instance> (D-147); the identifier is not known yet when APP_ENV is refused.
+SERVER_ENVIRONMENT_FILE = "/etc/leg-platform/<instance>.env"
 WITHHELD_VALUE_NOTE = "The value is not shown because it might contain a secret."
 
 # One year, the value Django's documentation calls common for SECURE_HSTS_SECONDS.
@@ -57,15 +60,23 @@ SECRET_KEY_INSECURE_PREFIX = "django-insecure-"
 PORT_MIN = 1
 PORT_MAX = 65535
 
+# The instance of the host (D-147): its identifier names every host-level path (``instance_layout``). Required outside
+# local; locally the placeholder "local" names server paths that do not exist on a development machine, so the lock
+# of D-145 is neither set nor possible there (as before D-147).
+INSTANCE_VARIABLE = "LEG_INSTANCE"
+LOCAL_INSTANCE = "local"
+# The local port of Gunicorn (the web unit binds 127.0.0.1:${LEG_WEB_PORT}); two instances on one host need two.
+WEB_PORT_VARIABLE = "LEG_WEB_PORT"
+LOCAL_WEB_PORT = 8000
+WEB_PORT_MIN = 1024
+
 # The address directory is an own SQLite file, not part of any backup (D-075). Outside local the
-# default is below the systemd state directory; a configured value must be an absolute path
+# default is below the systemd state directory of the instance; a configured value must be an absolute path
 # outside the repository.
 ADDRESS_DIRECTORY_FILE_VARIABLE = "ADDRESS_DIRECTORY_FILE"
-ADDRESS_DIRECTORY_DEFAULT_FILE = "/var/lib/leg-platform/address-directory.sqlite3"
 ADDRESS_DIRECTORY_LOCAL_FOLDER = ".leg-platform-dev"
 ADDRESS_DIRECTORY_FILE_NAME = "address-directory.sqlite3"
 LOG_DIRECTORY_VARIABLE = "LOG_DIRECTORY"
-LOG_DIRECTORY_DEFAULT = "/var/log/leg-platform"
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 
 # First-start variables of the initial system administrator (D-005, D-076). The password name
@@ -145,6 +156,9 @@ class EnvironmentConfig:
     db_port: str
     security_log_retention_days: int
     security_log_long_retention_days: int
+    # The instance identifier (D-147) and the local port of its Gunicorn.
+    instance: str = LOCAL_INSTANCE
+    web_port: int = LOCAL_WEB_PORT
     # The SQLite file of the address directory (D-075); a path, never a secret.
     address_directory_file: str = ""
     # The import in the web process starts by itself when due (D-090); False: only the worker or the button.
@@ -618,19 +632,19 @@ def parse_bootstrap_administrator(env: Mapping[str, str]) -> BootstrapAdministra
     )
 
 
-def parse_address_directory_file(env: Mapping[str, str], app_env: str) -> str:
+def parse_address_directory_file(env: Mapping[str, str], app_env: str, instance: str = LOCAL_INSTANCE) -> str:
     """Return the path of the SQLite file of the address directory (D-075).
 
     A configured value must be an absolute path to a file outside the repository, without NUL or
-    other control characters. Nothing is created here. The default is below
-    ``/var/lib/leg-platform`` outside local and ``~/.leg-platform-dev`` locally. Error messages
+    other control characters. Nothing is created here. The default is the state folder of the instance
+    (``/var/lib/leg-platform-<instance>``, D-147) outside local and ``~/.leg-platform-dev`` locally. Error messages
     do not repeat the path.
     """
     raw = env.get(ADDRESS_DIRECTORY_FILE_VARIABLE, "")
     value = raw.strip()
     if not value:
         if app_env != APP_ENV_LOCAL:
-            return ADDRESS_DIRECTORY_DEFAULT_FILE
+            return instance_layout.layout(instance).address_directory_file.as_posix()
         try:
             home = Path.home()
         except RuntimeError:
@@ -657,11 +671,11 @@ def parse_address_directory_file(env: Mapping[str, str], app_env: str) -> str:
     return value
 
 
-def parse_log_directory(env: Mapping[str, str], app_env: str) -> str:
+def parse_log_directory(env: Mapping[str, str], app_env: str, instance: str = LOCAL_INSTANCE) -> str:
     """Return the folder of the application log files, or "" for no file logging (D-092).
 
-    Empty value: ``~/.leg-platform-dev/logs`` locally and ``/var/log/leg-platform`` elsewhere (the
-    systemd units name ``LogsDirectory=leg-platform``). ``off`` turns file logging off (standard
+    Empty value: ``~/.leg-platform-dev/logs`` locally and ``/var/log/leg-platform-<instance>`` elsewhere (the
+    systemd units name ``LogsDirectory=leg-platform-%i``, D-147). ``off`` turns file logging off (standard
     error only, e.g. journald). A configured value must be an absolute path to a folder outside the
     repository, without control characters; nothing is created here. Error messages do not repeat it.
     """
@@ -670,7 +684,7 @@ def parse_log_directory(env: Mapping[str, str], app_env: str) -> str:
         return ""
     if not value:
         if app_env != APP_ENV_LOCAL:
-            return LOG_DIRECTORY_DEFAULT
+            return instance_layout.layout(instance).logs_directory.as_posix()
         try:
             return str(Path.home() / ADDRESS_DIRECTORY_LOCAL_FOLDER / "logs")
         except RuntimeError:
@@ -725,6 +739,53 @@ def parse_datahub_collection_allowed(env: Mapping[str, str], app_env: str) -> bo
     return allowed
 
 
+def parse_instance(env: Mapping[str, str], app_env: str) -> str:
+    """LEG_INSTANCE: the identifier of the instance on its host (D-147), required outside local.
+
+    Every host-level path of the application (lock files, maintenance page, dump status, address directory, logs)
+    derives from it (``instance_layout``). Fails closed: a missing or invalid value refuses the start. When systemd
+    names the state or log folder of the unit (``STATE_DIRECTORY``, ``LOGS_DIRECTORY``, set by ``StateDirectory=`` and
+    ``LogsDirectory=`` of the template unit ``...@<instance>``), the folder of this identifier must be among them: an
+    environment file of another instance refuses the start instead of reading that instance's lock.
+    """
+    value = _get(env, INSTANCE_VARIABLE)
+    if not value:
+        if app_env == APP_ENV_LOCAL:
+            return LOCAL_INSTANCE
+        raise ImproperlyConfigured(f"{INSTANCE_VARIABLE} must be set outside APP_ENV=local. "
+                                   f"{where_to_set(INSTANCE_VARIABLE, app_env)}")
+    try:
+        layout = instance_layout.layout(value)
+    except instance_layout.InstanceError:
+        # The value is not repeated (a malformed line could carry a secret into it).
+        raise ImproperlyConfigured(
+            f"{INSTANCE_VARIABLE} must be a lowercase letter followed by at most eleven lowercase letters or digits. "
+            f"{WITHHELD_VALUE_NOTE}"
+        ) from None
+    for variable, folder in (("STATE_DIRECTORY", layout.state_directory), ("LOGS_DIRECTORY", layout.logs_directory)):
+        given = env.get(variable, "")
+        if given and folder.as_posix() not in given.split(":"):
+            raise ImproperlyConfigured(
+                f"{INSTANCE_VARIABLE} does not match the folder that systemd gave this unit ({variable}): "
+                "the environment file belongs to another instance (docs/DEPLOYMENT.md, section 2.7)."
+            )
+    return value
+
+
+def parse_web_port(env: Mapping[str, str], app_env: str) -> int:
+    """LEG_WEB_PORT: the local port of Gunicorn (``127.0.0.1``), required outside local (D-147); the probe of the
+    automatic update asks it (``probe_login_page``). 1024 to 65535; locally 8000 unless set."""
+    value = _get(env, WEB_PORT_VARIABLE)
+    if not value:
+        if app_env == APP_ENV_LOCAL:
+            return LOCAL_WEB_PORT
+        raise ImproperlyConfigured(f"{WEB_PORT_VARIABLE} must be set outside APP_ENV=local. "
+                                   f"{where_to_set(WEB_PORT_VARIABLE, app_env)}")
+    if not _is_ascii_number(value) or not WEB_PORT_MIN <= int(value) <= PORT_MAX:
+        raise ImproperlyConfigured(f"{WEB_PORT_VARIABLE} must be a number from {WEB_PORT_MIN} to {PORT_MAX}.")
+    return int(value)
+
+
 def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
     """Validate the environment and return the configuration; raise ImproperlyConfigured."""
     refuse_moved_variables(env)
@@ -737,6 +798,7 @@ def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
     security_log_retention = parse_security_log_retention(env)
     allowed_hosts = parse_allowed_hosts(env, app_env)
     base_url = parse_instance_base_url(env, app_env, allowed_hosts)
+    instance = parse_instance(env, app_env)
     return EnvironmentConfig(
         app_env=app_env,
         debug=debug,
@@ -764,10 +826,12 @@ def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
         db_port=database["DB_PORT"],
         security_log_retention_days=security_log_retention[0],
         security_log_long_retention_days=security_log_retention[1],
-        address_directory_file=parse_address_directory_file(env, app_env),
+        instance=instance,
+        web_port=parse_web_port(env, app_env),
+        address_directory_file=parse_address_directory_file(env, app_env, instance),
         address_import_automatic=_parse_bool(env, "ADDRESS_IMPORT_AUTOMATIC", True),
         address_directory_cantons=parse_address_directory_cantons(env),
-        log_directory=parse_log_directory(env, app_env),
+        log_directory=parse_log_directory(env, app_env, instance),
         datahub_collection_allowed=parse_datahub_collection_allowed(env, app_env),
         email_smtp=email_smtp,
     )

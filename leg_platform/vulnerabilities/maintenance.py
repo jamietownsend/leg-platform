@@ -1,6 +1,7 @@
 """The page shown while the portal is locked (D-145; owner decision 2026-12-20, designer variant B). Standard library
-only: the root tool ``scripts/server/maintenance_page.py`` fills it at the installation, the WSGI and ASGI gates
-serve the filled file, nginx serves it as its 503 page.
+only: the root tool ``scripts/server/maintenance_page.py`` fills it at the installation (the file of the instance,
+``instance_layout.Layout.maintenance_page``, D-147), the WSGI and ASGI gates serve the filled file, nginx serves it as
+its 503 page.
 
 * The template ``scripts/server/maintenance.html`` holds the placeholders ``<INSTANCE_NAME>`` and
   ``<INSTANCE_WEBSITE_URL>`` (no instance value in the repository, D-013, D-014); the website block is dropped when the
@@ -17,7 +18,6 @@ import re
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "scripts" / "server" / "maintenance.html"
-INSTALLED = Path("/var/www/leg-platform/maintenance/leg-maintenance.html")
 STYLE_SHA256 = "sha256-93m0lv1PQPhpz3+7+TT0E9wZ3iwVWKTk9oM5R7LOC0Y="
 CSP = (
     f"default-src 'none'; style-src '{STYLE_SHA256}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

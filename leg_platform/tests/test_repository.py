@@ -21,6 +21,9 @@ from django.test import SimpleTestCase
 EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
 RESERVED_TOP_LEVEL_DOMAINS = ("test", "invalid")
+# The systemd units of an instance (D-147, ``leg-platform-web@stage.service``) look like addresses; only the units of
+# the project with a valid instance identifier are not addresses.
+SYSTEMD_UNIT = re.compile(r"leg-[a-z-]+@[a-z][a-z0-9]{0,11}\.(?:service|timer|path)")
 
 
 def is_reserved_domain(domain):
@@ -34,7 +37,8 @@ def unreserved_address_lines(text):
     """Return the line numbers (1-based) that contain an address outside the reserved domains."""
     lines = []
     for number, line in enumerate(text.splitlines(), 1):
-        if any(not is_reserved_domain(match.group(1)) for match in EMAIL_ADDRESS.finditer(line)):
+        if any(not is_reserved_domain(match.group(1)) and not SYSTEMD_UNIT.fullmatch(match.group(0))
+               for match in EMAIL_ADDRESS.finditer(line)):
             lines.append(number)
     return lines
 
@@ -115,6 +119,14 @@ class ReservedEmailDomainTests(SimpleTestCase):
             text = "first line\nsomeone" + "@" + domain + "\n"
             with self.subTest(domain=domain):
                 self.assertEqual(unreserved_address_lines(text), [2])
+
+    def test_only_the_systemd_units_of_the_project_are_not_addresses(self):
+        # D-147: leg-platform-web@stage.service is a unit name; anything else with such a domain is still reported.
+        self.assertEqual(unreserved_address_lines("systemctl stop leg-platform-web" + "@" + "stage.service"), [])
+        for text in ("someone" + "@" + "stage.service", "leg-x" + "@" + "Stage.service",
+                     "leg-x" + "@" + "stage.example.ch", "leg-x" + "@" + "stage.services"):
+            with self.subTest(text=text):
+                self.assertEqual(unreserved_address_lines(text), [1])
 
     def test_decode_falls_back_for_other_encodings(self):
         self.assertEqual(decode(b"caf\xe9 user@example.org"), "caf\xe9 user@example.org")

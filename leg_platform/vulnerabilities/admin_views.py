@@ -61,11 +61,11 @@ def _context(request, form):
         "findings": state.get("findings") or [],
         "last_success": _time(state.get("last_success")),
         "failing_since": _time(state.get("failing_since")),
-        "locked": lock.is_locked(),
+        "locked": lock.instance_is_locked(),
         "lock_unavailable": bool(state.get("lock_unavailable")),
         "lock_not_set_up": LOCK_NOT_SET_UP,
         "lock_when_exploited": row.lock_when_exploited,
-        "lock_available": lock.can_request(),
+        "lock_available": lock.instance_can_request(),
         "recipient": watch.recipient(),
         "logmenu_url": reverse("admin:logmenu") + "#logmenu-notify",
     }
@@ -110,13 +110,13 @@ def lock_view(request):
         **log_views.admin.site.each_context(request),
         "title": _("Lock the portal"),
         "recipient": watch.recipient(),
-        "lock_available": lock.can_request(),
+        "lock_available": lock.instance_can_request(),
         "lock_not_set_up": LOCK_NOT_SET_UP,
         "back_url": reverse("admin:security_updates"),
     }
     if request.method == "GET":
         return TemplateResponse(request, "admin/security_updates/lock_confirm.html", context)
-    if lock.is_locked():
+    if lock.instance_is_locked():
         return TemplateResponse(request, "admin/security_updates/locked.html", {**context, "mailed": None})
     try:
         mailed = watch.request_lock(cause={"kind": "manual"}, actor=request.user)

@@ -80,6 +80,8 @@ CORE_PATHS = (
     # email links: a change reaches the mail, login and session tests as well, so the full suite
     # runs (D-072, L-5).
     "leg_platform/environment.py",
+    # The host-level names of an instance (D-147): imported by environment.py and the root tools.
+    "leg_platform/instance_layout.py",
     "leg_platform/test_settings.py",
     "leg_platform/urls.py",
     "leg_platform/middleware.py",
@@ -380,7 +382,7 @@ AREAS: dict[str, Area] = {
         ),
         tests=_labels(
             T, "test_vulnerability_scoring", "test_vulnerability_watch", "test_server_scripts", "test_maintenance_page",
-            "test_security_update",
+            "test_security_update", "test_instance_layout",
         ),
     ),
     "admin": Area(
