@@ -22,7 +22,7 @@ copies, changes owners, renames and starts or stops units.
 4. Check with the new venv as the service user: ``check --deploy --fail-level WARNING`` and the start lock
    ``migrate --check --database=default``.
 5. Switch: record "in progress"; stop web, mail, importer and tasks; ``venv`` -> ``venv.prev``, ``venv.new`` -> ``venv``;
-   start them; the login page must answer on the local Gunicorn (``probe_login_page``). On any failure: stop, put the
+   start them; the login page must answer on the Unix socket of the instance's Gunicorn (``probe_login_page``). On any failure: stop, put the
    old venv back, start, probe again. A run that was killed in between is completed at the start of the next one.
 6. While the portal is locked (12.6; checked again before every start) nothing is started; ``leg-unlock`` does that,
    and the new venv is kept (never a rollback to the vulnerable one).
@@ -234,7 +234,7 @@ def folder_size(path):
     return total
 
 
-def sandboxed(layout, arguments, writable=None, environment_file=True):
+def sandboxed(layout, arguments, writable=None, environment_file=True, socket_group=False):
     """A command as the service user of the instance in a transient unit (like ``leg-manage <instance> web``): never
     as root, never as the service user of another instance."""
     command = [
@@ -253,12 +253,15 @@ def sandboxed(layout, arguments, writable=None, environment_file=True):
                     f"--property=StateDirectory={layout.state_name}", "--property=StateDirectoryMode=0700"]
     if writable:
         command.append(f"--property=ReadWritePaths={writable}")
+    if socket_group:
+        # Only the probe may connect to the Unix socket of this instance's Gunicorn (D-147): its group, nothing more.
+        command.append(f"--property=SupplementaryGroups={layout.socket_group}")
     return command + list(arguments)
 
 
-def as_service_user(layout, python, arguments):
+def as_service_user(layout, python, arguments, socket_group=False):
     """A manage.py call with ``python`` as the service user of the instance."""
-    return sandboxed(layout, [str(python), "manage.py", *arguments])
+    return sandboxed(layout, [str(python), "manage.py", *arguments], socket_group=socket_group)
 
 
 def pip_as_service_user(layout, python, venv, arguments):
@@ -338,7 +341,7 @@ class Updater:
         python = self.venv / "bin" / "python"
         deadline = PROBE_SECONDS
         while deadline > 0:
-            if self.run(as_service_user(self.layout, python, ["probe_login_page"])) == 0:
+            if self.run(as_service_user(self.layout, python, ["probe_login_page"], socket_group=True)) == 0:
                 return True
             self.sleep(10)
             deadline -= 10

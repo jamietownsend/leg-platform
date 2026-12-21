@@ -151,7 +151,6 @@ def child_environment(**overrides):
             "DB_USER": "leg_platform",
             "DB_PASSWORD": TEST_DB_PASSWORD,
             "LEG_INSTANCE": "production",
-            "LEG_WEB_PORT": "8000",
         }
     )
     env.update(overrides)

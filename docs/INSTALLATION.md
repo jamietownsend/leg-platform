@@ -129,7 +129,7 @@ Each instance sets its values in the environment (`.env.example`, D-013, D-037).
 * Sender of emails and address for the messages of the contact form: the chapter "Email" of the administration (`GraphConfiguration`, D-116); the server does not read them. Without a sender no email is sent.
 * `INSTANCE_PRIVACY_URL`: absolute `https://` URL of the privacy notice. Required outside `APP_ENV=local`; the administration value wins.
 * `INSTANCE_WEBSITE_URL`: absolute `https://` URL of the website (optional fallback).
-* `LEG_INSTANCE` and `LEG_WEB_PORT` (D-147, required outside `APP_ENV=local`): the identifier of the instance on its host (a lowercase letter, then at most eleven lowercase letters or digits) and the local port of its Gunicorn (1024 to 65535). The host-level paths (lock files, maintenance page, dump status, default address directory and log folder) derive from the identifier; it must match the systemd template units of the instance (`docs/DEPLOYMENT.md`, section 2.7).
+* `LEG_INSTANCE` (D-147, required outside `APP_ENV=local`): the identifier of the instance on its host (a lowercase letter, then at most eleven lowercase letters or digits, not a reserved name). The host-level paths (lock files, maintenance page, dump status, default address directory and log folder, the Gunicorn socket) derive from it; it must match the systemd template units of the instance (`docs/DEPLOYMENT.md`, section 2.7). Gunicorn has no TCP port: it listens on the Unix socket of its socket unit.
 
 Email delivery (D-038):
 

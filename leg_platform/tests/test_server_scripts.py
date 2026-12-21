@@ -218,7 +218,7 @@ class OneInstanceOnlyTests(Paths):
         runner = Runner()
         self.assertEqual(self.lock_execute(runner), 0)
         self.assertTrue(self.state.exists())
-        self.assertEqual(runner.calls[0][2:], [f"{name}@stage.service" for name in (
+        self.assertEqual(runner.calls[0][2:], ["leg-platform-web@stage.socket"] + [f"{name}@stage.service" for name in (
             "leg-platform-web", "leg-platform-mail", "leg-platform-imports", "leg-platform-tasks")])
         self.assert_other_untouched(runner)
 
@@ -283,7 +283,7 @@ class InstanceArgumentTests(TestCase):
     def test_a_registered_instance_of_this_checkout_is_accepted(self):
         layout = self.resolve(["stage"])
         self.assertEqual(layout.identifier, "stage")
-        self.assertEqual(layout.stopped_units[0], "leg-platform-web@stage.service")
+        self.assertEqual(layout.stopped_units[0], "leg-platform-web@stage.socket")
 
     def test_wrong_identifiers_are_refused(self):
         for value in ("", "../etc", "stage/../production", "Stage", "stage-1", "stage_1", "1stage", "stage\n",

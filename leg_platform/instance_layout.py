@@ -148,6 +148,18 @@ class Layout:
     # Web ----------------------------------------------------------------------------------------------------------
 
     @property
+    def web_socket(self):
+        """The Unix socket of Gunicorn (D-147, owner decision 2026-12-21: no TCP port). Created by the root socket unit
+        ``leg-platform-web@<id>.socket`` as ``root:<socket_group>`` 0660: only nginx (a member of that group) and the
+        probe of the automatic update (its own unit gets the group) can connect; another instance cannot."""
+        return self._path("run", f"leg-platform-web-{self.identifier}.sock")
+
+    @property
+    def socket_group(self):
+        """The group that may connect to ``web_socket``: nginx's user and nothing else of the host."""
+        return f"leg-web-{self.identifier}"
+
+    @property
     def web_root(self):
         return self._path("var", "www", f"leg-platform-{self.identifier}")
 
@@ -186,14 +198,16 @@ class Layout:
 
     @property
     def stopped_units(self):
-        """What the lock and the update stop. MariaDB, nginx, the backups and the other instance keep running."""
-        return tuple(self.unit(name) for name in (
+        """What the lock and the update stop. MariaDB, nginx, the backups and the other instance keep running. The socket
+        unit first: a request on a listening socket would start the web service again (socket activation)."""
+        return (self.unit("leg-platform-web", "socket"),) + tuple(self.unit(name) for name in (
             "leg-platform-web", "leg-platform-mail", "leg-platform-imports", "leg-platform-tasks"))
 
     @property
     def started_units(self):
         """What the unlock and the update start (the scheduled tasks run at the next tick of their timer)."""
-        return tuple(self.unit(name) for name in ("leg-platform-web", "leg-platform-mail", "leg-platform-imports"))
+        return (self.unit("leg-platform-web", "socket"),) + tuple(
+            self.unit(name) for name in ("leg-platform-web", "leg-platform-mail", "leg-platform-imports"))
 
 
 def layout(identifier, root=SERVER_ROOT):

@@ -45,8 +45,6 @@ INSTANCE_BRANDING = load_branding(os.environ)
 # The host-level paths of this instance (D-147): lock files and maintenance page (D-145), dump status (D-119). Derived
 # from LEG_INSTANCE of the root-owned environment file, never from data the application writes.
 INSTANCE_LAYOUT = instance_layout.layout(ENVIRONMENT.instance)
-# The local port of Gunicorn (LEG_WEB_PORT): the probe of the automatic patch update asks it (D-145).
-LEG_WEB_PORT = ENVIRONMENT.web_port
 
 # Application definition
 

@@ -194,7 +194,6 @@ jobs:
           INSTANCE_BASE_URL: https://portal.example.org
           INSTANCE_PRIVACY_URL: https://www.example.org/privacy
           LEG_INSTANCE: production
-          LEG_WEB_PORT: "8000"
         run: python manage.py check --deploy --database default --fail-level WARNING
 
       - name: Deployment checks with stage settings (identical to production, D-070)
@@ -205,7 +204,6 @@ jobs:
           INSTANCE_BASE_URL: https://portal.example.org
           INSTANCE_PRIVACY_URL: https://www.example.org/privacy
           LEG_INSTANCE: stage
-          LEG_WEB_PORT: "8000"
         run: python manage.py check --deploy --database default --fail-level WARNING
 
       - name: Check for missing migrations

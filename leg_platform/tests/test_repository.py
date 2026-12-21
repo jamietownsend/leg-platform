@@ -23,7 +23,7 @@ RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
 RESERVED_TOP_LEVEL_DOMAINS = ("test", "invalid")
 # The systemd units of an instance (D-147, ``leg-platform-web@stage.service``) look like addresses; only the units of
 # the project with a valid instance identifier are not addresses.
-SYSTEMD_UNIT = re.compile(r"leg-[a-z-]+@[a-z][a-z0-9]{0,11}\.(?:service|timer|path)")
+SYSTEMD_UNIT = re.compile(r"leg-[a-z-]+@[a-z][a-z0-9]{0,11}\.(?:service|socket|timer|path)")
 
 
 def is_reserved_domain(domain):

@@ -40,7 +40,6 @@ def make_env(app_env="production", **overrides):
         "DB_USER": "leg_platform",
         "DB_PASSWORD": TEST_DB_PASSWORD,
         "LEG_INSTANCE": "production",
-        "LEG_WEB_PORT": "8000",
     }
     env.update(overrides)
     return {name: value for name, value in env.items() if value is not None}
@@ -760,25 +759,25 @@ class SecuritySettingsTests(SimpleTestCase):
 
 
 class InstanceTests(SimpleTestCase):
-    """LEG_INSTANCE and LEG_WEB_PORT (D-147): required outside local, strict, bound to the folders systemd gave."""
+    """LEG_INSTANCE (D-147): required outside local, strict, bound to the folders systemd gave."""
 
     def test_required_outside_local(self):
         for app_env in ("stage", "production"):
-            for name in ("LEG_INSTANCE", "LEG_WEB_PORT"):
-                with self.subTest(app_env=app_env, name=name), self.assertRaisesMessage(ImproperlyConfigured, name):
-                    load_environment(make_env(app_env, **{name: None}))
+            with self.subTest(app_env=app_env), self.assertRaisesMessage(ImproperlyConfigured, "LEG_INSTANCE"):
+                load_environment(make_env(app_env, LEG_INSTANCE=None))
 
-    def test_local_defaults(self):
-        config = load_environment(make_env("local", LEG_INSTANCE=None, LEG_WEB_PORT=None))
-        self.assertEqual(config.instance, "local")
-        self.assertEqual(config.web_port, 8000)
+    def test_local_default(self):
+        self.assertEqual(load_environment(make_env("local", LEG_INSTANCE=None)).instance, "local")
 
-    def test_the_values_and_the_derived_defaults(self):
-        config = load_environment(make_env("stage", LEG_INSTANCE="stage", LEG_WEB_PORT="8001"))
+    def test_the_value_and_the_derived_defaults(self):
+        config = load_environment(make_env("stage", LEG_INSTANCE="stage"))
         self.assertEqual(config.instance, "stage")
-        self.assertEqual(config.web_port, 8001)
         self.assertEqual(config.address_directory_file, "/var/lib/leg-platform-stage/address-directory.sqlite3")
         self.assertEqual(config.log_directory, "/var/log/leg-platform-stage")
+
+    def test_a_web_port_is_no_longer_a_setting(self):
+        # D-147 (owner decision 2026-12-21): a Unix socket per instance; LEG_WEB_PORT is not read.
+        self.assertFalse(hasattr(load_environment(make_env()), "web_port"))
 
     def test_an_invalid_identifier_is_refused_and_not_repeated(self):
         for value in ("../etc", "Stage", "stage-1", "a" * 13, "stage\x00", "secret_value_42", "lock", "default"):
@@ -787,11 +786,6 @@ class InstanceTests(SimpleTestCase):
                     load_environment(make_env(LEG_INSTANCE=value))
                 self.assertIn("LEG_INSTANCE", str(raised.exception))
                 self.assertNotIn(value, str(raised.exception))
-
-    def test_an_invalid_port_is_refused(self):
-        for value in ("80", "0", "65536", "8000x", "²", "-1"):
-            with self.subTest(value=value), self.assertRaisesMessage(ImproperlyConfigured, "LEG_WEB_PORT"):
-                load_environment(make_env(LEG_WEB_PORT=value))
 
     def test_the_folders_of_the_unit_must_belong_to_the_instance(self):
         # The environment file of another instance in a unit of this one: refused (fail closed).
@@ -806,4 +800,3 @@ class InstanceTests(SimpleTestCase):
         config = load_environment(make_env(
             LEG_INSTANCE="production", STATE_DIRECTORY="/var/lib/other:/var/lib/leg-platform-production"))
         self.assertEqual(config.instance, "production")
-

@@ -20,9 +20,9 @@ PATH_PROPERTIES = (
     "base", "app", "venv", "instance_static", "environment_file", "state_directory", "logs_directory",
     "address_directory_file", "request_flag", "lock_directory", "lock_state", "accepted_file", "run_lock", "web_root",
     "static_root", "maintenance_page", "backup_directory", "backup_status_file", "update_state_directory",
-    "attempts_file",
+    "attempts_file", "web_socket",
 )
-NAME_PROPERTIES = ("service_user", "backup_user", "database", "state_name")
+NAME_PROPERTIES = ("service_user", "backup_user", "database", "state_name", "socket_group")
 
 
 class IdentifierTests(TestCase):
@@ -78,9 +78,12 @@ class SchemeTests(TestCase):
                 actual = getattr(layout, name)
                 self.assertEqual(actual if isinstance(actual, str) else actual.as_posix(), value)
         self.assertEqual(layout.stopped_units, (
-            "leg-platform-web@stage.service", "leg-platform-mail@stage.service", "leg-platform-imports@stage.service",
-            "leg-platform-tasks@stage.service"))
-        self.assertEqual(layout.started_units, layout.stopped_units[:3])
+            "leg-platform-web@stage.socket", "leg-platform-web@stage.service", "leg-platform-mail@stage.service",
+            "leg-platform-imports@stage.service", "leg-platform-tasks@stage.service"))
+        self.assertEqual(layout.started_units, layout.stopped_units[:4])
+        # D-147 (owner decision 2026-12-21): a Unix socket per instance, its own group, no TCP port.
+        self.assertEqual(layout.web_socket.as_posix(), "/run/leg-platform-web-stage.sock")
+        self.assertEqual(layout.socket_group, "leg-web-stage")
         self.assertEqual(layout.unit("leg-lock", "path"), "leg-lock@stage.path")
 
     def test_every_path_is_absolute_without_traversal_and_carries_the_identifier(self):
@@ -88,7 +91,7 @@ class SchemeTests(TestCase):
         for name in PATH_PROPERTIES:
             with self.subTest(name=name):
                 path = getattr(layout, name).as_posix()
-                self.assertTrue(path.startswith(("/opt/", "/etc/", "/var/")), path)
+                self.assertTrue(path.startswith(("/opt/", "/etc/", "/var/", "/run/")), path)
                 self.assertNotIn("..", PurePosixPath(path).parts)
                 self.assertIn("stage", path)
                 self.assertFalse(any(ord(character) < 32 for character in path))

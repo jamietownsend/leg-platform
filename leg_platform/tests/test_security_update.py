@@ -520,7 +520,7 @@ class ProbeTests(TestCase):
             connection = mock.Mock()
             connection.getresponse.return_value = SimpleNamespace(status=status)
             with self.subTest(status=status), mock.patch.object(
-                probe_login_page.http.client, "HTTPConnection", return_value=connection
+                probe_login_page, "UnixHTTPConnection", return_value=connection
             ):
                 if ok:
                     call_command("probe_login_page")
@@ -531,19 +531,31 @@ class ProbeTests(TestCase):
                 self.assertEqual(headers["X-Forwarded-Proto"], "https")
                 self.assertEqual(connection.request.call_args.args[0], "GET")
 
-    def test_the_port_is_the_one_of_this_instance(self):
-        # D-147: LEG_WEB_PORT of the root-owned environment file, never a fixed 8000.
+    def test_the_socket_is_the_one_of_this_instance(self):
+        # D-147 (owner decision 2026-12-21): a Unix socket per instance, never a TCP port.
         from django.test import override_settings
 
+        from leg_platform import instance_layout
         from leg_platform.accounts.management.commands import probe_login_page
 
+        layout = instance_layout.layout("stage")
         connection = mock.Mock()
         connection.getresponse.return_value = SimpleNamespace(status=200)
-        with override_settings(LEG_WEB_PORT=8123), mock.patch.object(
-            probe_login_page.http.client, "HTTPConnection", return_value=connection
+        with override_settings(INSTANCE_LAYOUT=layout), mock.patch.object(
+            probe_login_page, "UnixHTTPConnection", return_value=connection
         ) as opened:
             call_command("probe_login_page")
-        self.assertEqual(opened.call_args.args[:2], ("127.0.0.1", 8123))
+        self.assertEqual(opened.call_args.args[0], layout.web_socket)
+        self.assertEqual(layout.web_socket.as_posix(), "/run/leg-platform-web-stage.sock")
+
+    def test_a_missing_socket_fails(self):
+        from leg_platform.accounts.management.commands import probe_login_page
+
+        connection = probe_login_page.UnixHTTPConnection("/nonexistent/leg-platform-web-x.sock")
+        if not hasattr(probe_login_page.socket, "AF_UNIX"):
+            self.skipTest("no AF_UNIX on this platform")
+        with self.assertRaises(OSError):
+            connection.connect()
 
 
 class OneInstanceUpdateTests(UpdaterBase):
@@ -559,6 +571,11 @@ class OneInstanceUpdateTests(UpdaterBase):
         self.assertTrue(any("leg-platform-web@stage.service" in line for line in joined))
         sandboxed = [call for call in runner.calls if call[0] == security_update.SYSTEMD_RUN]
         self.assertTrue(sandboxed)
+        probes = [call for call in sandboxed if "probe_login_page" in call]
+        self.assertTrue(probes)
+        for call in sandboxed:
+            # Only the probe gets the group of the socket of this instance (D-147).
+            self.assertEqual("--property=SupplementaryGroups=leg-web-stage" in call, call in probes, call)
         for call in sandboxed:
             self.assertIn("--uid=leg-platform-stage", call)
             # Security review of #59, M-1: no sandbox may bind an IP port (the Gunicorn port of another instance).

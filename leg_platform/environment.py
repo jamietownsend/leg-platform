@@ -65,10 +65,6 @@ PORT_MAX = 65535
 # of D-145 is neither set nor possible there (as before D-147).
 INSTANCE_VARIABLE = "LEG_INSTANCE"
 LOCAL_INSTANCE = "local"
-# The local port of Gunicorn (the web unit binds 127.0.0.1:${LEG_WEB_PORT}); two instances on one host need two.
-WEB_PORT_VARIABLE = "LEG_WEB_PORT"
-LOCAL_WEB_PORT = 8000
-WEB_PORT_MIN = 1024
 
 # The address directory is an own SQLite file, not part of any backup (D-075). Outside local the
 # default is below the systemd state directory of the instance; a configured value must be an absolute path
@@ -156,9 +152,8 @@ class EnvironmentConfig:
     db_port: str
     security_log_retention_days: int
     security_log_long_retention_days: int
-    # The instance identifier (D-147) and the local port of its Gunicorn.
+    # The instance identifier (D-147).
     instance: str = LOCAL_INSTANCE
-    web_port: int = LOCAL_WEB_PORT
     # The SQLite file of the address directory (D-075); a path, never a secret.
     address_directory_file: str = ""
     # The import in the web process starts by itself when due (D-090); False: only the worker or the button.
@@ -772,20 +767,6 @@ def parse_instance(env: Mapping[str, str], app_env: str) -> str:
     return value
 
 
-def parse_web_port(env: Mapping[str, str], app_env: str) -> int:
-    """LEG_WEB_PORT: the local port of Gunicorn (``127.0.0.1``), required outside local (D-147); the probe of the
-    automatic update asks it (``probe_login_page``). 1024 to 65535; locally 8000 unless set."""
-    value = _get(env, WEB_PORT_VARIABLE)
-    if not value:
-        if app_env == APP_ENV_LOCAL:
-            return LOCAL_WEB_PORT
-        raise ImproperlyConfigured(f"{WEB_PORT_VARIABLE} must be set outside APP_ENV=local. "
-                                   f"{where_to_set(WEB_PORT_VARIABLE, app_env)}")
-    if not _is_ascii_number(value) or not WEB_PORT_MIN <= int(value) <= PORT_MAX:
-        raise ImproperlyConfigured(f"{WEB_PORT_VARIABLE} must be a number from {WEB_PORT_MIN} to {PORT_MAX}.")
-    return int(value)
-
-
 def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
     """Validate the environment and return the configuration; raise ImproperlyConfigured."""
     refuse_moved_variables(env)
@@ -827,7 +808,6 @@ def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
         security_log_retention_days=security_log_retention[0],
         security_log_long_retention_days=security_log_retention[1],
         instance=instance,
-        web_port=parse_web_port(env, app_env),
         address_directory_file=parse_address_directory_file(env, app_env, instance),
         address_import_automatic=_parse_bool(env, "ADDRESS_IMPORT_AUTOMATIC", True),
         address_directory_cantons=parse_address_directory_cantons(env),
