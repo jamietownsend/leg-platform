@@ -64,7 +64,7 @@ def write_accepted(path, ids, gid=None):
         os.unlink(temporary)
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o640)
     if gid is not None:
-        os.fchown(descriptor, 0, gid)
+        os.fchown(descriptor, -1, gid)  # the owner stays root (the creator); only the group changes
     if hasattr(os, "fchmod"):
         os.fchmod(descriptor, 0o640)  # whatever the umask of sudo is (security review)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:

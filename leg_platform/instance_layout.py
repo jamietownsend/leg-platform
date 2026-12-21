@@ -236,12 +236,17 @@ def read_registry(path=REGISTRY, expected_uid=0, check_folders=True):
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         raise InstanceError("The instance registry cannot be opened (missing, or a link).") from None
-    with os.fdopen(descriptor, "rb") as handle:
-        info = os.fstat(handle.fileno())
+    try:
+        # Checked on the descriptor before anything is read (a folder opens on POSIX but cannot be read).
+        info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             raise InstanceError("The instance registry is not a regular file.")
         _check_trusted(info, "file", expected_uid)
-        data = handle.read(REGISTRY_MAX_BYTES + 1)
+        data = os.read(descriptor, REGISTRY_MAX_BYTES + 1)
+    except OSError:
+        raise InstanceError("The instance registry cannot be read.") from None
+    finally:
+        os.close(descriptor)
     if len(data) > REGISTRY_MAX_BYTES:
         raise InstanceError("The instance registry is too large.")
     try:
