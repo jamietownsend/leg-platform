@@ -315,6 +315,46 @@ class BuiltVenvTests(UpdaterBase):
         os.symlink("python3", built / "bin" / "python")
         security_update.inspect_built(built, self.venv)
 
+    @skipUnless(hasattr(os, "symlink") and os.name == "posix", "symbolic links need POSIX")
+    def test_a_chain_through_a_dot_link_with_dot_dot_is_refused(self):
+        """Security re-check L-D: the text looks inside, the kernel resolves ".." after each link."""
+        built = self.built()
+        lib = built / "lib"
+        os.symlink(".", lib / "c")
+        os.symlink("c/c/c/c/c/../../../../../../outside.pth", lib / "x")
+        with self.assertRaises(security_update.UpdateFailed):
+            security_update.inspect_built(built, self.venv)
+
+    @skipUnless(hasattr(os, "symlink") and os.name == "posix", "symbolic links need POSIX")
+    def test_a_new_link_with_dot_dot_is_refused_also_inside(self):
+        built = self.built()
+        os.symlink("../bin", built / "lib" / "up")
+        with self.assertRaises(security_update.UpdateFailed):
+            security_update.inspect_built(built, self.venv)
+
+    @skipUnless(hasattr(os, "symlink") and os.name == "posix", "symbolic links need POSIX")
+    def test_a_dot_link_alone_stays_inside(self):
+        built = self.built()
+        os.symlink(".", built / "lib" / "c")
+        security_update.inspect_built(built, self.venv)
+
+    def test_acl_errors_other_than_no_acl_stop_the_update(self):
+        built = self.built()
+        import errno
+
+        def refused(path, attribute, follow_symlinks=False):
+            raise OSError(errno.EACCES, "denied")
+
+        def none(path, attribute, follow_symlinks=False):
+            raise OSError(getattr(errno, "ENODATA", errno.ENOENT), "no data")
+
+        with mock.patch.object(security_update.os, "removexattr", side_effect=refused, create=True):
+            with self.assertRaises(security_update.UpdateFailed):
+                security_update.tighten(built)
+        if getattr(errno, "ENODATA", None) is not None:
+            with mock.patch.object(security_update.os, "removexattr", side_effect=none, create=True):
+                security_update.tighten(built)
+
     @skipUnless(hasattr(os, "link") and os.name == "posix", "hard links need POSIX")
     def test_a_hard_link_is_refused(self):
         built = self.built()
@@ -371,6 +411,16 @@ class RecoveryTests(UpdaterBase):
         targets = {"django": ["6.1.4", "6.1.5", ["GHSA-aaaa-bbbb-cccc"]]}
         self.attempts.write_text(json.dumps({security_update.IN_PROGRESS: {"targets": targets, "phase": "switched"}}),
                                  encoding="utf-8")
+        shutil.copytree(self.venv, self.folder / "venv.prev")
+        self.write_metadata(self.venv, "django", "6.1.5")
+        runner = Runner(self)
+        self.assertEqual(self.updater(runner).main(), 0)
+        self.assertEqual(self.installed()["django"], "6.1.5")
+        self.assertTrue(any("security_update_report succeeded" in line for line in runner.joined()))
+
+    def test_killed_before_the_phase_was_saved_counts_as_switched(self):
+        """Security re-check: venv.prev there and venv.new gone means the switch happened."""
+        self.interrupted()
         shutil.copytree(self.venv, self.folder / "venv.prev")
         self.write_metadata(self.venv, "django", "6.1.5")
         runner = Runner(self)

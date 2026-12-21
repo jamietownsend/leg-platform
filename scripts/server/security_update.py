@@ -30,6 +30,7 @@ Exit codes: 0 nothing to do or succeeded, 1 failed (old venv kept or restored), 
 the lock.
 """
 
+import errno
 import json
 import os
 import shutil
@@ -133,6 +134,9 @@ def save_attempts(attempts, path=STATE_FILE):
 
 
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+IGNORED_XATTR_ERRORS = frozenset(
+    code for code in (getattr(errno, name, None) for name in ("ENODATA", "ENOTSUP", "EOPNOTSUPP")) if code is not None
+)
 
 
 def fix_shebangs(venv_bin, built_prefix, final_prefix):
@@ -171,6 +175,9 @@ def inspect_built(built, original):
     allowed), no hard link, no special file. Raises ``UpdateFailed("copy")``."""
     built = Path(built)
     allowed = links_of(original)
+    # Where the links of the old venv really end (for example /usr/bin/python3.12): a new link may end there too.
+    known_ends = {os.path.realpath(os.path.join(original, relative)) for relative in allowed}
+    base_real = os.path.realpath(built)
     for root, folders, files in os.walk(built):
         for name in folders + files:
             path = os.path.join(root, name)
@@ -180,11 +187,13 @@ def inspect_built(built, original):
                 target = os.readlink(path)
                 if allowed.get(relative) == target:
                     continue
-                # The link text itself (not followed further): relative, and staying inside the venv.
-                resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
-                base = os.path.normpath(str(built))
-                inside = os.path.commonpath([resolved, base]) == base
-                if os.path.isabs(target) or not inside:
+                # A new link: relative, without a ".." component (the kernel resolves ".." after each link of a
+                # chain, path_resolution(7); security re-check L-D), and where it really ends (resolved by root, the
+                # unit of the service user has ended) inside the venv or at an end of a link of the old venv.
+                if os.path.isabs(target) or ".." in target.replace("\\", "/").split("/"):
+                    raise UpdateFailed("copy")
+                end = os.path.realpath(path)
+                if os.path.commonpath([end, base_real]) != base_real and end not in known_ends:
                     raise UpdateFailed("copy")
             elif stat.S_ISREG(info.st_mode):
                 if info.st_nlink > 1:
@@ -209,8 +218,10 @@ def tighten(built):
             for attribute in acls if hasattr(os, "removexattr") else ():
                 try:
                     os.removexattr(path, attribute, follow_symlinks=False)
-                except OSError:
-                    pass
+                except OSError as error:
+                    # No ACL there, or no ACL support: fine. Anything else stops the update (security re-check).
+                    if error.errno not in IGNORED_XATTR_ERRORS:
+                        raise UpdateFailed("copy") from error
 
 
 def folder_size(path):
@@ -406,7 +417,10 @@ class Updater:
                 result = "rollback-failed"
             else:
                 result = "rolled-back" if self.start_and_probe() else "rollback-failed"
-        elif record.get("phase") == "switched":
+        elif record.get("phase") == "switched" or (
+            # Killed between the switch and saving its phase: the new venv is live (security re-check).
+            os.path.lexists(self.previous) and not os.path.lexists(self.new)
+        ):
             # The fix is installed: probe it; only a failing probe rolls back (security re-check L-C).
             if self.locked():
                 result = "installed-locked"
