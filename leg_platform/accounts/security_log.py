@@ -85,6 +85,11 @@ MESSAGES = {
     Event.RENDER_AS_REQUEST_REFUSED: "A request was refused in the support view of an account",
     Event.DATAHUB_CONFIGURATION_CHANGED: "The Swisseldex Datahub configuration was changed",
     Event.DATAHUB_CONNECTION_TESTED: "The Swisseldex Datahub connection was tested",
+    Event.SECURITY_LOCK_REQUESTED: "The lock of the portal was requested",
+    Event.SECURITY_LOCK_EXECUTED: "The portal was locked",
+    Event.SECURITY_LOCK_RELEASED: "The portal was unlocked",
+    Event.SECURITY_WATCH_CHANGED: "The setting of the security updates was changed",
+    Event.VULNERABILITY_CHECK_FAILED: "The check for published vulnerabilities failed",
 }
 
 

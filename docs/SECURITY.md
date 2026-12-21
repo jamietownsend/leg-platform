@@ -378,7 +378,7 @@ Sources: Django 6.0 docs (`SECURE_REFERRER_POLICY`, CSRF "Limitations", CSP refe
 * Database access with the minimum required privileges. No publicly accessible database administration. Encrypted transport in stage and production.
 * Keep migrations traceable and reviewable. Test backups and restore before going into production.
 * Backups run as a dedicated system user with a read-only database account (`unix_socket`, no password), never as root or with the application account; the web service user cannot read the backup folder (D-119, `docs/DEPLOYMENT.md` 12.2). A trigger, event, routine or view needs a new grant decision of the owner first.
-* Check security updates and dependencies regularly. Only versions that still receive vendor security updates are declared as minimum versions (D-015). Check the production configuration with the Django checks (`check --deploy`).
+* Check security updates and dependencies regularly (automated: the hourly check against OSV.dev, the lock and the unlock of D-145, `docs/DEPLOYMENT.md` 12.6). Only versions that still receive vendor security updates are declared as minimum versions (D-015). Check the production configuration with the Django checks (`check --deploy`).
 
 ## 10. Security Logging
 
@@ -402,6 +402,7 @@ Sources: Django 6.0 docs (`SECURE_REFERRER_POLICY`, CSRF "Limitations", CSP refe
    * the change of the log notification setting (`log_notification_changed`, D-120; no address in the event) and the acknowledgement of open housekeeping errors (`housekeeping_errors_acknowledged`, D-119).
    * every removal of the stored transformer stations of a municipality by the operator command (`transformer_stations_removed`, D-118): the municipality and the number of rows in the log line.
    * every change of the municipalities of the service area (`service_area_changed`, D-118): the actor only in the entry; the names of the municipalities after the change (public names of the official directory) in the log line, nothing else.
+  * the response to published vulnerabilities (D-145): `security_lock_requested` (the actor of the kill switch, or none for the automatic lock with package, version, advisory and score in the log line), `security_lock_executed` and `security_lock_released` (written by the root tools through `leg-manage`; a fixed detail word for an accepted false alarm or an unlock without the check), `security_watch_changed` (the option of the automatic lock, on or off), all long retention; `vulnerability_check_failed` once per failure streak with a fixed sentence. Never a token, an address or upstream text beyond identifiers.
   * every opening of a log page and every log download (D-099); the log menu (D-120) writes the same events (`log_viewed`, `log_downloaded`) with the source name as detail.
 * Logs never contain passwords, tokens, secrets or complete security links, and only as much personal data as necessary (basis: OWASP Logging Cheat Sheet).
   * The logging filter (`log_filters.TokenRedactionFilter`) removes tokens of links, email addresses, IBANs and the values that MariaDB names in duplicate-entry and invalid-value errors from every message and exception text before it is written.

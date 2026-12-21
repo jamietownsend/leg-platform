@@ -258,6 +258,12 @@ class SecurityEvent(models.Model):
         # The Swisseldex Datahub access (D-139): field names or a fixed result code in the log line, never a value.
         DATAHUB_CONFIGURATION_CHANGED = "datahub_configuration_changed", _("Swisseldex Datahub configuration changed")
         DATAHUB_CONNECTION_TESTED = "datahub_connection_tested", _("Swisseldex Datahub connection tested")
+        # The response to published vulnerabilities (D-145): package names, versions, advisory IDs in the log line only.
+        SECURITY_LOCK_REQUESTED = "security_lock_requested", _("Lock of the portal requested")
+        SECURITY_LOCK_EXECUTED = "security_lock_executed", _("Portal locked")
+        SECURITY_LOCK_RELEASED = "security_lock_released", _("Portal unlocked")
+        SECURITY_WATCH_CHANGED = "security_watch_changed", _("Setting of the security updates changed")
+        VULNERABILITY_CHECK_FAILED = "vulnerability_check_failed", _("Check for vulnerabilities failed")
 
     # Kept for the long period: misuse is noticed late (D-018, D-006, D-056, D-084, D-087, D-092).
     LONG_RETENTION = frozenset(
@@ -288,6 +294,10 @@ class SecurityEvent(models.Model):
             Event.RENDER_AS_ENDED,
             Event.RENDER_AS_PAGE_VIEWED,
             Event.RENDER_AS_REQUEST_REFUSED,
+            Event.SECURITY_LOCK_REQUESTED,
+            Event.SECURITY_LOCK_EXECUTED,
+            Event.SECURITY_LOCK_RELEASED,
+            Event.SECURITY_WATCH_CHANGED,
         }
     )
 

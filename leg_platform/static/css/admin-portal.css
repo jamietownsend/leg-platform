@@ -625,6 +625,40 @@ ol.breadcrumbs {
   }
 }
 
+/* Security updates (D-145): the check and the findings take the whole width; the two lock blocks side by side. */
+.data-import-block.security-wide {
+  grid-column: 1 / -1;
+}
+
+.security-findings {
+  width: 100%;
+}
+
+/* Text for screen readers only (the new-tab hint of the advisory link). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* The kill switch link: outlined error style of a destructive action (DESIGN section 6). */
+a.button.security-lock-button,
+a.button.security-lock-button:visited {
+  border: 1px solid var(--error-fg, #ba2121);
+  background: transparent;
+  color: var(--error-fg, #ba2121);
+}
+
+a.button.security-lock-button:hover,
+a.button.security-lock-button:focus {
+  background: var(--error-fg, #ba2121);
+  /* The page background: enough contrast on the error colour in both modes (design review N1). */
+  color: var(--body-bg, #fff);
+}
+
 /* Log files (D-092): the list and the console-like live view. */
 .log-files {
   width: 100%;

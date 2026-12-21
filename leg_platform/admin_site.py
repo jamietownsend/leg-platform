@@ -44,7 +44,7 @@ ADMIN_GROUPS = (
     ),
 )
 SYSTEM_ORDER = (
-    "ImportRequest", "DatahubConfiguration", "HousekeepingStatus", "LogMenu", "LogFiles", "FailedLogins", "SecurityEvent",
+    "ImportRequest", "DatahubConfiguration", "HousekeepingStatus", "SecurityUpdates", "LogMenu", "LogFiles", "FailedLogins", "SecurityEvent",
 )
 # Entries that are not in the sidebar (design review B): the mail settings are reached from the log menu.
 SIDEBAR_HIDDEN = ("AccessAttempt", "AccessFailureLog", "GraphConfiguration")
@@ -242,6 +242,14 @@ class PortalAdminSite(AdminSite):
                             "view_only": True,
                         },
                         {
+                            "name": _("Security updates"),
+                            "object_name": "SecurityUpdates",
+                            "perms": {"view": True},
+                            "admin_url": reverse("admin:security_updates", current_app=self.name),
+                            "add_url": None,
+                            "view_only": True,
+                        },
+                        {
                             "name": _("Log menu"),
                             "object_name": "LogMenu",
                             "perms": {"view": True},
@@ -277,6 +285,7 @@ class PortalAdminSite(AdminSite):
 
         from leg_platform import log_menu, log_views
         from leg_platform.accounts.admin.security import failed_logins_view
+        from leg_platform.vulnerabilities import admin_views as security_updates
 
         return [
             path("logs/", self.admin_view(log_views.log_list), name="logs"),
@@ -287,6 +296,13 @@ class PortalAdminSite(AdminSite):
             path("logmenu/", self.admin_view(log_menu.page), name="logmenu"),
             path("logmenu/settings/", self.admin_view(log_menu.settings_view), name="logmenu_settings"),
             path("logmenu/download/<str:source>/", self.admin_view(log_menu.download), name="logmenu_download"),
+            # Security updates and the kill switch (D-145): system administrators with a completed second factor.
+            path("security-updates/", self.admin_view(security_updates.page), name="security_updates"),
+            path(
+                "security-updates/settings/", self.admin_view(security_updates.settings_view),
+                name="security_updates_settings",
+            ),
+            path("security-updates/lock/", self.admin_view(security_updates.lock_view), name="security_updates_lock"),
             *super().get_urls(),
         ]
 

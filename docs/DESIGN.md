@@ -279,6 +279,7 @@ Fixed meaning, independent of the instance accent; used by the later energy page
 ## 7. Colour Modes and Print
 
 * **Light and dark only by the button (R13, D-056).** No automatic mode, no `prefers-color-scheme`. The server always renders light; the person switches with the sun/moon button. The mode is set on `<html>` as `data-theme` (own tokens) and `data-bs-theme` (Tabler), always the same value.
+* **Exception: the maintenance page of the lock (D-145).** The static page shown while the portal is locked (`scripts/server/maintenance.html`, served by nginx and the WSGI gate) follows `prefers-color-scheme`, because it has no script and no button. Its illustration (shield, sponge, bubbles, sparkles) uses illustration-only colours (yellow `#DDDD22` / `#B8B81A`, the outline and bubble colours of its dark mode); they are not tokens of the portal and are used nowhere else (decision of the main session, 2026-12-20).
 * **Persistence of the colour mode (K3).** The choice is kept in the tab's `sessionStorage` (no cookie, nothing sent to the server; a new tab starts light).
   * The scripts are external files (`theme-init.js` in `<head>`, `corner-controls.js`). They read only the allowlisted values `light`, `dark`, evaluate no URL parameters and never set branding attributes.
   * Without JavaScript the sun/moon button is hidden and the page stays light.

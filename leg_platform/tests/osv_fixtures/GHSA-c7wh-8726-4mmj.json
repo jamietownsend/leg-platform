@@ -1,0 +1,76 @@
+{
+ "id": "GHSA-c7wh-8726-4mmj",
+ "modified": "2026-12-12T00:45:17.826758430Z",
+ "aliases": [
+  "CVE-2026-132092"
+ ],
+ "severity": [
+  {
+   "type": "CVSS_V3",
+   "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+  },
+  {
+   "type": "CVSS_V4",
+   "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  }
+ ],
+ "affected": [
+  {
+   "package": {
+    "name": "django",
+    "ecosystem": "PyPI"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "5.2"
+      },
+      {
+       "fixed": "5.2.20"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "package": {
+    "name": "django",
+    "ecosystem": "PyPI"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "6.0"
+      },
+      {
+       "fixed": "6.0.11"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "package": {
+    "name": "django",
+    "ecosystem": "PyPI"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "6.1"
+      },
+      {
+       "fixed": "6.1.4"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

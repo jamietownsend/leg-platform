@@ -45,7 +45,10 @@ STALE_AFTER = timedelta(hours=1)
 NOTIFICATION_STALE_AFTER = timedelta(hours=24)
 # Not given up after ``MAX_ATTEMPTS`` (D-138): an outage of the mail service must not lose them before their stale age.
 RETRY_UNTIL_STALE_KINDS = frozenset(
-    {*MailJob.NOTIFICATION_KINDS, MailJob.Kind.INVITATION, MailJob.Kind.LOG_NOTIFICATION}
+    {
+        *MailJob.NOTIFICATION_KINDS, MailJob.Kind.INVITATION, MailJob.Kind.LOG_NOTIFICATION,
+        MailJob.Kind.VULNERABILITY_NOTICE,
+    }
 )
 # Kinds that are no longer queued; a job left from an older version is dropped without a send.
 RETIRED_KINDS = frozenset(
@@ -80,8 +83,24 @@ def _log_notification(address):
     return send
 
 
+def _vulnerability_notice(address):
+    """The vulnerability warnings (D-145): read now, removed only after the mail was sent (as the log notice)."""
+    from leg_platform.vulnerabilities import watch
+
+    notices = watch.peek_pending()
+    if not notices:
+        return None
+
+    def send():
+        emails.send_vulnerability_notice(address, notices)
+        watch.clear_pending(notices)
+
+    return send
+
+
 HANDLERS = {
     MailJob.Kind.LOG_NOTIFICATION: _log_notification,
+    MailJob.Kind.VULNERABILITY_NOTICE: _vulnerability_notice,
     MailJob.Kind.RECOVERY_GUIDANCE: recovery.process_recovery_request,
     MailJob.Kind.SIGN_IN_CHANGED: _notification(emails.send_sign_in_changed),
     MailJob.Kind.REGISTRATION: registration.process_registration,

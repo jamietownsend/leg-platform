@@ -24,6 +24,8 @@ TASKS = (
     "clearsessions",
     # Weekly housekeeping of both databases (D-119): Sunday from 04:30, once per ISO week.
     "housekeeping",
+    # Published vulnerabilities of the installed packages (D-145): at most once per hour; before the long import.
+    "check_vulnerabilities",
     # The log menu: one check of the database sources; at most one mail per source and hour (D-120).
     "notify_log_events",
     # Address app: expired stored building searches, then the daily address directory run (the import itself runs
