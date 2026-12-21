@@ -296,6 +296,54 @@ def security_lock_message(address, cause, actor=None):
     return _message(address, subject, body)
 
 
+def send_security_update(address, result, step, package, installed, target, advisories):
+    """The result of the automatic patch update (D-145): what, why, result. Package, versions and advisory IDs only."""
+    with translation.override(settings.LANGUAGE_CODE):
+        steps = {
+            "disk": gettext("not enough free disk space"),
+            "copy": gettext("copying the software"),
+            "install": gettext("downloading and installing the update"),
+            "pip-check": gettext("checking the installed packages"),
+            "version": gettext("checking the installed version"),
+            "check-deploy": gettext("checking the configuration"),
+            "migrate-check": gettext("checking the database"),
+            "switch": gettext("switching to the new software"),
+            "login-page": gettext("the login page did not answer"),
+            "interrupted": gettext("the update was interrupted"),
+        }
+        step_text = steps.get(step, "-")
+        manual = gettext(
+            "The update is not tried again. Install it by hand (operating guide docs/DEPLOYMENT.md, section 12.7); "
+            "the vulnerability is open until then."
+        )
+        results = {
+            "succeeded": gettext("The update was installed; the portal runs with it."),
+            "installed-locked": gettext(
+                "The update was installed; the portal stays locked until you run sudo leg-unlock on the server."
+            ),
+            "failed": gettext("The update failed (%(step)s). Nothing was changed; the old version runs.")
+            % {"step": step_text} + " " + manual,
+            "rolled-back": gettext(
+                "The new version did not work (%(step)s). The old version was restored and runs."
+            ) % {"step": step_text} + " " + manual,
+            "rollback-failed": gettext(
+                "The new version did not work (%(step)s) and the old version could not be started again. Sign in to "
+                "the server now (operating guide docs/DEPLOYMENT.md, section 12.7)."
+            ) % {"step": step_text},
+        }
+        if result in ("succeeded", "installed-locked"):
+            subject = gettext("Security update installed: %(package)s") % {"package": package}
+        else:
+            subject = gettext("Security update failed: %(package)s") % {"package": package}
+        body = "\n\n".join([
+            gettext("What: %(package)s %(installed)s to %(target)s (small security update).") % {
+                "package": package, "installed": installed, "target": target},
+            gettext("Reason: severe vulnerability %(advisories)s.") % {"advisories": ", ".join(advisories)},
+            gettext("Result: %(result)s") % {"result": results[result]},
+        ])
+    _deliver(address, subject, body)
+
+
 def graph_test_message(address, sender_address):
     """The test email of the Microsoft Graph configuration (D-006), without a secret; sent by the administration with GraphEmailBackend."""
     with translation.override(settings.LANGUAGE_CODE):

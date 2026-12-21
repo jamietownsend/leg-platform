@@ -374,10 +374,13 @@ AREAS: dict[str, Area] = {
             "leg_platform/vulnerabilities/", "leg_platform/wsgi.py", "leg_platform/asgi.py", "leg_platform/tests/osv_fixtures/",
             "leg_platform/accounts/management/commands/check_vulnerabilities.py",
             "leg_platform/accounts/management/commands/security_lock_event.py",
+            "leg_platform/accounts/management/commands/security_update_report.py",
+            "leg_platform/accounts/management/commands/probe_login_page.py",
             "leg_platform/templates/admin/security_updates/", "scripts/server/",
         ),
         tests=_labels(
             T, "test_vulnerability_scoring", "test_vulnerability_watch", "test_server_scripts", "test_maintenance_page",
+            "test_security_update",
         ),
     ),
     "admin": Area(

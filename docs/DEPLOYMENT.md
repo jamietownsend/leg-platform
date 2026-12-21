@@ -1409,6 +1409,7 @@ Use the paths, profiles and unit names of the instance record (0.6). Do the step
    * Stop web, mail and the cleanup timer (wait for an active cleanup job). Wait for a running import (page "Adressverzeichnis"; then stop the import worker of 8.4 when idle). Prevent new jobs and recheck. Note the enabled/active states.
    * Only then `sudo systemctl stop leg-setup.service` (8.0: it stays `active (exited)` after a run; stopped, its next start in step 7 applies the migrations). Never before web and mail are stopped (`Requires=` would stop them with it).
    * No old application, worker or task may run while checkout, packages or schema change. Keep nginx and MariaDB running.
+   * With the automatic patch update (12.7): `sudo systemctl stop leg-security-update.timer`, and wait until `leg-security-update.service` is not active; start the timer again in step 8.
    * No safe way to quiesce: report the missing mechanism. Do not kill.
 4. **Pre-update backup, stage as well.** **Update to the version with the municipalities of the service area (migrations `addresses.0026` and `0027`, D-118 amendment of 2026-12-02): it clears the service area.** Before it, note the postal codes (`sudo leg-manage web shell -c "from django.db import connection; c = connection.cursor(); c.execute('SELECT postal_code FROM addresses_servicepostalcode ORDER BY 1'); print([r[0] for r in c.fetchall()])"`) and keep them with the hand-over; after the update import the address directory once and choose the municipalities in the administration. The schema migration `0027` is not transactional on MariaDB (DDL): if it stops half-way, do not edit tables by hand; restore the pre-update backup (12.2), fix the cause and run the update again. With writers stopped run the recorded backup command (e.g. `sudo systemctl start leg-backup.service`: the dump of 12.2 as `leg-backup` with block B). Check `systemctl show -p Result leg-backup.service` (`Result=success`) and `sudo gzip -t <BACKUP_FILE>`. Record file name and timestamp. Recovery secrets must already be in the owner's secret store. No valid backup means no migration.
 5. **Activate code and packages.** Check out `<NEW_COMMIT_SHA>` detached. Verify full SHA and clean status (4.1). Install dependencies and Gunicorn in the recorded venv, `pip check`, `compileall` (4.2). Record the package versions. No OS/MariaDB upgrade in the same step unless authorised.
@@ -1636,7 +1637,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 **Unlock (only over SSH, after the update):**
 
-1. Install the fixed version: 12.3 (code with raised minimum) or, for a patch release, the automatic update (PR B of D-145) or `sudo /opt/leg-platform/venv/bin/python -m pip install --no-deps '<package>==<fixed version>'` followed by `pip check` (record it in the hand-over). The services stay stopped; the lock does not prevent this.
+1. Install the fixed version: 12.3 (code with raised minimum) or, for a patch release, the automatic update (12.7) or `sudo /opt/leg-platform/venv/bin/python -m pip install --no-deps '<package>==<fixed version>'` followed by `pip check` (record it in the hand-over). The services stay stopped; the lock does not prevent this.
 2. `sudo leg-unlock`. It asks OSV.dev again for every package of `/opt/leg-platform/venv` and refuses (exit code 1, the list on standard error) while one is severe. On success it removes the request and the lock file, starts web, mail and importer (the setup runs first when it is not active, 8.0) and records `security_lock_released`; the scheduled tasks run at the next tick of the timer.
 3. False alarm (the advisory does not apply, verified against its text): `sudo leg-unlock --accept-advisory <ID>` (repeatable; only an advisory that is severe now). The ID is kept in `/var/lib/leg-platform-lock/accepted-advisories`; the hourly check then neither mails it as severe nor locks for it. Remove a line there (as root) to undo. Record the reason in the hand-over.
 4. OSV.dev not reachable: exit code 2; an unexpected error of the check: exit code 3 (the portal stays locked in both cases). `sudo leg-unlock --without-check` only after checking the advisories yourself; it is recorded. Exit code 2 also when the request flag is a folder with content (remove it by hand).
@@ -1653,6 +1654,88 @@ sudo nginx -t && sudo systemctl reload nginx
 * V73 Reboot while locked: the four services and the setup stay inactive (`systemctl status` shows "skipped" for the condition), nginx still answers 503; `sudo systemctl restart leg-platform-web` starts nothing.
 * V74 `sudo leg-unlock` with no severe advisory: services active, login page answers, `security_lock_released` recorded. With a severe one (if any): refused with the list.
 * V75 `sudo systemctl start leg-lock.service` locks without a request file; `sudo leg-unlock` unlocks.
+
+### 12.7 Automatic patch update with rollback (D-145, stage 1)
+
+`leg-security-update.timer` runs `scripts/server/security_update.py` as root every hour. It asks OSV.dev itself for the packages of `/opt/leg-platform/venv` (their metadata, read by the system Python) and never reads anything the application wrote. **No code of the venv runs as root:** pip and every check run as the service user in a transient sandboxed unit (`systemd-run`, like `leg-manage`); root only copies, changes owners, renames and starts or stops units. For a package whose every severe advisory has a fix in the same release line it installs exactly that fixed version (the highest of the advisories' fixes; asked again at OSV.dev), nothing else:
+
+1. Free disk below `/opt/leg-platform` at least twice the venv plus 512 MiB (up to four copies exist for a moment: `venv`, `venv.new`, `venv.prev`, `venv.failed`), else "failed at disk". `cp -a venv venv.new`; `chown -R leg-platform:` on `venv.new`; as the service user, writable only `venv.new`, environment emptied (`env -i`, `PIP_CONFIG_FILE=/dev/null`): `venv.new/bin/python -I -m pip install --isolated --index-url https://pypi.org/simple/ --no-deps --only-binary=:all: --no-cache-dir -- <package>==<version>` and `pip check`; root then refuses the built venv if the service user left a new link (one the old venv did not have) that is absolute, contains `..` or really ends (resolved by root after the unit ended) outside the venv and not where a link of the old venv ends, a hard link or a special file ("failed at copy"); `chown -R root:root` on `venv.new`, then no write bit for group and others, no setuid/setgid bit and no POSIX ACL (an error other than "no ACL" stops the update); the version read back from the metadata; shebangs rewritten without following links.
+   * Wheel only: a package without a wheel for this platform (for example `mysqlclient`) is not updated automatically; the mail says "failed at install" and the update is done by hand (4.1, 4.2).
+   * No dependency is installed or upgraded: a fix that needs a newer dependency fails at `pip check` and is done by hand.
+2. With `venv.new` as the service user (`systemd-run`, like `leg-manage web`): `manage.py check --deploy --fail-level WARNING` and `manage.py migrate --check --database=default` (the start lock, 8.1).
+3. Stop web, mail, importer and tasks; `venv` becomes `venv.prev`, `venv.new` becomes `venv`; start web, mail and importer; `manage.py probe_login_page` must get HTTP 200 for the login page from `127.0.0.1:8000` within 90 seconds.
+4. Any failure before the switch: `venv` is unchanged, no service was stopped. A failure after it: stop, `venv` becomes `venv.failed`, `venv.prev` becomes `venv` again, start, probe again. Before the stop the run writes "in progress" into `attempts.json`; a run that was killed in between is completed by the next one, reported as "interrupted": `venv` missing: the old venv put back; killed after the switch (recorded, or `venv.prev` present and `venv.new` gone): the installed fix is probed (succeeded) and rolled back only if the probe fails; killed before it: the old venv stays (failed).
+5. While the portal is locked (12.6; checked again before every start) nothing is started and the new venv is kept, also when the lock appears during the run: never back to the vulnerable venv; `leg-unlock` starts the services.
+6. The run and `leg-unlock` share one lock (`/var/lib/leg-platform-lock/.run.lock`): they never run at the same time (exit code 3 for the run, 2 for `leg-unlock`).
+7. One mail (what, why, result) and one security event (`security_update_succeeded` or `security_update_failed`) per package through `leg-manage web security_update_report`. Each target is tried once (`/var/lib/leg-security-update/attempts.json`); delete its line there (as root) to try again.
+
+Installation (after 12.6; installs immediately, no waiting time after a release, and without hash pinning: accepted risk, D-145):
+
+```bash
+sudo tee /etc/systemd/system/leg-security-update.service >/dev/null <<'UNIT'
+[Unit]
+Description=LEG-Platform: automatic patch update with rollback (D-145)
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/leg-platform/app/scripts/server/security_update.py
+StateDirectory=leg-security-update
+StateDirectoryMode=0700
+ReadWritePaths=/opt/leg-platform /var/lib/leg-platform-lock
+ReadOnlyPaths=/opt/leg-platform/app /opt/leg-platform/instance-static
+TimeoutStartSec=30min
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UNIT
+sudo tee /etc/systemd/system/leg-security-update.timer >/dev/null <<'UNIT'
+[Unit]
+Description=LEG-Platform: automatic patch update, hourly (D-145)
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+sudo systemctl daemon-reload
+sudo systemctl enable --now leg-security-update.timer
+```
+
+* Why these lines: the unit writes the venv folders below `/opt/leg-platform` and the shared run lock only (`ReadWritePaths=`; the checkout and the branding files stay read-only, `ReadOnlyPaths=`); `cp -a` and `chown` need `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE` (**UNVERIFIED** whether fewer suffice); network for OSV.dev (the root part) and PyPI (pip, as the service user).
+* **The sandbox does not contain root code that reaches systemd:** the script can stop, start and create units (`systemd-run`) through the local socket. Its protection is that it runs no code of the venv as root and only fixed commands.
+* **12.3 (updates by hand):** in step 3 also `sudo systemctl stop leg-security-update.timer` (and wait for a running `leg-security-update.service`); in step 8 `sudo systemctl start leg-security-update.timer`. A new venv of 12.3 replaces `venv`; remove `venv.prev` and `venv.failed` afterwards (`sudo rm -rf /opt/leg-platform/venv.prev /opt/leg-platform/venv.failed`) once the update is accepted.
+* **Back by hand** after a successful automatic update that shows a problem later: stop web, mail, importer, tasks; `sudo mv /opt/leg-platform/venv /opt/leg-platform/venv.failed && sudo mv /opt/leg-platform/venv.prev /opt/leg-platform/venv`; start them; tell the owner (the advisory is open again).
+
+**Verification (V76 to V79, stage):**
+
+* V76 `systemd-analyze security leg-security-update.service` rating; `sudo systemctl start leg-security-update.service` with nothing to do prints "No update needed." in the journal.
+* V77 On a stage copy with an older patch release of a package that has a severe advisory with a line fix (or a test advisory list, if none exists): the run installs exactly that version (`pip freeze` before and after differ in that line only), the services run, the login page answers, the mail and `security_update_succeeded` arrive.
+* V78 A failing check (for example `check --deploy` with a warning on stage): `venv` unchanged, no service stopped, mail "failed at check-deploy".
+* V79 A failing probe (Gunicorn stopped by hand between switch and probe is not reproducible; instead: block port 8000 for the service user, **UNVERIFIED** method): the old venv is back and the services run.
 
 ## 13. Hand-over report, known open points and findings
 

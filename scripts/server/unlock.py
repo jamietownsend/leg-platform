@@ -128,6 +128,14 @@ def main(argv=None, runner=subprocess.run, finder=None, packages=None, state=Non
     return 0
 
 
+def locked_main(argv):
+    with server_common.run_lock() as held:
+        if not held:
+            print("Refused: the automatic update is running. Try again in a few minutes.", file=sys.stderr)
+            return 2
+        return main(argv)
+
+
 if __name__ == "__main__":
     server_common.require_root()
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(locked_main(sys.argv[1:]))

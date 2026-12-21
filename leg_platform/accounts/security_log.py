@@ -90,6 +90,8 @@ MESSAGES = {
     Event.SECURITY_LOCK_RELEASED: "The portal was unlocked",
     Event.SECURITY_WATCH_CHANGED: "The setting of the security updates was changed",
     Event.VULNERABILITY_CHECK_FAILED: "The check for published vulnerabilities failed",
+    Event.SECURITY_UPDATE_SUCCEEDED: "An automatic security update was installed",
+    Event.SECURITY_UPDATE_FAILED: "An automatic security update failed",
 }
 
 

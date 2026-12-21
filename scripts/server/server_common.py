@@ -5,6 +5,7 @@ library and the standard-library modules ``leg_platform.vulnerabilities.advisori
 root-owned checkout. They never import Django and never run code of the virtual environment as root.
 """
 
+import contextlib
 import glob
 import os
 import subprocess
@@ -28,6 +29,27 @@ STOPPED_UNITS = (
 )
 STARTED_UNITS = ("leg-platform-web.service", "leg-platform-mail.service", "leg-platform-imports.service")
 COMMAND_TIMEOUT = 300
+# One lock for the automatic update and leg-unlock: they never run at the same time (security review of #51, L-5).
+RUN_LOCK = Path("/var/lib/leg-platform-lock/.run.lock")
+
+
+@contextlib.contextmanager
+def run_lock(path=RUN_LOCK):
+    """Hold the shared run lock (non-blocking); yields False when another run holds it."""
+    import fcntl  # POSIX only; the tests import this module on every platform
+
+    path = Path(path)
+    path.parent.mkdir(mode=0o755, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(descriptor)
 
 
 def require_root():
