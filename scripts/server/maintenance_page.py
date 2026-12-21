@@ -1,4 +1,6 @@
-"""Write the page shown while the portal is locked (D-145): ``sudo leg-maintenance-page "<instance name>" [<website>]``.
+"""Write the page shown while the portal is locked (D-145):
+``sudo /usr/bin/python3 -I /opt/leg-platform/app/scripts/server/maintenance_page.py "<instance name>" [<website>]``
+(``docs/DEPLOYMENT.md`` 12.6).
 
 Fills ``scripts/server/maintenance.html`` with the instance name and website (HTML-escaped; the website only as a plain
 https address, else left out) and writes ``/var/www/leg-platform/maintenance/leg-maintenance.html`` (root, 0644): nginx
@@ -25,6 +27,8 @@ def write(name, website="", output=None, template=None):
     if os.path.lexists(temporary):
         os.unlink(temporary)
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    if hasattr(os, "fchmod"):
+        os.fchmod(descriptor, 0o644)  # nginx and the service user read it, whatever the umask of sudo is
     with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(page)
     os.replace(temporary, output)
@@ -33,7 +37,8 @@ def write(name, website="", output=None, template=None):
 
 def main(argv):
     if not 1 <= len(argv) <= 2:
-        print('Usage: leg-maintenance-page "<instance name>" [<https website>]', file=sys.stderr)
+        print('Usage: sudo /usr/bin/python3 -I /opt/leg-platform/app/scripts/server/maintenance_page.py '
+              '"<instance name>" [<https website>]', file=sys.stderr)
         return 2
     try:
         path = write(argv[0], argv[1] if len(argv) == 2 else "")

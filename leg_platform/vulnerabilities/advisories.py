@@ -5,7 +5,8 @@ automatic patch update) import this module with the system Python and never impo
   (``GET /v1/vulns/<id>``); the CISA KEV feed is downloaded as a whole. Owner consent 2026-12-20; docs/SERVICES.md.
 * **Severe** (owner decision 2026-12-20): a CVSS base score of at least 9.0, or of at least 7.0 with the
   confidentiality impact High (v3 ``C:H``, v4 ``VC:H``), computed from a vector of the OSV record (``cvss``), never from
-  a label of the project. Every v3 and v4 vector of the record for the package counts; the highest one decides. An
+  a label of the project. Every v3 and v4 vector of the record for the package (and of records merged as aliases) counts; the advisory is severe
+  when any of them meets the rule (``_rank``). An
   advisory without such a vector is not severe until it has one.
 * **Same release line.** A fix counts for the automatic update only when its version has the same first two release
   numbers as the installed one (patch level). Versions with anything but release numbers (pre, post, dev, local,
@@ -21,6 +22,7 @@ import json
 import re
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from email.parser import HeaderParser
@@ -29,6 +31,8 @@ from pathlib import Path
 
 from leg_platform.vulnerabilities import cvss
 
+# The only hosts the client talks to; a redirect is never followed (security review L-B).
+ALLOWED_HOSTS = frozenset({"api.osv.dev", "www.cisa.gov"})
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
 OSV_RECORD_URL = "https://api.osv.dev/v1/vulns/"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -273,16 +277,30 @@ def merge_aliases(findings):
 # --- network --------------------------------------------------------------------------------------------------------
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect: a 3xx answer is an error of the check (security review L-B)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
 def _opener():
-    """HTTPS only, certificate and host name verified, no proxy from the environment, no redirect to another scheme."""
+    """HTTPS only, certificate and host name verified, no proxy from the environment, no redirect at all."""
     context = ssl.create_default_context()
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), _NoRedirect(),
+    )
+
+
+def _allowed(url):
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme == "https" and parts.hostname in ALLOWED_HOSTS and parts.port in (None, 443)
 
 
 def _read_json(request, limit, opener):
     try:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
-            if response.status != 200 or not response.geturl().startswith("https://"):
+            if response.status != 200 or not _allowed(request.full_url) or not _allowed(response.geturl()):
                 raise CheckError("The vulnerability database gave an unexpected answer.")
             body = response.read(limit + 1)
     except CheckError:

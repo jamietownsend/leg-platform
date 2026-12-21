@@ -53,6 +53,8 @@ def write_accepted(path, ids):
     if os.path.lexists(temporary):
         os.unlink(temporary)
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    if hasattr(os, "fchmod"):
+        os.fchmod(descriptor, 0o644)  # whatever the umask of sudo is (security review)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write("".join(f"{advisory}\n" for advisory in combined))
         handle.flush()

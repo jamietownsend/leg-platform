@@ -655,7 +655,8 @@ a.button.security-lock-button:visited {
 a.button.security-lock-button:hover,
 a.button.security-lock-button:focus {
   background: var(--error-fg, #ba2121);
-  color: #fff;
+  /* The page background: enough contrast on the error colour in both modes (design review N1). */
+  color: var(--body-bg, #fff);
 }
 
 /* Log files (D-092): the list and the console-like live view. */

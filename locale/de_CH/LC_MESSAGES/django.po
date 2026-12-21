@@ -10890,8 +10890,8 @@ msgstr "Einstellung der Sicherheitsupdates geändert"
 msgid "Check for vulnerabilities failed"
 msgstr "Prüfung auf Sicherheitslücken fehlgeschlagen"
 
-msgid "URGENT: severe vulnerability without an update"
-msgstr "DRINGEND: schwere Sicherheitslücke ohne Update"
+msgid "Urgent: severe vulnerability without an update"
+msgstr "Dringend: schwere Sicherheitslücke ohne Update"
 
 msgid "Severe vulnerability: update available"
 msgstr "Schwere Sicherheitslücke: Update verfügbar"
@@ -11045,8 +11045,8 @@ msgstr "Die Entsperrung wird verweigert, solange ein installiertes Paket noch ei
 msgid "Nobody can sign in or use the portal now. The portal sends no emails and runs no imports. All data is kept."
 msgstr "Niemand kann sich jetzt anmelden oder das Portal nutzen. Das Portal versendet keine E-Mails mehr und führt keine Importe aus. Alle Daten bleiben erhalten."
 
-msgid "URGENT: a severe vulnerability affects installed software and there is no update that can be installed automatically. Install an update by hand as soon as one appears (operating guide docs/DEPLOYMENT.md, section 12.3)."
-msgstr "DRINGEND: Eine schwere Sicherheitslücke betrifft installierte Software, und es gibt kein Update, das automatisch installiert werden kann. Installieren Sie ein Update von Hand, sobald eines erscheint (Betriebsanleitung docs/DEPLOYMENT.md, Abschnitt 12.3)."
+msgid "Urgent: a severe vulnerability affects installed software and there is no update that can be installed automatically. Install an update by hand as soon as one appears (operating guide docs/DEPLOYMENT.md, section 12.3)."
+msgstr "Dringend: Eine schwere Sicherheitslücke betrifft installierte Software, und es gibt kein Update, das automatisch installiert werden kann. Installieren Sie ein Update von Hand, sobald eines erscheint (Betriebsanleitung docs/DEPLOYMENT.md, Abschnitt 12.3)."
 
 msgid "The automatic lock is on: if the vulnerability is known to be exploited, the portal is locked."
 msgstr "Die automatische Sperre ist ein: Wird die Lücke nachweislich ausgenutzt, wird das Portal gesperrt."
@@ -11140,3 +11140,14 @@ msgstr "Auf diesem Server nicht verfügbar (siehe «Automatische Prüfung»)."
 
 msgid "The check has been failing since %(since)s. The portal stays online; after 24 hours you receive an email."
 msgstr "Die Prüfung schlägt seit %(since)s fehl. Das Portal bleibt online; nach 24 Stunden erhalten Sie eine E-Mail."
+
+# Design review, second round (D-145)
+msgid "Comes with the next regular update"
+msgstr "Kommt mit der nächsten regulären Aktualisierung"
+
+msgid "The list appears after the first successful check."
+msgstr "Die Liste erscheint nach der ersten gelungenen Prüfung."
+
+msgid "Not available on this server yet (see «Automatic check»); the setting takes effect once the lock is set up."
+msgstr "Auf diesem Server noch nicht verfügbar (siehe «Automatische Prüfung»); die Einstellung wirkt, sobald die Sperre eingerichtet ist."
+

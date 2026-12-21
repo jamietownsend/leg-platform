@@ -10638,8 +10638,8 @@ msgstr "Impostazione degli aggiornamenti di sicurezza modificata"
 msgid "Check for vulnerabilities failed"
 msgstr "Verifica delle vulnerabilità non riuscita"
 
-msgid "URGENT: severe vulnerability without an update"
-msgstr "URGENTE: vulnerabilità grave senza aggiornamento"
+msgid "Urgent: severe vulnerability without an update"
+msgstr "Urgente: vulnerabilità grave senza aggiornamento"
 
 msgid "Severe vulnerability: update available"
 msgstr "Vulnerabilità grave: aggiornamento disponibile"
@@ -10793,8 +10793,8 @@ msgstr "Lo sblocco viene rifiutato finché un pacchetto installato presenta anco
 msgid "Nobody can sign in or use the portal now. The portal sends no emails and runs no imports. All data is kept."
 msgstr "Nessuno può ora accedere o usare il portale. Il portale non invia più e-mail e non esegue importazioni. Tutti i dati restano conservati."
 
-msgid "URGENT: a severe vulnerability affects installed software and there is no update that can be installed automatically. Install an update by hand as soon as one appears (operating guide docs/DEPLOYMENT.md, section 12.3)."
-msgstr "URGENTE: una vulnerabilità grave riguarda un software installato e non esiste un aggiornamento installabile automaticamente. Installi un aggiornamento a mano appena disponibile (guida d'esercizio docs/DEPLOYMENT.md, sezione 12.3)."
+msgid "Urgent: a severe vulnerability affects installed software and there is no update that can be installed automatically. Install an update by hand as soon as one appears (operating guide docs/DEPLOYMENT.md, section 12.3)."
+msgstr "Urgente: una vulnerabilità grave riguarda un software installato e non esiste un aggiornamento installabile automaticamente. Installi un aggiornamento a mano appena disponibile (guida d'esercizio docs/DEPLOYMENT.md, sezione 12.3)."
 
 msgid "The automatic lock is on: if the vulnerability is known to be exploited, the portal is locked."
 msgstr "Il blocco automatico è attivo: se lo sfruttamento della vulnerabilità è accertato, il portale viene bloccato."
@@ -10888,3 +10888,14 @@ msgstr "Non disponibile su questo server (vedi «Verifica automatica»)."
 
 msgid "The check has been failing since %(since)s. The portal stays online; after 24 hours you receive an email."
 msgstr "La verifica non riesce dal %(since)s. Il portale resta online; dopo 24 ore riceve un'e-mail."
+
+# Design review, second round (D-145)
+msgid "Comes with the next regular update"
+msgstr "Arriva con il prossimo aggiornamento regolare"
+
+msgid "The list appears after the first successful check."
+msgstr "L'elenco appare dopo la prima verifica riuscita."
+
+msgid "Not available on this server yet (see «Automatic check»); the setting takes effect once the lock is set up."
+msgstr "Non ancora disponibile su questo server (vedi «Verifica automatica»); l'impostazione ha effetto appena il blocco è configurato."
+

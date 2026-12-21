@@ -215,7 +215,7 @@ def send_vulnerability_notice(address, notices):
         sentences = {
             watch.URGENT: " ".join([
                 gettext(
-                    "URGENT: a severe vulnerability affects installed software and there is no update that can be "
+                    "Urgent: a severe vulnerability affects installed software and there is no update that can be "
                     "installed automatically. Install an update by hand as soon as one appears (operating guide "
                     "docs/DEPLOYMENT.md, section 12.3)."
                 ),
@@ -238,7 +238,7 @@ def send_vulnerability_notice(address, notices):
             ),
         }
         if watch.URGENT in kinds:
-            subject = gettext("URGENT: severe vulnerability without an update")
+            subject = gettext("Urgent: severe vulnerability without an update")
         elif watch.PATCH in kinds:
             subject = gettext("Severe vulnerability: update available")
         elif watch.INFO in kinds:

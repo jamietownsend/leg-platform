@@ -662,7 +662,7 @@ server {
         add_header Retry-After "3600" always;
         add_header X-Content-Type-Options "nosniff" always;
         # The one inline style of the page by its hash (leg_platform/vulnerabilities/maintenance.py, STYLE_SHA256).
-        add_header Content-Security-Policy "default-src 'none'; style-src 'sha256-ZjRXqSNG6aqGPGzP5svr6AjbCdeP6WDKVzPdj5uJZ+M='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'sha256-93m0lv1PQPhpz3+7+TT0E9wZ3iwVWKTk9oM5R7LOC0Y='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
     }
 
     location ^~ /static/ {

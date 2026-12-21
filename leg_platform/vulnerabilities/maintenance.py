@@ -18,7 +18,7 @@ from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "scripts" / "server" / "maintenance.html"
 INSTALLED = Path("/var/www/leg-platform/maintenance/leg-maintenance.html")
-STYLE_SHA256 = "sha256-ZjRXqSNG6aqGPGzP5svr6AjbCdeP6WDKVzPdj5uJZ+M="
+STYLE_SHA256 = "sha256-93m0lv1PQPhpz3+7+TT0E9wZ3iwVWKTk9oM5R7LOC0Y="
 CSP = (
     f"default-src 'none'; style-src '{STYLE_SHA256}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )

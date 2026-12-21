@@ -10838,8 +10838,8 @@ msgstr "Réglage des mises à jour de sécurité modifié"
 msgid "Check for vulnerabilities failed"
 msgstr "Échec de la vérification des failles"
 
-msgid "URGENT: severe vulnerability without an update"
-msgstr "URGENT : faille grave sans mise à jour"
+msgid "Urgent: severe vulnerability without an update"
+msgstr "Urgent : faille grave sans mise à jour"
 
 msgid "Severe vulnerability: update available"
 msgstr "Faille grave : mise à jour disponible"
@@ -10993,8 +10993,8 @@ msgstr "Le déverrouillage est refusé tant qu'un paquet installé présente enc
 msgid "Nobody can sign in or use the portal now. The portal sends no emails and runs no imports. All data is kept."
 msgstr "Personne ne peut maintenant se connecter ni utiliser le portail. Le portail n'envoie plus d'e-mails et n'effectue plus d'importations. Toutes les données sont conservées."
 
-msgid "URGENT: a severe vulnerability affects installed software and there is no update that can be installed automatically. Install an update by hand as soon as one appears (operating guide docs/DEPLOYMENT.md, section 12.3)."
-msgstr "URGENT : une faille grave touche un logiciel installé et aucune mise à jour ne peut être installée automatiquement. Installez une mise à jour à la main dès qu'elle paraît (guide d'exploitation docs/DEPLOYMENT.md, section 12.3)."
+msgid "Urgent: a severe vulnerability affects installed software and there is no update that can be installed automatically. Install an update by hand as soon as one appears (operating guide docs/DEPLOYMENT.md, section 12.3)."
+msgstr "Urgent : une faille grave touche un logiciel installé et aucune mise à jour ne peut être installée automatiquement. Installez une mise à jour à la main dès qu'elle paraît (guide d'exploitation docs/DEPLOYMENT.md, section 12.3)."
 
 msgid "The automatic lock is on: if the vulnerability is known to be exploited, the portal is locked."
 msgstr "Le verrouillage automatique est activé : si l'exploitation de la faille est avérée, le portail est verrouillé."
@@ -11088,3 +11088,14 @@ msgstr "Non disponible sur ce serveur (voir « Vérification automatique »)."
 
 msgid "The check has been failing since %(since)s. The portal stays online; after 24 hours you receive an email."
 msgstr "La vérification échoue depuis %(since)s. Le portail reste en ligne ; après 24 heures, vous recevez un e-mail."
+
+# Design review, second round (D-145)
+msgid "Comes with the next regular update"
+msgstr "Arrive avec la prochaine actualisation régulière"
+
+msgid "The list appears after the first successful check."
+msgstr "La liste apparaît après la première vérification réussie."
+
+msgid "Not available on this server yet (see «Automatic check»); the setting takes effect once the lock is set up."
+msgstr "Pas encore disponible sur ce serveur (voir « Vérification automatique ») ; le réglage prend effet dès que le verrouillage est installé."
+
