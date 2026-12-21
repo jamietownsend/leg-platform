@@ -459,6 +459,11 @@ class DirectEditPagesTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertIn("csrfmiddlewaretoken", response.content.decode())
 
+    def test_the_start_page_shows_the_hint_of_the_wizard_step(self):
+        html = self.client.get(self.urls()["start"]).content.decode()
+        self.assertIn('aria-describedby="start-help"', html)
+        self.assertIn("Wählen Sie in der Regel «So bald wie möglich».", html)
+
     def test_the_start_page_saves_the_start(self):
         later = (applications.earliest_start_date() + timedelta(days=9)).isoformat()
         response = self.client.post(self.urls()["start"], {"start": "date", "desired_date": later})

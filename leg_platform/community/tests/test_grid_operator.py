@@ -38,6 +38,13 @@ class GridOperatorNameTests(TestCase):
             enter_name(OPERATOR)
             self.assertEqual(grid_operator.name(), OPERATOR)
 
+    def test_is_set_only_once_a_name_is_entered(self):
+        self.assertFalse(grid_operator.is_set())  # no row at all
+        enter_name("")
+        self.assertFalse(grid_operator.is_set())  # a row without a name (the neutral word is no name)
+        enter_name(OPERATOR)
+        self.assertTrue(grid_operator.is_set())
+
     def test_a_lazy_text_reads_the_name_when_it_is_used(self):
         text = grid_operator.text(gettext_lazy("%(operator)s number"))  # created before any name exists
 

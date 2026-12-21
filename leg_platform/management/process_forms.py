@@ -8,8 +8,10 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 
 from leg_platform.community import grid_operator, numbers
+from leg_platform.community.applications import START_AFTER_MONTHS
 from leg_platform.community.models import (
     REJECTION_NOTE_MAX_LENGTH,
     ManagementSettings,
@@ -56,11 +58,20 @@ class CompleteForm(DialogForm):
         if defaults is not None:
             self.fields["start_date"].initial = defaults.suggested_start_date
             earliest = format_date(defaults.earliest_start_date)
-            self.fields["start_date"].help_text = (
-                _("Earliest on %(date)s (three months after the registration).") % {"date": earliest}
+            text = (
+                ngettext(
+                    "Earliest on %(date)s (%(months)d month after the registration).",
+                    "Earliest on %(date)s (%(months)d months after the registration).",
+                    START_AFTER_MONTHS,
+                )
                 if defaults.registered
-                else _("Earliest on %(date)s (three months from today).") % {"date": earliest}
+                else ngettext(
+                    "Earliest on %(date)s (%(months)d month from today).",
+                    "Earliest on %(date)s (%(months)d months from today).",
+                    START_AFTER_MONTHS,
+                )
             )
+            self.fields["start_date"].help_text = text % {"date": earliest, "months": START_AFTER_MONTHS}
 
     def clean(self):
         cleaned = super().clean()

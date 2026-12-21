@@ -56,7 +56,7 @@ from leg_platform.community.tests.onboarding import (
 State = Application.State
 STARTED = date(2026, 6, 1)
 CONFIRMED = date(2026, 7, 1)
-START = date(2026, 9, 1)  # three months after the registration at the grid operator
+START = date(2026, 9, 1)  # after the earliest start (01.07.2026: START_AFTER_MONTHS after the registration)
 
 
 class ProcessBase(TestCase):
@@ -509,11 +509,13 @@ class ApplicationStepTests(ProcessBase):
         application = self.at_operator()
         url = self.url(application, "complete")
         page = self.client.get(url)
-        self.assertContains(page, 'value="2026-09-01"')
-        self.assertContains(page, "Frühestens am 01.09.2026 (drei Monate nach der Anmeldung).")
+        self.assertContains(page, 'value="2026-07-01"')
+        self.assertContains(page, "Frühestens am 01.07.2026 (1 Monat nach der Anmeldung).")
         self.assertContains(page, "Der Kunde wünscht den Start so bald wie möglich.")
-        too_early = self.client.post(url, {"start_date": "2026-08-31", "next": self.detail(application)})
-        self.assertContains(too_early, "Das Startdatum darf nicht vor dem 01.09.2026 liegen")
+        too_early = self.client.post(url, {"start_date": "2026-06-30", "next": self.detail(application)})
+        self.assertContains(
+            too_early, "Das Startdatum darf nicht vor dem 01.07.2026 liegen (1 Monat nach der Anmeldung)."
+        )
         self.assertEqual(self.state(application), State.OPERATOR_CONFIRMED)
         self.assertEqual(MeteringPoint.objects.count(), 0)
 
@@ -526,14 +528,14 @@ class ApplicationStepTests(ProcessBase):
         page = self.client.get(self.url(later, "complete"))
         self.assertContains(page, 'value="2026-11-15"')
         self.assertContains(page, "Der Kunde wünscht den Start am 15.11.2026.")
-        self.assertContains(page, "Frühestens am 01.09.2026")
+        self.assertContains(page, "Frühestens am 01.07.2026")
         earlier = self.at_operator(self.bert, egid=90004270, number=7, address={"house_number": "52"})
         Application.objects.filter(pk=earlier.pk).update(
-            start_choice=Application.StartChoice.DATE, desired_start_date=date(2026, 8, 1)
+            start_choice=Application.StartChoice.DATE, desired_start_date=date(2026, 6, 30)
         )
         page = self.client.get(self.url(earlier, "complete"))
-        self.assertContains(page, 'value="2026-09-01"')
-        self.assertContains(page, "Der Kunde wünscht den Start am 01.08.2026.")
+        self.assertContains(page, 'value="2026-07-01"')
+        self.assertContains(page, "Der Kunde wünscht den Start am 30.06.2026.")
 
     def test_the_confirmation_of_the_addresses_is_an_explicit_tick_that_is_off_by_default(self):
         # W5-07: no select "New addresses"; a tick "Addresses are checked and will be locked", only while a building

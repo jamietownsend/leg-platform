@@ -56,7 +56,7 @@ class PortalSettings(models.Model):
         blank=True,
         validators=[validate_https_address],
         help_text=_(
-            "The website of your community with the contact information. It is linked in the "
+            "Your website with the contact information. It is linked in the "
             "footer and used as the contact address in emails. It must start with https://. "
             "Leave empty to use the server configuration."
         ),

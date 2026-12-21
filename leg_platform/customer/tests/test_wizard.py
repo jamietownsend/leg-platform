@@ -800,6 +800,16 @@ class StartDateStepTests(WizardCase):
         self.assertNotRegex(html, r'value="\d{4}-\d\d-\d\d"')
         self.assertRegex(html, r'type="date"[^>]*min="\d{4}-\d\d-\d\d"|min="\d{4}-\d\d-\d\d"[^>]*type="date"')
 
+    def test_a_hint_under_the_choice_recommends_as_soon_as_possible(self):
+        html = text(self.client.get(self.url))
+        self.assertIn(
+            '<p class="form-hint" id="start-help">Wählen Sie in der Regel «So bald wie möglich». Wählen Sie ein Datum '
+            "nur, wenn Ihre Teilnahme später beginnen soll. Die Teilnahme beginnt jeweils am Ersten eines Monats.</p>",
+            html,
+        )
+        # The radio group is described by the hint for screen readers.
+        self.assertIn('<fieldset class="question" aria-describedby="start-help">', html)
+
     def test_as_soon_as_possible_submits_and_shows_the_page_once(self):
         response = self.client.post(self.url, {"start": "asap"})
         self.assertRedirects(response, reverse("customer:application_submitted", args=[self.application.pk]), fetch_redirect_response=False)
@@ -818,7 +828,7 @@ class StartDateStepTests(WizardCase):
         self.assertEqual((self.application.start_choice, self.application.desired_start_date), ("date", wish))
 
     def test_a_date_that_is_too_early_or_missing_is_refused_with_a_message(self):
-        early = (date.today() + timedelta(days=30)).isoformat()
+        early = (applications.earliest_start_date() - timedelta(days=1)).isoformat()
         response = self.client.post(self.url, {"start": "date", "desired_date": early})
         self.assertEqual(response.status_code, 200)
         self.assertRegex(text(response), r"Wählen Sie einen Tag ab dem \d\d\.\d\d\.\d{4}\.")

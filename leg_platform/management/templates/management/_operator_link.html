@@ -1,0 +1,6 @@
+{% load i18n %}{% comment %}
+The link of a system administrator to the grid operator form in the administration (D-086). It opens a new tab
+(the pattern of the header button "Staff area", D-131: `target="_blank" rel="noopener noreferrer"`, the
+`aria-label` "(opens in a new tab)" and the icon `#i-external`), so unsaved entries of the settings page stay.
+Context: ``url`` and ``text`` (the visible words).
+{% endcomment %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ text }} ({% translate 'opens in a new tab' %})">{{ text }}<svg class="frame-icon mgmt-external" aria-hidden="true"><use href="#i-external"/></svg></a>

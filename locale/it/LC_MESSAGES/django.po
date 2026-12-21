@@ -3128,11 +3128,8 @@ msgstr ""
 msgid "address of the website"
 msgstr "indirizzo del sito web"
 
-msgid ""
-"The website of your community with the contact information. It is linked in "
-"the footer and used as the contact address in emails. It must start with "
-"https://. Leave empty to use the server configuration."
-msgstr "Il sito web del Suo comune con le informazioni di contatto. È collegato nel piè di pagina e utilizzato come indirizzo di contatto nelle e-mail. Deve iniziare con https://. Lasciare vuoto per utilizzare la configurazione del server."
+msgid "Your website with the contact information. It is linked in the footer and used as the contact address in emails. It must start with https://. Leave empty to use the server configuration."
+msgstr "Il Suo sito web con le informazioni di contatto. È collegato nel piè di pagina e utilizzato come indirizzo di contatto nelle e-mail. Deve iniziare con https://. Lasciare vuoto per utilizzare la configurazione del server."
 
 msgid "https://www.example.org"
 msgstr "https://www.example.org"
@@ -4817,6 +4814,15 @@ msgstr "Disdetta per il %(date)s"
 msgid "Grid operator"
 msgstr "Gestore di rete"
 
+msgid "The grid operator is not set yet. Set it first in the system administration."
+msgstr "Il gestore di rete non è ancora impostato. Lo imposti prima nell'amministrazione di sistema."
+
+msgid "The grid operator is not set yet. A system administrator has to set it first in the system administration."
+msgstr "Il gestore di rete non è ancora impostato. Un amministratore di sistema deve prima impostarlo nell'amministrazione di sistema."
+
+msgid "Set the grid operator"
+msgstr "Imposta il gestore di rete"
+
 msgid "Add change"
 msgstr "Aggiungi modifica"
 
@@ -6246,11 +6252,17 @@ msgstr ""
 
 #, python-format
 msgid ""
-"The start date must not be before %(date)s (three months after the "
+"The start date must not be before %(date)s (%(months)d month after the "
 "registration)."
-msgstr ""
-"La data di inizio non deve essere anteriore al %(date)s (tre mesi dopo la "
-"registrazione)."
+msgid_plural ""
+"The start date must not be before %(date)s (%(months)d months after the "
+"registration)."
+msgstr[0] ""
+"La data di inizio non deve essere anteriore al %(date)s (%(months)d mese "
+"dopo la registrazione)."
+msgstr[1] ""
+"La data di inizio non deve essere anteriore al %(date)s (%(months)d mesi "
+"dopo la registrazione)."
 
 msgid "This step is not possible. Nothing was saved."
 msgstr "Questo passaggio non è possibile. Non è stato salvato nulla."
@@ -6341,12 +6353,17 @@ msgstr[1] ""
 "nelle pagine delle ubicazioni."
 
 #, python-format
-msgid "Earliest on %(date)s (three months after the registration)."
-msgstr "Al più presto il %(date)s (tre mesi dopo la registrazione)."
+msgid "Earliest on %(date)s (%(months)d month after the registration)."
+msgid_plural ""
+"Earliest on %(date)s (%(months)d months after the registration)."
+msgstr[0] "Al più presto il %(date)s (%(months)d mese dopo la registrazione)."
+msgstr[1] "Al più presto il %(date)s (%(months)d mesi dopo la registrazione)."
 
 #, python-format
-msgid "Earliest on %(date)s (three months from today)."
-msgstr "Al più presto il %(date)s (tre mesi da oggi)."
+msgid "Earliest on %(date)s (%(months)d month from today)."
+msgid_plural "Earliest on %(date)s (%(months)d months from today)."
+msgstr[0] "Al più presto il %(date)s (%(months)d mese da oggi)."
+msgstr[1] "Al più presto il %(date)s (%(months)d mesi da oggi)."
 
 msgid "Not accepted by the LEG"
 msgstr "Non accettata dalla CEL"
@@ -7234,6 +7251,15 @@ msgstr "Scelga la data più anticipata oppure una data desiderata."
 #, python-format
 msgid "%(operator)s confirms the final date."
 msgstr "La data definitiva viene confermata da %(operator)s."
+
+msgid ""
+"Usually choose “As soon as possible”. Choose a date only if your "
+"participation should start later. Participation starts on the first day of a "
+"month."
+msgstr ""
+"Di regola scelga «Il prima possibile». Scelga una data solo se la Sua "
+"partecipazione deve iniziare più tardi. La partecipazione inizia sempre il "
+"primo giorno di un mese."
 
 #, python-format
 msgid "Earliest possible: %(date)s."

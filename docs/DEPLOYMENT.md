@@ -87,9 +87,9 @@ Initial-setup checklist, not a questionnaire for every deployment. Use recorded 
 * **O-12** Address directory now or later (own SQLite file, not backed up, D-075; first import at the first importer start, 10.2).
 * **O-13** Backups: off-server target, schedule, retention (`docs/SECURITY.md` section 5), encryption, restore tests. Infomaniak does not back up a VPS Lite. Snapshot availability is contradictory (**UNVERIFIED**). Swiss Backup with an Acronis agent is offered (FAQ 2007, 2812, 1495, 1660).
 * **O-14** Who is told, and how, when a service fails, a certificate nears expiry or the customer-number warning appears. The server sends no email: outgoing port 25 is blocked (FAQ 2822).
-* **O-15** Retention of nginx access log (IP addresses) and journal [14 days, size-limited persistent journal]. The privacy notice must match (D-022).
+* **O-15** Retention of nginx access log and error log (both hold IP addresses; the error log also each request refused by `limit_conn`, 7.3) and journal [14 days, size-limited persistent journal]. The privacy notice must match (D-022).
 * **O-16** Client IP behind the proxy: operator and security reviewer verify proxy count and header format (7.4, F-1).
-* **O-17** Proxy rate limits [10 requests/s per address, burst 40].
+* **O-17** Proxy rate limits [10 requests/s per address, burst 40; at most 2 simultaneous requests per address below the two large upload locations].
 * **O-18** First administrator: email address, and the person who writes the initial password into the environment file (D-076). **A human chooses and writes it. The executing AI must not choose, see, store or transmit it.** Removed after the first login (section 9).
 * **O-19** Update policy [OS security updates automatic, no automatic reboot; MariaDB repository updates monthly by hand].
 * **O-20** HSTS `includeSubDomains` (default off, D-028) and when to move from the short test value to one year.
@@ -177,7 +177,7 @@ sudo unattended-upgrade --dry-run --debug 2>&1 | tail -n 15
 
 ### 2.6 Time, swap and disk
 
-* Time: `timedatectl show -p NTPSynchronized --value` must print `yes` (else enable time synchronisation). The time zone stays UTC.
+* Time: `timedatectl show -p NTPSynchronized --value` must print `yes` (else enable time synchronisation). The time zone stays UTC. A timer whose time has to fit the application's schedule names the application's time zone (`TIME_ZONE = "Europe/Zurich"` in `leg_platform/settings.py`) in its `OnCalendar=` line (12.2, 12.5); without it systemd uses the server's UTC.
 * Swap (2 GB RAM, none present, O-22): `sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`. Check `swapon --show`. If `swapon` fails (**UNVERIFIED** `fallocate` support), stop and ask.
 * Disk: record `df -h /`. Reserve the import space of 10.2.
 
@@ -590,6 +590,8 @@ map $request_uri $leg_logged_uri {
 log_format leg_redacted '$remote_addr [$time_local] "$request_method $leg_logged_uri $server_protocol" $status $body_bytes_sent "$http_user_agent"';
 
 limit_req_zone $binary_remote_addr zone=leg_requests:10m rate=10r/s;
+# Simultaneous requests per address in the large upload locations (7.3): nginx stores each body before the login is checked.
+limit_conn_zone $binary_remote_addr zone=leg_uploads:10m;
 ```
 
 `/etc/nginx/snippets/leg-platform-proxy.conf`:
@@ -674,7 +676,8 @@ server {
     }
 
     # Larger bodies: Graph certificate and private key upload (two files of at most 16 KiB each plus the form);
-    # portal settings with two logo files (at most 1 MB each) and a favicon (at most 128 KB) plus the form, D-073.
+    # portal settings with two logo files (at most 1 MB each) and a favicon (at most 128 KB) plus the form, D-073;
+    # contract PDF of at most 10 MiB plus the form (10496k = the application's 10 MiB + 256 KiB), D-103.
     location ^~ /admin/accounts/graphconfiguration/ {
         if (-f /var/lib/leg-platform-lock/locked) { return 503; }
         client_max_body_size 64k;
@@ -684,6 +687,16 @@ server {
     location ^~ /admin/accounts/portalsettings/ {
         if (-f /var/lib/leg-platform-lock/locked) { return 503; }
         client_max_body_size 3m;
+        limit_conn leg_uploads 2;
+        limit_conn_status 429;
+        include snippets/leg-platform-proxy.conf;
+    }
+
+    location ^~ /management/contracts/upload {
+        if (-f /var/lib/leg-platform-lock/locked) { return 503; }
+        client_max_body_size 10496k;
+        limit_conn leg_uploads 2;
+        limit_conn_status 429;
         include snippets/leg-platform-proxy.conf;
     }
 
@@ -713,11 +726,13 @@ sudo ls -l /etc/logrotate.d/nginx && sudo grep -E 'rotate|daily|weekly' /etc/log
 
 ### 7.3 Request body limits (mandatory, D-052)
 
-`RequestBodyLimitMiddleware` enforces the 4 KiB limit of `POST /addresses/lookup/` under WSGI only (D-048, D-052). The proxy limits are **mandatory** (values are proposals, O-17):
+`RequestBodyLimitMiddleware` enforces the `BODY_LIMITS` prefixes (among them 4 KiB for `POST /addresses/lookup/`, 3 MiB for the portal settings, 10 MiB + 256 KiB for the contract upload) under WSGI only (D-048, D-052, D-073, D-103). The proxy limits are **mandatory** (values are proposals, O-17):
 
 * Global `client_max_body_size 32k`.
 * `64k` only below `/admin/accounts/graphconfiguration/` (certificate upload, files of at most 16 KiB each). **UNVERIFIED:** the prefix follows Django's admin pattern `/admin/<app_label>/<model_name>/` (V33, V34).
 * `3m` only below `/admin/accounts/portalsettings/` (two logo files of at most 1 MB each and a favicon of at most 128 KB, D-073; the application also refuses more than 3 MiB). **UNVERIFIED** with nginx (V35).
+* `10496k` only below `/management/contracts/upload` (contract PDF of at most 10 MiB plus the form, D-103; the application refuses more than 10 MiB + 256 KiB, `BODY_LIMITS`). Without this location nginx answers every real contract upload with its own 413 page (V36).
+* `limit_conn leg_uploads 2` (status `429`) in the two locations above `64k`: nginx buffers the whole body to disk before the application sees the request and checks the login, and `client_body_timeout` limits only the pause between two reads, so without it one address could hold many slow uploads of up to 3 MiB or 10 MiB open at the same time and fill the disk. Under HTTP/2 and HTTP/3 (not enabled by this configuration, which serves HTTP/1.1) every concurrent request counts, not only every TCP connection (nginx `limit_conn` documentation). Each refused request is a line in `/var/log/nginx/error.log` with the client address (O-15). The limit does not stop many addresses at once (residual risk: watch the free space of `/var/lib/nginx/body`); behind a shared address (NAT) two staff can still upload at the same time (V37).
 * **UNVERIFIED:** whether Gunicorn receives a `Content-Length` for a chunked upload (V32, F-2).
 
 ### 7.4 Headers that clients cannot forge, and the client IP
@@ -1230,6 +1245,8 @@ Run after sections 2 to 10 and after every update. Report command and observed r
 | V33 | `head -c 40000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/admin/accounts/graphconfiguration/` | not `413` (`403` or `302`) |
 | V34 | as V33 with `head -c 70000` | `413` |
 | V35 | `head -c 200000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/admin/accounts/portalsettings/1/change/`, and with `head -c 4000000` | 200000 bytes: not `413` (`403` or `302`); 4000000 bytes: `413` (nginx above `3m`) |
+| V36 | `head -c 200000 /dev/zero \| curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- https://<HOST>/management/contracts/upload/`; then `head -c 11000000 /dev/zero \| curl -s -o - -X POST --data-binary @- https://<HOST>/management/contracts/upload/ \| grep -c '<h1>413 Request Entity Too Large</h1>'` | 200000 bytes: not `413` (`403` or `302`); 11000000 bytes: `1` (the 413 page of nginx above `10496k`; the application's 413 has an empty body, so `0` means nginx let the body through) |
+| V37 | `for i in 1 2 3; do (head -c 2000000 /dev/zero \| curl -s --limit-rate 100k -o /dev/null -w '%{http_code} %{time_total}\n' -X POST --data-binary @- https://<HOST>/management/contracts/upload/ &); done; sleep 30`; the same with `/admin/accounts/portalsettings/1/change/`. From an address nobody else uploads from at the time, with an uplink of at least 300 KiB/s | per path one `429` after well under 1 s and two `403` after about 20 s (at most 2 simultaneous uploads per address; the `403` only after the whole body also shows that nginx buffers it) |
 
 Then the administrator uploads the real certificate and key (10.1): 16384 bytes are accepted; 16385 bytes are refused by the application, not by nginx.
 
@@ -1299,7 +1316,7 @@ find "$dir" -name 'leg_platform-*.sql.gz' -mtime +14 -delete
 ```
 
 * Local retention 14 days is a proposal. Off-server copy, encryption and protocol per O-13 (Swiss Backup on a VPS Lite **UNVERIFIED**).
-* Install `leg-backup.timer` (`OnCalendar=*-*-* 02:30`, `Persistent=true`) with a `Type=oneshot` service (`ExecStart=/usr/local/sbin/leg-backup`) whose `[Service]` section ends with **block B** below.
+* Install `leg-backup.timer` (`OnCalendar=*-*-* 01:30 Europe/Zurich`, `Persistent=true`) with a `Type=oneshot` service (`ExecStart=/usr/local/sbin/leg-backup`) whose `[Service]` section ends with **block B** below.
 
 **Backup user and database account** (once per server, after 3.4; the user is created in 2.7). The owner runs the SQL as root; no code or migration creates database accounts:
 
@@ -1374,7 +1391,7 @@ SystemCallErrorNumber=EPERM
 * **Verified on stage (2026-12-20), root variant only:** all three units ended `success` with the lines of block R as a drop-in; dumps passed `gzip -t`, status file written, both cleanups deleted their dummy dumps. **UNVERIFIED** until the switch below has run on stage: block B, the account and the new dump options. An older systemd may not know some of these settings (it logs and ignores them; the version per setting is **UNVERIFIED**; the project minimum 244 is itself **UNVERIFIED**, 8.0). A line that breaks a script is removed only through a reviewed correction (0.2 rule 8).
 * Sources (checked 2026-12-20, systemd 263 pages): `systemd.exec(5)` https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html (`User=`, `RemoveIPC=`, `StateDirectory=`, `StateDirectoryMode=`, `CapabilityBoundingSet=`, `PrivateNetwork=`, `PrivateDevices=`, `ProtectProc=`, `ProcSubset=`, `InaccessiblePaths=`, `KeyringMode=`, `SystemCallFilter=`, `SystemCallErrorNumber=`, `RestrictAddressFamilies=`, `MemoryDenyWriteExecute=`, `ProtectClock=`, `ProtectKernelLogs=`, `UMask=`); `systemd.resource-control(5)` https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html (`IPAddressDeny=`, `DevicePolicy=`); `systemd-analyze(1)` https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html (`security`, `verify`); syscall groups https://github.com/systemd/systemd/blob/main/src/shared/seccomp-util.c; assessment weights https://github.com/systemd/systemd/blob/main/src/analyze/analyze-security.c; socket path and folder mode https://github.com/MariaDB/server/blob/main/cmake/install_layout.cmake (`INSTALL_UNIX_ADDRDIR_DEB`) and https://github.com/MariaDB/server/blob/main/support-files/tmpfiles.conf.in.
 
-**Switch an existing server from root to `leg-backup`** (stage probe VM; any server that runs the root variant of block R). Not between Saturday 23:00 and Sunday 06:00 (housekeeping) or around 02:30 (daily dump).
+**Switch an existing server from root to `leg-backup`** (stage probe VM; any server that runs the root variant of block R). Not between Saturday 23:00 and Sunday 06:00 (housekeeping) or around 01:30 (daily dump), Swiss time.
 
 1. `systemctl is-active leg-backup.service leg-housekeeping-backup.service leg-housekeeping-cleanup.service` prints `inactive` three times. Keep the old state for the rollback, with the full paths (`--parents`, so the three `hardening.conf` drop-ins do not overwrite each other): `sudo install -d -m 0700 /root/leg-backup-rollback`, then `cd / && sudo cp -a --parents usr/local/sbin/leg-backup usr/local/sbin/leg-housekeeping-backup usr/local/sbin/leg-housekeeping-cleanup etc/systemd/system/leg-backup.service etc/systemd/system/leg-housekeeping-backup.service etc/systemd/system/leg-housekeeping-cleanup.service /root/leg-backup-rollback/`, and for each of the three units whose folder `/etc/systemd/system/<unit>.service.d` exists also `sudo cp -a --parents etc/systemd/system/<unit>.service.d /root/leg-backup-rollback/`. Check: `sudo find /root/leg-backup-rollback -type f`. Record the folder modes for step 6: `stat -c '%a %U:%G %n' / /usr/local/sbin /etc/systemd/system | sudo tee /root/leg-backup-rollback/modes.txt`; the first line must be `755 root:root /` (the other two differ by release, for example `2775 root:staff` for `/usr/local/sbin`).
 2. Create the user (the `useradd` line of 2.7) and the account (SQL and checks above).
@@ -1499,7 +1516,7 @@ sudo leg-manage web shell -c "from leg_platform.addresses.models import ImportRe
 
 The application runs the housekeeping (`addresses/housekeeping.py`): weekly from `run_scheduled_tasks` (Sunday from 04:30 instance time, once per ISO week) and by the button "Housekeeping" in the administration (right `addresses.run_housekeeping`). It never creates, deletes or changes a dump. The steps of the backup units below (system user `leg-backup`, 12.2) are not run by the application. The daily dump (12.2) and its retention are not touched.
 
-* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block B of 12.2 plus `StateDirectory=leg-platform-backup`; systemd makes the folder owned by `leg-backup` (`User=`); its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; observed on stage 2026-12-20 with the root variant), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
+* **Dump before the optimisation.** `/usr/local/sbin/leg-housekeeping-backup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-backup.service` (Type=oneshot, block B of 12.2 plus `StateDirectory=leg-platform-backup`; systemd makes the folder owned by `leg-backup` (`User=`); its mode 0755 is the `StateDirectoryMode=` default, which systemd also sets on an existing folder, so the application can read the status file despite `UMask=0077`; observed on stage 2026-12-20 with the root variant), started by `leg-housekeeping-backup.timer` with `OnCalendar=Sun *-*-* 04:20:00 Europe/Zurich`. It writes `housekeeping-<UTC>.sql.gz` to `/var/backups/leg-platform` and checks it with `gzip -t`.
 
 ```bash
 #!/bin/bash
@@ -1528,7 +1545,7 @@ else
 fi
 ```
 
-* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-cleanup.service` (Type=oneshot, block B of 12.2; it only reads the two housekeeping tables, `SELECT` of the backup account), started by `leg-housekeeping-cleanup.timer` with `OnCalendar=Sun *-*-* 05:30:00`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
+* **Deletion after an error-free run.** `/usr/local/sbin/leg-housekeeping-cleanup` (owner `root`, group `leg-backup`, mode 0750), run by `leg-housekeeping-cleanup.service` (Type=oneshot, block B of 12.2; it only reads the two housekeeping tables, `SELECT` of the backup account), started by `leg-housekeeping-cleanup.timer` with `OnCalendar=Sun *-*-* 05:30:00 Europe/Zurich`. It reads the result of the last run from the application database and deletes only `housekeeping-*.sql.gz` files that are older than the newest one, and only when the MariaDB step succeeded and no run is active. Daily `leg_platform-*.sql.gz` files are never matched.
 
 ```bash
 #!/bin/bash
@@ -1552,6 +1569,7 @@ if [ "$open" != "0" ]; then keep=2; fi
 * **Restore (owner decision open).** No restore button or code exists. A restore is a manual root procedure: 12.2 (restore into a scratch database first, then the owner's decision on the live database).
 * **Status file.** `/var/lib/leg-platform-backup` (`leg-backup`, 0755, created by systemd) holds `housekeeping-backup.json` (0644, `leg-backup`); never in the state folder of the service user. The application only reads it. A file that is missing, unreadable, reports a failure or is older than two hours skips the optimisation of the application tables; the reason is shown on the page.
 * **Owner steps on the server.** Verified on stage 2026-12-20 for the root variant only; the `leg-backup` variant is **UNVERIFIED** (12.2). (1) Create the two scripts, mode 0750, owner `root`, group `leg-backup` (user and account: 2.7, 12.2). (2) Create the four units and enable the timers: `systemctl enable --now leg-housekeeping-backup.timer leg-housekeeping-cleanup.timer`. (3) Run `systemctl start leg-housekeeping-backup.service`, then check `/var/lib/leg-platform-backup/housekeeping-backup.json` (`ls -ld` of its folder: `drwxr-xr-x leg-backup leg-backup`), `gzip -t` the new dump and, after the first cleanup run, its journal; `systemd-analyze security --no-pager` of the three block-B units (12.2): about 0.3 to 0.4 expected (**UNVERIFIED**; record the real value). Install 12.2 and 12.5 before the first Sunday housekeeping: a run without the status file opens the error `backup_missing` (seen on stage, 2026-12-20), and the weekly run stays blocked until it is acknowledged ("Fehler quittieren" on the page "Datenbankwartung") or a manual run succeeds. (4) Keep `run_scheduled_tasks` on its 15-minute schedule. (5) Keep free disk space in the folder of the address directory at least twice its size (file plus `-wal`) plus 1 GiB; `VACUUM` needs the temporary copy there.
+* **Time zone of the timers.** The application starts the run on Sunday from 04:30 in its own time zone (`SCHEDULED_TIME`, Europe/Zurich) and optimises only with a dump that is at most two hours old (`BACKUP_MAX_AGE`). The server runs in UTC (2.6), so the timers name `Europe/Zurich`; a plain `Sun *-*-* 04:20:00` would mean 04:20 UTC = 05:20 (winter) or 06:20 (summer) Swiss time, after the run: the run finds last week's dump, skips the optimisation and opens the error `backup_old` every Sunday (`addresses/housekeeping.py` `backup_verdict`, `_errors_of`), and the next week's run waits until it is acknowledged. No timer lies between 02:00 and 03:00 Swiss time: that hour is skipped in March and repeated in October (daylight saving time), and systemd.time(7) does not say how a calendar event behaves then; hence the daily dump at 01:30, before the address import at 03:00. Check: `systemd-analyze calendar --iterations=2 'Sun *-*-* 04:20:00 Europe/Zurich'` shows 03:20 UTC in winter and 02:20 UTC in summer; `systemctl list-timers 'leg-*'` shows the next dump before 04:30 Swiss time. **Existing server with the old lines:** add ` Europe/Zurich` to the `OnCalendar=` line of the three timers (daily dump `*-*-* 01:30 Europe/Zurich`), `systemctl daemon-reload`, then `systemctl list-timers 'leg-*'`; acknowledge an open `backup_old` on the page "Datenbankwartung" (found on a server set up by this runbook, 2026-12-20).
 * **Lock time.** `OPTIMIZE TABLE` locks each table while it runs. The default time is Sunday 04:30; the daily address import (03:00) must have finished by then.
 
 ### 12.6 Published vulnerabilities: check, lock, unlock (D-145)
@@ -1758,7 +1776,7 @@ No secret values. Contents:
 |---|---|
 | 1. Graph email tested with a real test send, restricted to the sender mailbox (D-006, D-028) | 10.1, V52, V53 |
 | 2. Human review of second-factor, reset, lifecycle and administration changes (D-019); CI passed on both jobs | O-8 |
-| 3. HTTPS, secure cookies, HSTS, request body limit confirmed on the real host (D-052) | V10 to V14, V30 to V34 |
+| 3. HTTPS, secure cookies, HSTS, request body limit confirmed on the real host (D-052) | V10 to V14, V30 to V37 |
 | 4. Token URLs stay redacted from request logs, also every further token URL | 7.5, V42, V43 |
 | 5. `process_mail_queue --loop` supervised; `run_scheduled_tasks` scheduled (D-008, D-037, D-038, D-041, D-052). `process_import_queue --loop` supervised (8.4, D-133) | section 8, V50 to V54 |
 
