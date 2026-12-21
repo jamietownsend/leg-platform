@@ -10963,8 +10963,8 @@ msgstr "Motivo: vulnerabilità grave %(advisories)s."
 msgid "Result: %(result)s"
 msgstr "Risultato: %(result)s"
 
-msgid "The update failed at the step: %(step)s. Nothing was changed; the old version runs."
-msgstr "L'aggiornamento non è riuscito al passo: %(step)s. Nulla è stato modificato; la versione precedente funziona."
+msgid "The update failed (%(step)s). Nothing was changed; the old version runs."
+msgstr "L'aggiornamento non è riuscito (%(step)s). Nulla è stato modificato; la versione precedente funziona."
 
 msgid "The new version did not work (%(step)s). The old version was restored and runs."
 msgstr "La nuova versione non ha funzionato (%(step)s). La versione precedente è stata ripristinata e funziona."

@@ -33,6 +33,7 @@ the lock.
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -131,18 +132,85 @@ def save_attempts(attempts, path=STATE_FILE):
     os.replace(temporary, path)
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
 def fix_shebangs(venv_bin, built_prefix, final_prefix):
     """pip writes the interpreter path of the venv it runs in into new scripts: the built path becomes the final one.
-    Only the first line, only an exact ``#!<built>/bin/python`` prefix. Reads bytes only; runs nothing."""
+    Only the first line, only an exact ``#!<built>/bin/python`` prefix. Reads bytes only; runs nothing; never follows
+    a link (``O_NOFOLLOW``, security re-check L-A)."""
     old = f"#!{built_prefix}/bin/python".encode()
     new = f"#!{final_prefix}/bin/python".encode()
     for entry in Path(venv_bin).iterdir():
         if entry.is_symlink() or not entry.is_file():
             continue
-        data = entry.read_bytes()
+        descriptor = os.open(entry, os.O_RDONLY | NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as handle:
+            data = handle.read()
         first, newline, rest = data.partition(b"\n")
         if first.startswith(old):
-            entry.write_bytes(new + first[len(old):] + newline + rest)
+            descriptor = os.open(entry, os.O_WRONLY | os.O_TRUNC | NOFOLLOW)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(new + first[len(old):] + newline + rest)
+
+
+def links_of(folder):
+    """{relative path: link target} of every symbolic link below ``folder``."""
+    found = {}
+    for root, folders, files in os.walk(folder):
+        for name in folders + files:
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                found[os.path.relpath(path, folder)] = os.readlink(path)
+    return found
+
+
+def inspect_built(built, original):
+    """What the service user left in the built venv, checked by root before it takes the venv back (security re-check
+    L-A): no link that the original venv did not have with the same target (a link pointing into the venv itself is
+    allowed), no hard link, no special file. Raises ``UpdateFailed("copy")``."""
+    built = Path(built)
+    allowed = links_of(original)
+    for root, folders, files in os.walk(built):
+        for name in folders + files:
+            path = os.path.join(root, name)
+            relative = os.path.relpath(path, built)
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode):
+                target = os.readlink(path)
+                if allowed.get(relative) == target:
+                    continue
+                # The link text itself (not followed further): relative, and staying inside the venv.
+                resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
+                base = os.path.normpath(str(built))
+                inside = os.path.commonpath([resolved, base]) == base
+                if os.path.isabs(target) or not inside:
+                    raise UpdateFailed("copy")
+            elif stat.S_ISREG(info.st_mode):
+                if info.st_nlink > 1:
+                    raise UpdateFailed("copy")
+            elif not stat.S_ISDIR(info.st_mode):
+                raise UpdateFailed("copy")
+
+
+def tighten(built):
+    """After the venv is root's again: no write for group and others, no setuid or setgid bit, no POSIX ACL (removed
+    through the extended attributes, no tool needed); links are left alone (security re-check L-A)."""
+    acls = ("system.posix_acl_access", "system.posix_acl_default")
+    for root, folders, files in os.walk(built):
+        for name in [*folders, *files, None]:
+            path = root if name is None else os.path.join(root, name)
+            if name is not None and name in folders:
+                continue  # a folder is handled as ``root`` of its own walk step
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode):
+                continue
+            os.chmod(path, stat.S_IMODE(info.st_mode) & ~0o6022)
+            for attribute in acls if hasattr(os, "removexattr") else ():
+                try:
+                    os.removexattr(path, attribute, follow_symlinks=False)
+                except OSError:
+                    pass
 
 
 def folder_size(path):
@@ -234,7 +302,9 @@ class Updater:
             "install",
         )
         self.must(pip_as_service_user(python, self.new, ["check"]), "pip-check")
+        inspect_built(self.new, self.venv)
         self.must([CHOWN, "-R", "--no-dereference", "root:root", "--", str(self.new)], "copy")
+        tighten(self.new)
         installed = advisories.installed_packages([server_common.site_packages(self.new)])
         for package, (_installed, target, _ids) in targets.items():
             if installed.get(package) != target:
@@ -300,6 +370,8 @@ class Updater:
             self.stop()
         try:
             self.switch()
+            attempts[IN_PROGRESS]["phase"] = "switched"
+            save_attempts(attempts, self.attempts_file)
         except OSError:
             # Nothing was renamed, or only the first rename: put the old venv back where it belongs.
             if not os.path.lexists(self.venv) and os.path.lexists(self.previous):
@@ -321,18 +393,32 @@ class Updater:
         if not isinstance(record, dict):
             return None
         targets = {p: tuple(t) for p, t in (record.get("targets") or {}).items() if isinstance(t, list) and len(t) == 3}
-        try:
-            if not os.path.lexists(self.venv):
+        if not os.path.lexists(self.venv):
+            # Killed between the two renames, or during the rollback: the old venv back.
+            try:
                 for candidate in (self.previous, self.failed):
                     if os.path.lexists(candidate):
                         os.rename(candidate, self.venv)
                         break
-        except OSError:
-            pass
-        if not os.path.lexists(self.venv):
-            result = "rollback-failed"
+            except OSError:
+                pass
+            if not os.path.lexists(self.venv):
+                result = "rollback-failed"
+            else:
+                result = "rolled-back" if self.start_and_probe() else "rollback-failed"
+        elif record.get("phase") == "switched":
+            # The fix is installed: probe it; only a failing probe rolls back (security re-check L-C).
+            if self.locked():
+                result = "installed-locked"
+            elif self.start_and_probe():
+                result = "installed-locked" if self.locked() else "succeeded"
+            else:
+                result = "rolled-back" if self.roll_back() else "rollback-failed"
         else:
-            result = "rolled-back" if self.start_and_probe() else "rollback-failed"
+            # Killed before the switch: the old venv is in place, nothing changed.
+            shutil.rmtree(self.new, ignore_errors=True)
+            self.start_and_probe()
+            result = "failed"
         attempts.pop(IN_PROGRESS, None)
         self.finish(attempts, targets, result, "interrupted")
         return result
@@ -358,7 +444,7 @@ class Updater:
         recovered = self.recover(attempts)
         if recovered is not None:
             print(f"Completed an interrupted run: {recovered}.")
-            return 1
+            return 0 if recovered in ("succeeded", "installed-locked") else 1
         packages = packages if packages is not None else advisories.installed_packages(
             [server_common.site_packages(self.venv)]
         )

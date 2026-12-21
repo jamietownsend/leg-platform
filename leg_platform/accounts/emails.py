@@ -321,7 +321,7 @@ def send_security_update(address, result, step, package, installed, target, advi
             "installed-locked": gettext(
                 "The update was installed; the portal stays locked until you run sudo leg-unlock on the server."
             ),
-            "failed": gettext("The update failed at the step: %(step)s. Nothing was changed; the old version runs.")
+            "failed": gettext("The update failed (%(step)s). Nothing was changed; the old version runs.")
             % {"step": step_text} + " " + manual,
             "rolled-back": gettext(
                 "The new version did not work (%(step)s). The old version was restored and runs."

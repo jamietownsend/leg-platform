@@ -11163,8 +11163,8 @@ msgstr "Raison : faille grave %(advisories)s."
 msgid "Result: %(result)s"
 msgstr "Résultat : %(result)s"
 
-msgid "The update failed at the step: %(step)s. Nothing was changed; the old version runs."
-msgstr "La mise à jour a échoué à l'étape : %(step)s. Rien n'a été modifié ; l'ancienne version fonctionne."
+msgid "The update failed (%(step)s). Nothing was changed; the old version runs."
+msgstr "La mise à jour a échoué (%(step)s). Rien n'a été modifié ; l'ancienne version fonctionne."
 
 msgid "The new version did not work (%(step)s). The old version was restored and runs."
 msgstr "La nouvelle version n'a pas fonctionné (%(step)s). L'ancienne version a été rétablie et fonctionne."

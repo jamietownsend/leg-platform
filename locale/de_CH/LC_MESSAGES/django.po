@@ -11215,8 +11215,8 @@ msgstr "Grund: schwere Sicherheitslücke %(advisories)s."
 msgid "Result: %(result)s"
 msgstr "Ergebnis: %(result)s"
 
-msgid "The update failed at the step: %(step)s. Nothing was changed; the old version runs."
-msgstr "Das Update ist bei diesem Schritt fehlgeschlagen: %(step)s. Nichts wurde geändert; die alte Version läuft."
+msgid "The update failed (%(step)s). Nothing was changed; the old version runs."
+msgstr "Das Update ist fehlgeschlagen (%(step)s). Nichts wurde geändert; die alte Version läuft."
 
 msgid "The new version did not work (%(step)s). The old version was restored and runs."
 msgstr "Die neue Version hat nicht funktioniert (%(step)s). Die alte Version wurde wiederhergestellt und läuft."

@@ -5,11 +5,13 @@ the recovery of an interrupted run, the lock and the report. No command runs: th
 stand-ins; the venv is a temporary folder."""
 
 import json
+import os
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest import TestCase, mock
+from unittest import TestCase, mock, skipUnless
 
 from django.core import mail
 from django.core.management import call_command
@@ -290,6 +292,59 @@ class UpdaterTests(UpdaterBase):
         self.assertEqual(other.read_bytes(), b"#!/usr/bin/env python3\n")
 
 
+class BuiltVenvTests(UpdaterBase):
+    """Security re-check L-A: what the service user left in the built venv is checked before root takes it back."""
+
+    def built(self):
+        built = self.folder / "venv.new"
+        shutil.copytree(self.venv, built, symlinks=True)
+        return built
+
+    @skipUnless(hasattr(os, "symlink") and os.name == "posix", "symbolic links need POSIX")
+    def test_a_link_out_of_the_venv_is_refused(self):
+        built = self.built()
+        os.symlink("/etc/shadow", built / "bin" / "evil")
+        with self.assertRaises(security_update.UpdateFailed) as caught:
+            security_update.inspect_built(built, self.venv)
+        self.assertEqual(caught.exception.step, "copy")
+
+    @skipUnless(hasattr(os, "symlink") and os.name == "posix", "symbolic links need POSIX")
+    def test_links_of_the_original_and_inside_the_venv_are_allowed(self):
+        os.symlink("/usr/bin/python3", self.venv / "bin" / "python3")
+        built = self.built()
+        os.symlink("python3", built / "bin" / "python")
+        security_update.inspect_built(built, self.venv)
+
+    @skipUnless(hasattr(os, "link") and os.name == "posix", "hard links need POSIX")
+    def test_a_hard_link_is_refused(self):
+        built = self.built()
+        outside = self.folder / "outside.txt"
+        outside.write_text("x", encoding="utf-8")
+        os.link(outside, built / "bin" / "linked")
+        with self.assertRaises(security_update.UpdateFailed):
+            security_update.inspect_built(built, self.venv)
+
+    @skipUnless(os.name == "posix", "POSIX modes")
+    def test_write_bits_for_others_and_setuid_are_removed(self):
+        built = self.built()
+        script = built / "bin" / "tool"
+        script.write_text("x", encoding="utf-8")
+        os.chmod(script, 0o4777)
+        security_update.tighten(built)
+        self.assertEqual(stat.S_IMODE(os.lstat(script).st_mode), 0o755)
+
+    @skipUnless(hasattr(os, "symlink") and os.name == "posix", "symbolic links need POSIX")
+    def test_shebang_fixing_never_follows_a_link(self):
+        built = self.folder / "venv.new"
+        (built / "bin").mkdir(parents=True)
+        target = self.folder / "target"
+        content = f"#!{built}/bin/python".encode() + b"\n"
+        target.write_bytes(content)
+        os.symlink(target, built / "bin" / "linked")
+        security_update.fix_shebangs(built / "bin", built, self.venv)
+        self.assertEqual(target.read_bytes(), content)
+
+
 class RecoveryTests(UpdaterBase):
     """Security review of #51, L-1: a run killed during the switch is completed by the next one."""
 
@@ -310,6 +365,38 @@ class RecoveryTests(UpdaterBase):
         attempts = json.loads(self.attempts.read_text())
         self.assertNotIn(security_update.IN_PROGRESS, attempts)
         self.assertEqual(attempts["django==6.1.5"]["step"], "interrupted")
+
+    def test_after_the_switch_the_installed_fix_is_probed_not_rolled_back(self):
+        """Security re-check L-C."""
+        targets = {"django": ["6.1.4", "6.1.5", ["GHSA-aaaa-bbbb-cccc"]]}
+        self.attempts.write_text(json.dumps({security_update.IN_PROGRESS: {"targets": targets, "phase": "switched"}}),
+                                 encoding="utf-8")
+        shutil.copytree(self.venv, self.folder / "venv.prev")
+        self.write_metadata(self.venv, "django", "6.1.5")
+        runner = Runner(self)
+        self.assertEqual(self.updater(runner).main(), 0)
+        self.assertEqual(self.installed()["django"], "6.1.5")
+        self.assertTrue(any("security_update_report succeeded" in line for line in runner.joined()))
+
+    def test_after_the_switch_a_failing_probe_rolls_back(self):
+        targets = {"django": ["6.1.4", "6.1.5", ["GHSA-aaaa-bbbb-cccc"]]}
+        self.attempts.write_text(json.dumps({security_update.IN_PROGRESS: {"targets": targets, "phase": "switched"}}),
+                                 encoding="utf-8")
+        shutil.copytree(self.venv, self.folder / "venv.prev")
+        self.write_metadata(self.venv, "django", "6.1.5")
+        runner = Runner(self, fail={"probe_login_page": [1] * 9 + [0]})
+        self.assertEqual(self.updater(runner).main(), 1)
+        self.assertEqual(self.installed()["django"], "6.1.4")
+        self.assertTrue(any("security_update_report rolled-back" in line for line in runner.joined()))
+
+    def test_before_the_switch_the_old_venv_stays(self):
+        targets = {"django": ["6.1.4", "6.1.5", ["GHSA-aaaa-bbbb-cccc"]]}
+        self.attempts.write_text(json.dumps({security_update.IN_PROGRESS: {"targets": targets}}), encoding="utf-8")
+        (self.folder / "venv.new").mkdir()
+        runner = Runner(self)
+        self.assertEqual(self.updater(runner).main(), 1)
+        self.assertFalse((self.folder / "venv.new").exists())
+        self.assertTrue(any("security_update_report failed" in line for line in runner.joined()))
 
     def test_nothing_left_to_restore_is_reported(self):
         self.interrupted()
