@@ -561,6 +561,8 @@ class OneInstanceUpdateTests(UpdaterBase):
         self.assertTrue(sandboxed)
         for call in sandboxed:
             self.assertIn("--uid=leg-platform-stage", call)
+            # Security review of #59, M-1: no sandbox may bind an IP port (the Gunicorn port of another instance).
+            self.assertIn("--property=SocketBindDeny=any", call)
             self.assertIn(f"--property=WorkingDirectory={self.layout.app.as_posix()}", call)
         with_env = [call for call in sandboxed if any(part.startswith("--property=EnvironmentFile=") for part in call)]
         for call in with_env:

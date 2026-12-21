@@ -386,7 +386,8 @@ def ci_deployment_steps():
 
 
 class CiDeploymentCheckTests(SimpleTestCase):
-    """The stage step of the CI workflow differs from the production step only by APP_ENV (D-070).
+    """The stage step of the CI workflow differs from the production step only by APP_ENV and LEG_INSTANCE (D-070,
+    D-147).
 
     CI itself cannot run locally; the real settings module is checked for both environments in
     the child processes above (without the database checks), and this test keeps the workflow
@@ -400,6 +401,9 @@ class CiDeploymentCheckTests(SimpleTestCase):
         stage = next(value for name, value in steps.items() if "stage" in name)
         self.assertEqual(production[0].pop("APP_ENV"), "production")
         self.assertEqual(stage[0].pop("APP_ENV"), "stage")
+        # The instance identifier names the instance (D-147); the port stays the same.
+        self.assertEqual(production[0].pop("LEG_INSTANCE"), "production")
+        self.assertEqual(stage[0].pop("LEG_INSTANCE"), "stage")
         self.assertEqual(stage, production)
         self.assertEqual(stage[0]["EMAIL_MODE"], "graph")
         self.assertNotIn("EMAIL_ALLOWED_RECIPIENTS", stage[0])

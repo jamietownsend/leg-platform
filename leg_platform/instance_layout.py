@@ -7,7 +7,8 @@ folders, maintenance page, unit names, database name and accounts. A host with o
 scheme is the same. ``docs/DEPLOYMENT.md`` (section 2.7, "Naming scheme") lists the names.
 
 * The identifier is strict: a lowercase letter, then at most eleven lowercase letters or digits. No ``-``, ``_``,
-  ``.``, ``/``: it cannot leave a folder, needs no systemd escaping (``%i`` equals ``%I``) and is no SQL wildcard.
+  ``.``, ``/``: it cannot leave a folder, needs no systemd escaping (``%i`` equals ``%I``) and is no SQL wildcard. The
+  names of ``RESERVED`` are refused (they collide with host-level names).
 * The application takes its identifier from its environment file (``LEG_INSTANCE``, root-owned, 0600; D-147).
 * The root tools take it from the instance argument of their template unit (``%i``) or from the operator's command
   line and accept it only when it is listed in the root-owned registry ``REGISTRY`` (``read_registry``): a regular
@@ -22,6 +23,11 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 IDENTIFIER = re.compile(r"[a-z][a-z0-9]{0,11}")
+# Identifiers whose derived names collide with a host-level name of the scheme or with the single-instance names before
+# D-147 (security review of #59, L-3): leg-platform-lock, leg-platform-backup (old lock and status folders),
+# sites-available/leg-platform-default (the host's default server), /etc/leg-platform/instances (the registry),
+# /opt/leg-platform/app and /opt/leg-platform/venv (the old code and venv, present during the conversion).
+RESERVED = frozenset({"default", "lock", "backup", "instances", "app", "venv"})
 REGISTRY = PurePosixPath("/etc/leg-platform/instances")
 REGISTRY_MAX_BYTES = 4096
 REGISTRY_MAX_ENTRIES = 16
@@ -38,6 +44,8 @@ def validate_identifier(value):
         raise InstanceError(
             "An instance identifier is a lowercase letter followed by at most eleven lowercase letters or digits."
         )
+    if value in RESERVED:
+        raise InstanceError("This instance identifier is reserved: it collides with a name of the host.")
     return value
 
 

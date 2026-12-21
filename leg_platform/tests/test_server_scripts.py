@@ -270,7 +270,10 @@ class InstanceArgumentTests(TestCase):
         self.registry.write_text("# instances of this host\nstage\nproduction\n", encoding="ascii")
 
     def resolve(self, argv, app=None):
-        layout = instance_layout.layout(argv[0]) if argv and instance_layout.IDENTIFIER.fullmatch(argv[0]) else None
+        try:
+            layout = instance_layout.layout(argv[0]) if argv else None
+        except instance_layout.InstanceError:
+            layout = None
         app = app or (layout.app if layout else self.folder)
         with mock.patch.object(instance_layout, "read_registry",
                                lambda path, uid=0, check=True: instance_layout.parse_registry(
@@ -284,7 +287,7 @@ class InstanceArgumentTests(TestCase):
 
     def test_wrong_identifiers_are_refused(self):
         for value in ("", "../etc", "stage/../production", "Stage", "stage-1", "stage_1", "1stage", "stage\n",
-                      "a" * 13, "-stage", "stage production", "%i"):
+                      "a" * 13, "-stage", "stage production", "%i", "lock", "backup", "default"):
             with self.subTest(value=value), self.assertRaises(server_common.Refused):
                 self.resolve([value])
         with self.assertRaises(server_common.Refused):

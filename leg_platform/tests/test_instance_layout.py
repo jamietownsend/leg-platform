@@ -39,6 +39,16 @@ class IdentifierTests(TestCase):
         with self.assertRaises(InstanceError):
             instance_layout.layout("../etc")
 
+    def test_reserved_identifiers_are_refused(self):
+        # Security review of #59, L-3: names that collide with host-level names of the scheme or of the layout before
+        # D-147 (leg-platform-lock, leg-platform-backup, leg-platform-default, instances, /opt/leg-platform/app, venv).
+        for value in ("default", "lock", "backup", "instances", "app", "venv"):
+            with self.subTest(value=value), self.assertRaises(InstanceError):
+                instance_layout.validate_identifier(value)
+        with self.assertRaises(InstanceError):
+            instance_layout.parse_registry("stage\nlock\n")
+        self.assertEqual(instance_layout.validate_identifier("local"), "local")
+
 
 class SchemeTests(TestCase):
     def test_the_documented_names_of_an_instance(self):

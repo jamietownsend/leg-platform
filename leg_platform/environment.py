@@ -759,8 +759,8 @@ def parse_instance(env: Mapping[str, str], app_env: str) -> str:
     except instance_layout.InstanceError:
         # The value is not repeated (a malformed line could carry a secret into it).
         raise ImproperlyConfigured(
-            f"{INSTANCE_VARIABLE} must be a lowercase letter followed by at most eleven lowercase letters or digits. "
-            f"{WITHHELD_VALUE_NOTE}"
+            f"{INSTANCE_VARIABLE} must be a lowercase letter followed by at most eleven lowercase letters or digits, "
+            f"and not a reserved name (docs/DEPLOYMENT.md, section 2.7). {WITHHELD_VALUE_NOTE}"
         ) from None
     for variable, folder in (("STATE_DIRECTORY", layout.state_directory), ("LOGS_DIRECTORY", layout.logs_directory)):
         given = env.get(variable, "")

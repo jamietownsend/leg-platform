@@ -243,6 +243,9 @@ def sandboxed(layout, arguments, writable=None, environment_file=True):
         f"--property=WorkingDirectory={layout.app.as_posix()}",
         "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict",
         "--property=ProtectHome=yes", "--property=PrivateTmp=yes",
+        # No bind() on IP ports: a sandbox of one instance never takes the Gunicorn port of another (security review
+        # of #59, M-1; systemd.resource-control(5)). Outgoing connections (OSV.dev, PyPI, the probe) are connect().
+        "--property=SocketBindDeny=any",
         "--setenv=PYTHONDONTWRITEBYTECODE=1",
     ]
     if environment_file:

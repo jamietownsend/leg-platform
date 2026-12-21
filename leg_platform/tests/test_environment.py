@@ -781,7 +781,7 @@ class InstanceTests(SimpleTestCase):
         self.assertEqual(config.log_directory, "/var/log/leg-platform-stage")
 
     def test_an_invalid_identifier_is_refused_and_not_repeated(self):
-        for value in ("../etc", "Stage", "stage-1", "a" * 13, "stage\x00", "secret_value_42"):
+        for value in ("../etc", "Stage", "stage-1", "a" * 13, "stage\x00", "secret_value_42", "lock", "default"):
             with self.subTest(value=value):
                 with self.assertRaises(ImproperlyConfigured) as raised:
                     load_environment(make_env(LEG_INSTANCE=value))
