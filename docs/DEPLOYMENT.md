@@ -630,7 +630,7 @@ ls -l /etc/nginx/sites-enabled/ /etc/nginx/conf.d/
 ```
 
 * **STOP** if nginx is older than 1.19.4.
-* nginx must run its workers as `www-data`, the member of the socket groups `leg-web-<ID>` (2.7, 8.1): `grep -E '^\s*user\s' /etc/nginx/nginx.conf` prints `user www-data;` (**UNVERIFIED** for the Ubuntu package; the official package sources could not be read on 2026-12-21). Another user: **STOP** and ask. After a group membership changed (`usermod` of 2.7, 12.9), `sudo systemctl reload nginx`: nginx calls `initgroups` for the worker user each time it starts a worker (`src/os/unix/ngx_process_cycle.c`), and a reload starts new workers.
+* nginx must run its workers as `www-data`, the member of the socket groups `leg-web-<ID>` (2.7, 8.1): `grep -E '^\s*user\s' /etc/nginx/nginx.conf` prints `user www-data;` (**UNVERIFIED** for the Ubuntu package; the official package sources could not be read on 2026-12-21). Another user: **STOP** and ask. No other service may run as `www-data` (it could reach every instance socket with forged forwarded headers): `ps -o user=,comm= -u www-data` lists only `nginx` workers; anything else (php-fpm, fcgiwrap of another site): **STOP** and ask. After a group membership changed (`usermod` of 2.7, 12.9), `sudo systemctl reload nginx`: nginx calls `initgroups` for the worker user each time it starts a worker (`src/os/unix/ngx_process_cycle.c`), and a reload starts new workers.
 * **Other sites on this nginx (host).** On a fresh host the only enabled site is the distribution's placeholder `default`: remove it (`sudo rm -f /etc/nginx/sites-enabled/default`). On a host that already serves other sites (for example the static homepage of the website, `leg-ittigen.ch` and `www` on the Ittigen host) leave every file of them as it is: no step of this runbook edits, moves or removes them, and every change is followed by `nginx -t` before `reload`. Record the enabled sites before and after (`ls -l /etc/nginx/sites-enabled/`) in the hand-over.
 * DNS for `<HOST>` must point to this server (O-3) before the certificate is requested.
 * A host that the internet cannot reach (e.g. a rehearsal VM behind NAT) cannot pass HTTP-01. Use DNS-01 by hand instead: install certbot as in the next bullet, then `sudo certbot certonly --manual --preferred-challenges dns -d <HOST> --register-unsafely-without-email --agree-tos --no-eff-email` (an email address only with the owner's consent, as below), add the TXT record `_acme-challenge.<HOST>` it names at the DNS provider, check it with `dig +short TXT _acme-challenge.<HOST>` (package `bind9-dnsutils`, or from another machine), continue, then delete the record. No A record and no temporary nginx configuration are needed. Such a certificate does **not** renew by itself (the renewal timer fails for it): repeat within 90 days. Never use it for production.
@@ -2043,7 +2043,7 @@ echo "Removing instance: $id"
 
 1. Stop and disable everything of the instance:
    ```bash
-   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances || exit 2
+   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances && [ "$(grep -cvE '^[[:space:]]*(#|$)' /etc/leg-platform/instances)" -ge 2 ] || exit 2
    systemctl disable --now "leg-lock@$id.path" "leg-platform-tasks@$id.timer" "leg-security-update@$id.timer" "leg-backup@$id.timer" "leg-housekeeping-backup@$id.timer" "leg-housekeeping-cleanup@$id.timer"
    systemctl list-units "leg-*@$id.*" --state=active      # wait until only the web socket, web, mail and importer are listed
    systemctl disable --now "leg-platform-web@$id.socket" "leg-platform-web@$id.service" "leg-platform-mail@$id.service" "leg-platform-imports@$id.service"
@@ -2051,21 +2051,21 @@ echo "Removing instance: $id"
    ```
 2. nginx: remove its site, snippet and zone lines (other sites are not touched), then reload. The certificate of its host name: `certbot delete --cert-name <HOST>` only with the owner's approval.
    ```bash
-   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances || exit 2
+   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances && [ "$(grep -cvE '^[[:space:]]*(#|$)' /etc/leg-platform/instances)" -ge 2 ] || exit 2
    rm -f -- "/etc/nginx/sites-enabled/leg-platform-$id" "/etc/nginx/sites-available/leg-platform-$id" "/etc/nginx/snippets/leg-platform-$id-proxy.conf"
    sed -i "/zone=leg_requests_$id:/d; /zone=leg_uploads_$id:/d" /etc/nginx/conf.d/00-leg-platform.conf
    nginx -t && systemctl reload nginx
    ```
 3. Last dump kept outside the server per O-13 if the owner wants it. Then the operator types the identifier a **second** time; only an equal answer drops the database and the accounts:
    ```bash
-   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances || exit 2
+   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances && [ "$(grep -cvE '^[[:space:]]*(#|$)' /etc/leg-platform/instances)" -ge 2 ] || exit 2
    read -r -p "Type the identifier again to drop its database: " again
    [ "$again" = "$id" ] || { echo "mismatch, nothing dropped" >&2; exit 2; }
    mariadb -e "DROP DATABASE \`leg_platform_$id\`; DROP USER 'leg_platform_$id'@'127.0.0.1'; DROP USER 'leg-backup-$id'@'localhost'"
    ```
 4. Folders, then users, then the registry line:
    ```bash
-   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances || exit 2
+   set -euo pipefail; : "${id:?set id first (guard of 12.9)}"; [[ "$id" =~ ^[a-z][a-z0-9]{0,11}$ ]] && [ "$id" != production ] && grep -qxF -- "$id" /etc/leg-platform/instances && [ "$(grep -cvE '^[[:space:]]*(#|$)' /etc/leg-platform/instances)" -ge 2 ] || exit 2
    for path in "/opt/leg-platform/$id" "/var/lib/leg-platform-$id" "/var/log/leg-platform-$id" "/var/lib/leg-platform-lock-$id" \
        "/var/lib/leg-platform-backup-$id" "/var/lib/leg-security-update-$id" "/var/backups/leg-platform-$id" "/var/www/leg-platform-$id" \
        "/etc/leg-platform/$id.env" "/etc/systemd/system/leg-platform-web@$id.service.d"; do
@@ -2074,7 +2074,7 @@ echo "Removing instance: $id"
      rm -rf -- "$path"
    done
    systemctl daemon-reload
-   find / -xdev \( -user "leg-platform-$id" -o -user "leg-backup-$id" \) -print    # must print nothing, else STOP
+   [ -z "$(find / -xdev \( -user "leg-platform-$id" -o -user "leg-backup-$id" \) -print -quit)" ] || { echo "files of the instance remain: STOP" >&2; exit 2; }
    gpasswd -d www-data "leg-web-$id"; groupdel "leg-web-$id"; systemctl reload nginx
    userdel "leg-platform-$id"; userdel "leg-backup-$id"
    sed -i "/^$id\$/d" /etc/leg-platform/instances && stat -c '%a %U:%G' /etc/leg-platform/instances   # 644 root:root
@@ -2122,7 +2122,7 @@ No secret values. Contents:
 * **F-12 (UNVERIFIED until V70 to V75 ran on stage):** the lock of the portal (12.6, D-145): `leg-lock@<ID>.path` and `leg-lock@<ID>.service` with their hardening (in particular `systemctl` and `systemd-run` from a unit with `PrivateNetwork=yes`, `NoNewPrivileges=yes` and only `CAP_DAC_OVERRIDE`), `ConditionPathExists=!` across a reboot and `needrestart`, the nginx `if`/`error_page` maintenance page, `leg-unlock`.
 * **F-13 (accepted by design, D-145):** the service user can ask for the lock (kill switch and automatic lock). A compromised web process can therefore stop the portal (denial of service), never unlock it or start anything else.
 * **F-14 (residual, D-145):** the check depends on the data of OSV.dev: an advisory without a CVSS vector, or with a vector lower than the truth, is not severe; a false alarm is accepted only at the unlock (`--accept-advisory`).
-* **F-15 (UNVERIFIED until 12.8 and V80 to V84 ran on stage; D-147):** two instances on one host: the template units with `%i` in every line that uses it (V82), `Group=` without `User=` in `leg-lock@.service` and the group of the lock folder and files, `StateDirectoryMode=0700` and `0750` on existing folders, the instance registry read by the root tools, `leg-manage <ID>` and `leg-unlock <ID>`, the zones and server blocks per instance next to another site on the same nginx, the conversion with the database copy (12.8 step 4) and the data checks of step 11, the isolation of V80 and the independence of V81, `SocketBindDeny=any` and the port drop-in (V84: the bind of another instance's port refused, outgoing connections and name lookups unaffected, accepted by `systemd-run`).
+* **F-15 (UNVERIFIED until 12.8 and V80 to V84 ran on stage; D-147):** two instances on one host: the template units with `%i` in every line that uses it (V82), `Group=` without `User=` in `leg-lock@.service` and the group of the lock folder and files, `StateDirectoryMode=0700` and `0750` on existing folders, the instance registry read by the root tools, `leg-manage <ID>` and `leg-unlock <ID>`, the zones and server blocks per instance next to another site on the same nginx, the conversion with the database copy (12.8 step 4) and the data checks of step 11, the isolation of V80 and the independence of V81, `SocketBindDeny=any` (V84: no TCP bind, outgoing connections and name lookups unaffected, accepted by `systemd-run`), the web Unix socket per instance with socket activation, `%i` in `SocketGroup=`, `RemoveOnStop=` and nginx running as `www-data` (V80, V84: another instance's socket refused).
 * **F-16 (closed, D-147, owner decision 2026-12-21):** an instance could reach the other's Gunicorn on `127.0.0.1` past nginx. Gunicorn now listens only on a Unix socket per instance that only nginx can open (8.1, V84).
 * The security-relevant parts (hardening, proxy headers, secrets handling) are reviewed by the `security-reviewer` and by a human before use (D-019, D-074).
 
