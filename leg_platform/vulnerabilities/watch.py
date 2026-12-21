@@ -77,7 +77,7 @@ def run(now=None, force=False, packages=None, finder=None, kev=None):
     try:
         installed = packages if packages is not None else advisories.installed_packages()
         findings = finder(installed)
-        accepted = lock.accepted_advisories()
+        accepted = lock.instance_accepted_advisories()
         kev_set = frozenset()
         if any(category(f, accepted) in (PATCH, URGENT) for f in findings):
             try:
@@ -116,7 +116,7 @@ def _failed(now, reason):
 def _succeeded(now, findings, accepted, kev_known):
     to_lock = []
     # The automatic lock needs the request folder (docs/DEPLOYMENT.md 12.6); without it the urgent mail says so.
-    lock_possible = lock.can_request()
+    lock_possible = lock.instance_can_request()
     with transaction.atomic():
         row = SecurityWatch.objects.select_for_update().get(pk=1)
         state = _state(row)
@@ -151,7 +151,7 @@ def _succeeded(now, findings, accepted, kev_known):
         row.state = state
         row.save(update_fields=["state"])
         _queue_mail(state)
-    if to_lock and lock_possible and not lock.is_locked():
+    if to_lock and lock_possible and not lock.instance_is_locked():
         try:
             request_lock(cause=automatic_cause(to_lock[0]), actor=None)
         except lock.LockUnavailable:
@@ -231,7 +231,7 @@ def request_lock(cause, actor):
     """
     from leg_platform.accounts import emails
 
-    if not lock.can_request():
+    if not lock.instance_can_request():
         raise lock.LockUnavailable
     address = recipient()
     mailed = None
@@ -249,5 +249,5 @@ def request_lock(cause, actor):
         detail = "kill switch"
     with transaction.atomic():
         security_log.record(SecurityEvent.Event.SECURITY_LOCK_REQUESTED, actor=actor, detail=detail)
-    lock.request_lock()
+    lock.instance_request_lock()
     return mailed

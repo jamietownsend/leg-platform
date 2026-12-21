@@ -2,8 +2,10 @@
 portal is locked or a lock was asked for, before Django handles the request (no session, no database).
 
 nginx serves the same maintenance page while locked, and the services are stopped; this barrier covers the seconds
-between the request and the stop, and a web process that someone starts by hand. The page is the file the installation
-wrote (``maintenance.INSTALLED``), read once per process; without it a short fixed text is served (never the portal).
+between the request and the stop, and a web process that someone starts by hand. The lock files and the page are those
+of this instance (``settings.INSTANCE_LAYOUT``, D-147); without a layout every request is refused (fail closed). The
+page is the file the installation wrote (``layout.maintenance_page``), read once per process; without it a short fixed
+text is served (never the portal).
 """
 
 from django.conf import settings
@@ -20,9 +22,19 @@ COMMON_HEADERS = [
 _page = None
 
 
-def _load_page(path=None):
+def _installed_page():
     try:
-        with open(path or maintenance.INSTALLED, "rb") as handle:
+        return lock.configured().maintenance_page
+    except Exception:  # noqa: BLE001 - no layout: the fixed text
+        return None
+
+
+def _load_page(path=None):
+    path = path or _installed_page()
+    if path is None:
+        return None
+    try:
+        with open(path, "rb") as handle:
             data = handle.read(maintenance.MAX_BYTES + 1)
     except OSError:
         return None
@@ -49,7 +61,7 @@ def response():
 class LockGate:
     def __init__(self, application, is_locked=None):
         self.application = application
-        self.is_locked = is_locked or lock.is_locked
+        self.is_locked = is_locked or lock.instance_is_locked
 
     def __call__(self, environ, start_response):
         if not self.is_locked():
@@ -65,7 +77,7 @@ class AsgiLockGate:
 
     def __init__(self, application, is_locked=None):
         self.application = application
-        self.is_locked = is_locked or lock.is_locked
+        self.is_locked = is_locked or lock.instance_is_locked
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") not in ("http", "websocket") or not self.is_locked():

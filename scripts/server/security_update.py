@@ -1,17 +1,19 @@
-"""Automatic patch update with rollback (D-145, stage 1). Run as root by ``leg-security-update.service`` (hourly timer),
-or by hand: ``sudo systemctl start leg-security-update.service``.
+"""Automatic patch update with rollback of ONE instance (D-145 stage 1, D-147). Run as root by
+``leg-security-update@<instance>.service`` (hourly timer of the instance; ``ExecStart=... %i``), or by hand:
+``sudo systemctl start leg-security-update@<instance>.service``. Each instance has its own venv, attempts file and run
+lock; the update of one never stops, starts or changes another.
 
 It never trusts anything the application wrote: it reads the installed packages from the metadata of the venv itself
 (system Python, no code of the venv runs for that) and asks OSV.dev itself. **No code of the venv runs as root**
 (security review of #51, M-1): pip and every check run as the service user in a transient sandboxed unit; root only
 copies, changes owners, renames and starts or stops units.
 
-1. Severe advisories (``advisories.is_severe``; accepted false alarms of ``lock.ACCEPTED_FILE`` left out) of a package
+1. Severe advisories (``advisories.is_severe``; accepted false alarms of ``layout.accepted_file`` left out) of a package
    whose every severe advisory has a fix in the same release line: the target is the highest of those fixed versions
    (the lowest version that fixes all of them). Asked again at OSV.dev: a target that is itself severe is replaced by
    its own fix in the line (at most ``MAX_HOPS`` times), else nothing is installed for that package. A package with a
    severe advisory without such a fix is left to the mail and the lock of the application (stage 2).
-2. A target that was tried before (``STATE_FILE``) is not tried again: one attempt and one mail per target.
+2. A target that was tried before (``layout.attempts_file``) is not tried again: one attempt and one mail per target.
 3. Build: enough free disk (``DISK_MARGIN``); copy the venv (``cp -a``) to ``venv.new``; give it to the service user;
    as the service user ``pip install --index-url https://pypi.org/simple/ --no-deps --only-binary=:all: <name>==<target>``
    for exactly the chosen packages (no pip configuration file, a wheel only: no build step runs code of the package)
@@ -20,11 +22,12 @@ copies, changes owners, renames and starts or stops units.
 4. Check with the new venv as the service user: ``check --deploy --fail-level WARNING`` and the start lock
    ``migrate --check --database=default``.
 5. Switch: record "in progress"; stop web, mail, importer and tasks; ``venv`` -> ``venv.prev``, ``venv.new`` -> ``venv``;
-   start them; the login page must answer on the local Gunicorn (``probe_login_page``). On any failure: stop, put the
+   start them; the login page must answer on the Unix socket of the instance's Gunicorn (``probe_login_page``). On any failure: stop, put the
    old venv back, start, probe again. A run that was killed in between is completed at the start of the next one.
 6. While the portal is locked (12.6; checked again before every start) nothing is started; ``leg-unlock`` does that,
    and the new venv is kept (never a rollback to the vulnerable one).
-7. One mail and one security event per package with a result (``security_update_report`` through ``leg-manage``).
+7. One mail and one security event per package with a result (``security_update_report`` through
+   ``leg-manage <instance>``).
 
 Exit codes: 0 nothing to do or succeeded, 1 failed (old venv kept or restored), 3 another run (or leg-unlock) holds
 the lock.
@@ -47,16 +50,12 @@ import server_common  # noqa: E402
 
 from leg_platform.vulnerabilities import advisories, lock  # noqa: E402
 
-VENV = server_common.VENV
-STATE_DIRECTORY = Path("/var/lib/leg-security-update")
-STATE_FILE = STATE_DIRECTORY / "attempts.json"
 IN_PROGRESS = "_in_progress"
 MAX_HOPS = 3
 PROBE_SECONDS = 90
 # Free space before the copy: twice the venv plus this margin (up to four copies exist for a moment, security review).
 DISK_MARGIN = 512 * 1024 * 1024
 INDEX_URL = "https://pypi.org/simple/"
-SERVICE_USER = "leg-platform"
 CP = "/usr/bin/cp"
 CHOWN = "/usr/bin/chown"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
@@ -118,7 +117,7 @@ def valid_target(package, installed, target):
     return bool(advisories.PACKAGE_NAME.fullmatch(package) and advisories.same_line(installed, target))
 
 
-def load_attempts(path=STATE_FILE):
+def load_attempts(path):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -126,7 +125,7 @@ def load_attempts(path=STATE_FILE):
     return data if isinstance(data, dict) else {}
 
 
-def save_attempts(attempts, path=STATE_FILE):
+def save_attempts(attempts, path):
     path = Path(path)
     temporary = path.with_name("." + path.name + ".tmp")
     temporary.write_text(json.dumps(attempts, indent=1, sort_keys=True), encoding="utf-8")
@@ -235,31 +234,40 @@ def folder_size(path):
     return total
 
 
-def sandboxed(arguments, writable=None, environment_file=True):
-    """A command as the service user in a transient unit (like ``leg-manage web``): never as root."""
+def sandboxed(layout, arguments, writable=None, environment_file=True, socket_group=False):
+    """A command as the service user of the instance in a transient unit (like ``leg-manage <instance> web``): never
+    as root, never as the service user of another instance."""
     command = [
         SYSTEMD_RUN, "--quiet", "--wait", "--collect", "--pipe",
-        f"--uid={SERVICE_USER}", f"--gid={SERVICE_USER}",
-        "--property=WorkingDirectory=/opt/leg-platform/app",
+        f"--uid={layout.service_user}", f"--gid={layout.service_user}",
+        f"--property=WorkingDirectory={layout.app.as_posix()}",
         "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict",
         "--property=ProtectHome=yes", "--property=PrivateTmp=yes",
+        # No bind() on IP ports: a sandbox of one instance never takes the Gunicorn port of another (security review
+        # of #59, M-1; systemd.resource-control(5)). Outgoing connections (OSV.dev, PyPI, the probe) are connect().
+        "--property=SocketBindDeny=any",
         "--setenv=PYTHONDONTWRITEBYTECODE=1",
     ]
     if environment_file:
-        command += ["--property=EnvironmentFile=/etc/leg-platform/app.env", "--property=StateDirectory=leg-platform"]
+        command += [f"--property=EnvironmentFile={layout.environment_file.as_posix()}",
+                    f"--property=StateDirectory={layout.state_name}", "--property=StateDirectoryMode=0700"]
     if writable:
         command.append(f"--property=ReadWritePaths={writable}")
+    if socket_group:
+        # Only the probe may connect to the Unix socket of this instance's Gunicorn (D-147): its group, nothing more.
+        command.append(f"--property=SupplementaryGroups={layout.socket_group}")
     return command + list(arguments)
 
 
-def as_service_user(python, arguments):
-    """A manage.py call with ``python`` as the service user."""
-    return sandboxed([str(python), "manage.py", *arguments])
+def as_service_user(layout, python, arguments, socket_group=False):
+    """A manage.py call with ``python`` as the service user of the instance."""
+    return sandboxed(layout, [str(python), "manage.py", *arguments], socket_group=socket_group)
 
 
-def pip_as_service_user(python, venv, arguments):
+def pip_as_service_user(layout, python, venv, arguments):
     """pip of the new venv as the service user, writable only there; no configuration file, no proxy settings."""
     return sandboxed(
+        layout,
         ["/usr/bin/env", "-i", f"PIP_CONFIG_FILE={os.devnull}", "PATH=/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE=1",
          str(python), "-I", "-m", "pip", *arguments],
         writable=str(venv), environment_file=False,
@@ -267,18 +275,18 @@ def pip_as_service_user(python, venv, arguments):
 
 
 class Updater:
-    def __init__(self, runner=subprocess.run, finder=None, sleep=time.sleep, venv=VENV, attempts_file=STATE_FILE,
-                 accepted_file=None, state=None, free_space=None):
+    def __init__(self, layout, runner=subprocess.run, finder=None, sleep=time.sleep, free_space=None):
+        self.layout = layout
         self.runner = runner
         self.finder = finder or advisories.find
         self.sleep = sleep
-        self.venv = Path(venv)
+        self.venv = Path(layout.venv)
         self.new = self.venv.with_name(self.venv.name + ".new")
         self.previous = self.venv.with_name(self.venv.name + ".prev")
         self.failed = self.venv.with_name(self.venv.name + ".failed")
-        self.attempts_file = attempts_file
-        self.accepted_file = accepted_file
-        self.state = Path(state or lock.LOCK_STATE)
+        self.attempts_file = Path(layout.attempts_file)
+        self.accepted_file = Path(layout.accepted_file)
+        self.state = Path(layout.lock_state)
         self.free_space = free_space or (lambda path: shutil.disk_usage(path).free)
 
     def run(self, arguments):
@@ -302,17 +310,18 @@ class Updater:
         if self.free_space(self.venv.parent) < 2 * folder_size(self.venv) + DISK_MARGIN:
             raise UpdateFailed("disk")
         self.must([CP, "-a", "--", str(self.venv), str(self.new)], "copy")
-        self.must([CHOWN, "-R", "--no-dereference", f"{SERVICE_USER}:{SERVICE_USER}", "--", str(self.new)], "copy")
+        user = self.layout.service_user
+        self.must([CHOWN, "-R", "--no-dereference", f"{user}:{user}", "--", str(self.new)], "copy")
         python = self.new / "bin" / "python"
         pins = [f"{package}=={target}" for package, (_installed, target, _ids) in sorted(targets.items())]
         self.must(
-            pip_as_service_user(python, self.new, [
+            pip_as_service_user(self.layout, python, self.new, [
                 "install", "--isolated", "--no-input", "--disable-pip-version-check", "--no-cache-dir",
                 "--index-url", INDEX_URL, "--no-deps", "--only-binary=:all:", "--", *pins,
             ]),
             "install",
         )
-        self.must(pip_as_service_user(python, self.new, ["check"]), "pip-check")
+        self.must(pip_as_service_user(self.layout, python, self.new, ["check"]), "pip-check")
         inspect_built(self.new, self.venv)
         self.must([CHOWN, "-R", "--no-dereference", "root:root", "--", str(self.new)], "copy")
         tighten(self.new)
@@ -324,27 +333,28 @@ class Updater:
 
     def check(self):
         python = self.new / "bin" / "python"
-        self.must(as_service_user(python, ["check", "--deploy", "--fail-level", "WARNING"]), "check-deploy")
-        self.must(as_service_user(python, ["migrate", "--check", "--database=default"]), "migrate-check")
+        self.must(as_service_user(self.layout, python, ["check", "--deploy", "--fail-level", "WARNING"]),
+                  "check-deploy")
+        self.must(as_service_user(self.layout, python, ["migrate", "--check", "--database=default"]), "migrate-check")
 
     def probe(self):
         python = self.venv / "bin" / "python"
         deadline = PROBE_SECONDS
         while deadline > 0:
-            if self.run(as_service_user(python, ["probe_login_page"])) == 0:
+            if self.run(as_service_user(self.layout, python, ["probe_login_page"], socket_group=True)) == 0:
                 return True
             self.sleep(10)
             deadline -= 10
         return False
 
     def stop(self):
-        self.run([server_common.SYSTEMCTL, "stop", *server_common.STOPPED_UNITS])
+        self.run([server_common.SYSTEMCTL, "stop", *self.layout.stopped_units])
 
     def start_and_probe(self):
         """Start and probe unless the portal is locked now (then nothing starts; counted as fine)."""
         if self.locked():
             return True
-        return self.run([server_common.SYSTEMCTL, "start", *server_common.STARTED_UNITS]) == 0 and self.probe()
+        return self.run([server_common.SYSTEMCTL, "start", *self.layout.started_units]) == 0 and self.probe()
 
     def switch(self):
         if os.path.lexists(self.previous):
@@ -447,8 +457,8 @@ class Updater:
 
     def report(self, targets, result, step):
         for package, (installed, target, ids) in sorted(targets.items()):
-            arguments = [server_common.LEG_MANAGE, "web", "security_update_report", result, package, installed,
-                         target, *ids]
+            arguments = server_common.leg_manage(self.layout, "security_update_report", result, package, installed,
+                                                 target, *ids)
             if step:
                 arguments += ["--step", step]
             self.run(arguments)
@@ -481,13 +491,14 @@ class Updater:
         return 0 if result in ("succeeded", "installed-locked") else 1
 
 
-def main(argv=None):
-    STATE_DIRECTORY.mkdir(mode=0o700, exist_ok=True)
-    with server_common.run_lock() as held:
+def main(argv):
+    layout = server_common.resolve_or_exit(argv)
+    Path(layout.update_state_directory).mkdir(mode=0o700, exist_ok=True)
+    with server_common.run_lock(layout.run_lock) as held:
         if not held:
-            print("Another update run or leg-unlock is active.")
+            print(f"Another update run or leg-unlock of {layout.identifier} is active.")
             return 3
-        return Updater().main()
+        return Updater(layout).main()
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from leg_platform.environment import (
     security_settings,
     silenced_system_checks,
 )
+from leg_platform import instance_layout
 from leg_platform.branding import instance_static_directory, load_branding
 from leg_platform.addresses.storage import DIRECTORY_ALIAS, directory_database
 
@@ -41,6 +42,9 @@ INSTANCE_NAME = ENVIRONMENT.instance_name
 INSTANCE_PRIVACY_URL = ENVIRONMENT.instance_privacy_url
 INSTANCE_WEBSITE_URL = ENVIRONMENT.instance_website_url
 INSTANCE_BRANDING = load_branding(os.environ)
+# The host-level paths of this instance (D-147): lock files and maintenance page (D-145), dump status (D-119). Derived
+# from LEG_INSTANCE of the root-owned environment file, never from data the application writes.
+INSTANCE_LAYOUT = instance_layout.layout(ENVIRONMENT.instance)
 
 # Application definition
 

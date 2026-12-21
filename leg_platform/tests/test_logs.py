@@ -147,8 +147,9 @@ class EnvironmentTests(SimpleTestCase):
 
     def test_the_defaults(self):
         self.assertTrue(self.parse().replace("\\", "/").endswith("/.leg-platform-dev/logs"))
-        self.assertEqual(self.parse(app_env="production"), "/var/log/leg-platform")
-        self.assertEqual(self.parse(app_env="stage"), "/var/log/leg-platform")
+        self.assertEqual(environment.parse_log_directory({}, "production", "production"),
+                         "/var/log/leg-platform-production")
+        self.assertEqual(environment.parse_log_directory({}, "stage", "stage"), "/var/log/leg-platform-stage")
 
     def test_off_turns_the_files_off(self):
         self.assertEqual(self.parse("off"), "")

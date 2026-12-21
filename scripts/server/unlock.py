@@ -1,17 +1,19 @@
-"""Unlock the portal (D-145): ``sudo leg-unlock`` over SSH, after the update. The only way back; the application cannot.
+"""Unlock ONE instance of the portal (D-145, D-147): ``sudo leg-unlock <instance>`` over SSH, after the update. The only
+way back; the application cannot. Every other instance of the host is left as it is.
 
 1. Ask OSV.dev again for every installed package of the virtual environment (read from its package metadata with the
-   system Python; no code of the environment runs as root). While a package has a severe advisory (the rule of
+   system Python; no code of the environment runs as root) of this instance. While a package has a severe advisory (the rule of
    ``advisories.is_severe``), refuse.
 2. A false alarm: ``--accept-advisory <ID>`` (repeatable) names the advisory; it is written to the root-owned list
-   ``lock.ACCEPTED_FILE``, which the hourly check also reads (the advisory is then neither mailed as severe nor locks
+   ``layout.accepted_file`` of this instance (0640, group of its service user), which its hourly check also reads (the advisory is then neither mailed as severe nor locks
    again). Only an advisory that is severe now can be accepted.
 3. OSV.dev cannot be reached: refused, unless ``--without-check`` (the operator takes the responsibility; recorded).
-4. Remove the request flag and the lock state, start web, mail worker and import worker (the setup runs first if it is
-   not active), record ``security_lock_released``.
+4. Remove the request flag and the lock state of this instance, start its web, mail worker and import worker (its setup
+   runs first if it is not active), record ``security_lock_released``.
 
 Exit codes: 0 unlocked (or not locked), 1 refused (severe advisory), 2 refused (check failed, request flag not
-removable, or wrong use), 3 refused (unexpected error of the check). The portal stays locked on every refusal.
+removable, unknown instance, or wrong use), 3 refused (unexpected error of the check). The portal stays locked on
+every refusal.
 """
 
 import argparse
@@ -28,7 +30,7 @@ from leg_platform.vulnerabilities import advisories, lock  # noqa: E402
 
 
 def parse(argv):
-    parser = argparse.ArgumentParser(prog="leg-unlock", description="Unlock the portal after the update (D-145).")
+    parser = argparse.ArgumentParser(prog="leg-unlock", description="Unlock one instance after the update (D-145).")
     parser.add_argument(
         "--accept-advisory", action="append", default=[], metavar="ID",
         help="Accept this severe advisory as a false alarm (repeatable). Recorded in the root-owned list.",
@@ -44,17 +46,27 @@ def remaining_severe(findings, accepted):
     return [f for f in findings if f.severe and not ({f.advisory, *f.aliases} & accepted)]
 
 
-def write_accepted(path, ids):
-    """Add ``ids`` to the root-owned list (atomic rewrite, mode 0644: the service user reads it)."""
+def service_gid(layout):
+    """The group of the service user of the instance (the accepted list is readable for it only)."""
+    import grp  # POSIX only; the tests pass the group themselves
+
+    return grp.getgrnam(layout.service_user).gr_gid
+
+
+def write_accepted(path, ids, gid=None):
+    """Add ``ids`` to the root-owned list (atomic rewrite, mode 0640, group of the service user of the instance: it
+    reads the list, the other instance and other users do not)."""
     path = Path(path)
     current = set(lock.accepted_advisories(path))
     combined = sorted(current | set(ids))
     temporary = path.with_name("." + path.name + ".tmp")
     if os.path.lexists(temporary):
         os.unlink(temporary)
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o640)
+    if gid is not None:
+        os.fchown(descriptor, -1, gid)  # the owner stays root (the creator); only the group changes
     if hasattr(os, "fchmod"):
-        os.fchmod(descriptor, 0o644)  # whatever the umask of sudo is (security review)
+        os.fchmod(descriptor, 0o640)  # whatever the umask of sudo is (security review)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write("".join(f"{advisory}\n" for advisory in combined))
         handle.flush()
@@ -62,17 +74,17 @@ def write_accepted(path, ids):
     os.replace(temporary, path)
 
 
-def main(argv=None, runner=subprocess.run, finder=None, packages=None, state=None, request=None, accepted_file=None):
+def main(argv, layout, runner=subprocess.run, finder=None, packages=None, gid=None):
     options = parse(argv or [])
-    state = Path(state or lock.LOCK_STATE)
-    request = Path(request or lock.REQUEST_FLAG)
-    accepted_file = Path(accepted_file or lock.ACCEPTED_FILE)
+    state = Path(layout.lock_state)
+    request = Path(layout.request_flag)
+    accepted_file = Path(layout.accepted_file)
     for advisory in options.accept_advisory:
         if not lock.ADVISORY_LINE.fullmatch(advisory):
             print(f"Not an advisory identifier: {advisory!r}", file=sys.stderr)
             return 2
     if not os.path.lexists(state) and not os.path.lexists(request):
-        print("The portal is not locked.")
+        print(f"The portal {layout.identifier} is not locked.")
         return 0
     detail = ""
     if options.without_check:
@@ -81,7 +93,7 @@ def main(argv=None, runner=subprocess.run, finder=None, packages=None, state=Non
     else:
         try:
             installed = packages if packages is not None else advisories.installed_packages(
-                [server_common.site_packages()]
+                [server_common.site_packages(layout.venv)]
             )
             findings = (finder or advisories.find)(installed)
         except (advisories.CheckError, RuntimeError) as error:
@@ -105,35 +117,45 @@ def main(argv=None, runner=subprocess.run, finder=None, packages=None, state=Non
             for f in remaining:
                 print(f"  {f.package} {f.installed}: {f.advisory} (CVSS {f.score}; fix in this line: "
                       f"{f.line_fix or 'none'})", file=sys.stderr)
-            print("A false alarm: leg-unlock --accept-advisory <ID> (docs/DEPLOYMENT.md, section 12.6).",
+            print(f"A false alarm: leg-unlock {layout.identifier} --accept-advisory <ID> "
+                  "(docs/DEPLOYMENT.md, section 12.6).",
                   file=sys.stderr)
             return 1
         if accepted_now:
-            write_accepted(accepted_file, accepted_now)
+            write_accepted(accepted_file, accepted_now, gid)
             detail = "accepted-advisories"
             print("Accepted as false alarm: " + ", ".join(sorted(accepted_now)))
-    if not server_common.remove_flag(request):
+    if not server_common.remove_flag(request, layout):
         return 2
     try:
         os.unlink(state)
     except FileNotFoundError:
         pass
-    started = server_common.run([server_common.SYSTEMCTL, "start", *server_common.STARTED_UNITS], runner)
-    server_common.record_event("released", detail, runner=runner)
+    started = server_common.run([server_common.SYSTEMCTL, "start", *layout.started_units], runner)
+    server_common.record_event(layout, "released", detail, runner=runner)
     if started != 0:
-        print("Unlocked, but the services did not start (exit code %d). See: systemctl status leg-platform-web"
-              % started, file=sys.stderr)
+        print(f"Unlocked, but the services did not start (exit code {started}). "
+              f"See: systemctl status {layout.unit('leg-platform-web')}", file=sys.stderr)
         return 1
-    print("Unlocked; web, mail and import services started. The scheduled tasks run at the next timer tick.")
+    print(f"Unlocked {layout.identifier}; web, mail and import services started. "
+          "The scheduled tasks run at the next timer tick.")
     return 0
 
 
 def locked_main(argv):
-    with server_common.run_lock() as held:
+    """``leg-unlock <instance> [options]``: the instance first, validated against the registry."""
+    layout = server_common.resolve_or_exit(argv[:1])
+    try:
+        gid = service_gid(layout)
+    except KeyError:
+        print(f"Refused: the service user {layout.service_user} does not exist.", file=sys.stderr)
+        return 2
+    with server_common.run_lock(layout.run_lock) as held:
         if not held:
-            print("Refused: the automatic update is running. Try again in a few minutes.", file=sys.stderr)
+            print("Refused: the automatic update of this instance is running. Try again in a few minutes.",
+                  file=sys.stderr)
             return 2
-        return main(argv)
+        return main(argv[1:], layout, gid=gid)
 
 
 if __name__ == "__main__":

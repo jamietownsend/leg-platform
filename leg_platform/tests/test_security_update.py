@@ -18,6 +18,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase as DjangoTestCase
 
+from leg_platform import instance_layout
 from leg_platform.accounts.models import LogNotificationSettings, SecurityEvent
 from leg_platform.tests.test_server_scripts import load
 from leg_platform.vulnerabilities import advisories
@@ -105,15 +106,23 @@ class Runner:
 
 
 class UpdaterBase(TestCase):
+    """The instance ``stage`` below a temporary folder (D-147); ``self.folder`` is its code folder, where the venv
+    and its siblings (``venv.new``, ``venv.prev``, ``venv.failed``) live."""
+
     def setUp(self):
-        self.folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder, True)
-        self.venv = self.folder / "venv"
+        top = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, top, True)
+        self.layout = instance_layout.layout("stage", root=top)
+        self.other = instance_layout.layout("production", root=top)
+        self.folder = self.layout.base
+        self.venv = self.layout.venv
         (self.venv / "bin").mkdir(parents=True)
         self.write_metadata(self.venv, "django", "6.1.4")
-        self.attempts = self.folder / "attempts.json"
-        self.state = self.folder / "locked"
-        self.accepted = self.folder / "accepted"
+        self.layout.update_state_directory.mkdir(parents=True)
+        self.layout.lock_directory.mkdir(parents=True)
+        self.attempts = self.layout.attempts_file
+        self.state = self.layout.lock_state
+        self.accepted = self.layout.accepted_file
 
     def write_metadata(self, venv, name, version):
         site = Path(venv) / "lib" / "python3.12" / "site-packages"
@@ -130,8 +139,8 @@ class UpdaterBase(TestCase):
             return [f for f in findings if packages.get(f.package) == f.installed]
 
         return security_update.Updater(
-            runner=runner, finder=finder, sleep=lambda seconds: None, venv=self.venv, attempts_file=self.attempts,
-            accepted_file=self.accepted, state=self.state, free_space=free_space or (lambda path: 10**12),
+            self.layout, runner=runner, finder=finder, sleep=lambda seconds: None,
+            free_space=free_space or (lambda path: 10**12),
         )
 
     def installed(self, venv=None):
@@ -171,12 +180,12 @@ class UpdaterTests(UpdaterBase):
             uses_python = any(part.endswith("/bin/python") or part.endswith("\\bin\\python") for part in call)
             if uses_python:
                 self.assertEqual(call[0], security_update.SYSTEMD_RUN, call)
-                self.assertIn("--uid=leg-platform", call)
+                self.assertIn("--uid=leg-platform-stage", call)
             else:
                 self.assertIn(call[0], (security_update.CP, security_update.CHOWN, server_common.SYSTEMCTL,
                                         server_common.LEG_MANAGE), call)
         chowns = [call for call in runner.calls if call[0] == security_update.CHOWN]
-        self.assertIn("leg-platform:leg-platform", chowns[0])
+        self.assertIn("leg-platform-stage:leg-platform-stage", chowns[0])
         self.assertIn("root:root", chowns[1])
         install_index = next(i for i, call in enumerate(runner.calls) if "install" in call and "pip" in call)
         check_index = next(i for i, call in enumerate(runner.calls) if "check" in call and "pip" in call)
@@ -275,8 +284,7 @@ class UpdaterTests(UpdaterBase):
             raise advisories.CheckError("down")
 
         runner = Runner(self)
-        updater = security_update.Updater(runner=runner, finder=broken, venv=self.venv, attempts_file=self.attempts,
-                                          accepted_file=self.accepted, state=self.state)
+        updater = security_update.Updater(self.layout, runner=runner, finder=broken)
         self.assertEqual(updater.main(), 0)
         self.assertEqual(runner.calls, [])
 
@@ -512,7 +520,7 @@ class ProbeTests(TestCase):
             connection = mock.Mock()
             connection.getresponse.return_value = SimpleNamespace(status=status)
             with self.subTest(status=status), mock.patch.object(
-                probe_login_page.http.client, "HTTPConnection", return_value=connection
+                probe_login_page, "UnixHTTPConnection", return_value=connection
             ):
                 if ok:
                     call_command("probe_login_page")
@@ -522,3 +530,78 @@ class ProbeTests(TestCase):
                 headers = connection.request.call_args.kwargs["headers"]
                 self.assertEqual(headers["X-Forwarded-Proto"], "https")
                 self.assertEqual(connection.request.call_args.args[0], "GET")
+
+    def test_the_socket_is_the_one_of_this_instance(self):
+        # D-147 (owner decision 2026-12-21): a Unix socket per instance, never a TCP port.
+        from django.test import override_settings
+
+        from leg_platform import instance_layout
+        from leg_platform.accounts.management.commands import probe_login_page
+
+        layout = instance_layout.layout("stage")
+        connection = mock.Mock()
+        connection.getresponse.return_value = SimpleNamespace(status=200)
+        with override_settings(INSTANCE_LAYOUT=layout), mock.patch.object(
+            probe_login_page, "UnixHTTPConnection", return_value=connection
+        ) as opened:
+            call_command("probe_login_page")
+        self.assertEqual(opened.call_args.args[0], layout.web_socket)
+        self.assertEqual(layout.web_socket.as_posix(), "/run/leg-platform-web-stage.sock")
+
+    def test_a_missing_socket_fails(self):
+        from leg_platform.accounts.management.commands import probe_login_page
+
+        connection = probe_login_page.UnixHTTPConnection("/nonexistent/leg-platform-web-x.sock")
+        if not hasattr(probe_login_page.socket, "AF_UNIX"):
+            self.skipTest("no AF_UNIX on this platform")
+        with self.assertRaises(OSError):
+            connection.connect()
+
+
+class OneInstanceUpdateTests(UpdaterBase):
+    """D-147: the update of one instance acts on its own venv, attempts file, units, service user, environment file and
+    state folder only; the other instance is never named."""
+
+    def test_the_update_names_only_its_own_instance(self):
+        runner = Runner(self)
+        self.assertEqual(self.updater(runner).main(), 0)
+        for call in runner.calls:
+            self.assertFalse(any("production" in str(word) for word in call), call)
+        joined = runner.joined()
+        self.assertTrue(any("leg-platform-web@stage.service" in line for line in joined))
+        sandboxed = [call for call in runner.calls if call[0] == security_update.SYSTEMD_RUN]
+        self.assertTrue(sandboxed)
+        probes = [call for call in sandboxed if "probe_login_page" in call]
+        self.assertTrue(probes)
+        for call in sandboxed:
+            # Only the probe gets the group of the socket of this instance (D-147).
+            self.assertEqual("--property=SupplementaryGroups=leg-web-stage" in call, call in probes, call)
+        for call in sandboxed:
+            self.assertIn("--uid=leg-platform-stage", call)
+            # Security review of #59, M-1: no sandbox may bind an IP port (the Gunicorn port of another instance).
+            self.assertIn("--property=SocketBindDeny=any", call)
+            self.assertIn(f"--property=WorkingDirectory={self.layout.app.as_posix()}", call)
+        with_env = [call for call in sandboxed if any(part.startswith("--property=EnvironmentFile=") for part in call)]
+        for call in with_env:
+            self.assertIn(f"--property=EnvironmentFile={self.layout.environment_file.as_posix()}", call)
+            self.assertIn("--property=StateDirectory=leg-platform-stage", call)
+            self.assertIn("--property=StateDirectoryMode=0700", call)
+        reports = [call for call in runner.calls if "security_update_report" in call]
+        self.assertEqual(reports[0][:3], [server_common.LEG_MANAGE, "stage", "web"])
+        self.assertTrue(self.attempts.exists())
+        self.assertFalse(self.other.attempts_file.exists())
+        self.assertFalse(self.other.venv.exists())
+
+    def test_the_lock_of_the_other_instance_does_not_hold_this_update(self):
+        self.other.lock_directory.mkdir(parents=True)
+        self.other.lock_state.write_text("{}", encoding="utf-8")
+        runner = Runner(self)
+        self.assertEqual(self.updater(runner).main(), 0)
+        self.assertTrue(any(call[:2] == [server_common.SYSTEMCTL, "start"] for call in runner.calls))
+
+    def test_the_main_entry_refuses_an_unregistered_or_invalid_instance(self):
+        for argv in ([], ["../etc"], ["nosuchinstance"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as raised:
+                security_update.main(argv)
+            self.assertEqual(raised.exception.code, 2)
+

@@ -39,6 +39,7 @@ def make_env(app_env="production", **overrides):
         "DB_NAME": "leg_platform",
         "DB_USER": "leg_platform",
         "DB_PASSWORD": TEST_DB_PASSWORD,
+        "LEG_INSTANCE": "production",
     }
     env.update(overrides)
     return {name: value for name, value in env.items() if value is not None}
@@ -80,7 +81,7 @@ class AppEnvTests(SimpleTestCase):
         self.assertNotIn(TEST_SMTP_PASSWORD, message)
         self.assertNotIn("DB_PASSWORD", message)
         self.assertIn("APP_ENV must be one of local, stage, production.", message)
-        self.assertIn("/etc/leg-platform/app.env", message)
+        self.assertIn("/etc/leg-platform/<instance>.env", message)
         self.assertIn("docs/STARTUP.md, sections 4 and 6", message)
         self.assertIn("The value is not shown because it might contain a secret.", message)
 
@@ -270,8 +271,8 @@ class EmailModeTests(SimpleTestCase):
         # A malformed environment line can put other values, such as a password, into EMAIL_MODE.
         value = f"smtp EMAIL_SMTP_PASSWORD={TEST_SMTP_PASSWORD}"
         cases = {
-            "production": ("Allowed: graph, smtp.", "/etc/leg-platform/app.env (docs/DEPLOYMENT.md, section 5)"),
-            "stage": ("Allowed: graph, smtp.", "/etc/leg-platform/app.env (docs/DEPLOYMENT.md, section 5)"),
+            "production": ("Allowed: graph, smtp.", "/etc/leg-platform/<instance>.env (docs/DEPLOYMENT.md, section 5)"),
+            "stage": ("Allowed: graph, smtp.", "/etc/leg-platform/<instance>.env (docs/DEPLOYMENT.md, section 5)"),
             "local": ("Allowed: console.", "docs/STARTUP.md, sections 4 and 6"),
         }
         for app_env, (allowed, place) in cases.items():
@@ -582,8 +583,8 @@ class SmtpModeTests(SimpleTestCase):
 
     def test_a_withheld_value_says_where_to_set_it(self):
         for app_env, place in (
-            ("production", "Set EMAIL_SMTP_SECURITY in the environment file /etc/leg-platform/app.env"),
-            ("stage", "Set EMAIL_SMTP_SECURITY in the environment file /etc/leg-platform/app.env"),
+            ("production", "Set EMAIL_SMTP_SECURITY in the environment file /etc/leg-platform/<instance>.env"),
+            ("stage", "Set EMAIL_SMTP_SECURITY in the environment file /etc/leg-platform/<instance>.env"),
         ):
             with self.subTest(app_env=app_env):
                 message = self.assert_refused(make_smtp_env(app_env, EMAIL_SMTP_SECURITY="plain"), place, "plain")
@@ -608,7 +609,7 @@ class AddressDirectoryFileTests(SimpleTestCase):
             with self.subTest(app_env=app_env):
                 self.assertEqual(
                     load_environment(make_env(app_env)).address_directory_file,
-                    "/var/lib/leg-platform/address-directory.sqlite3",
+                    "/var/lib/leg-platform-production/address-directory.sqlite3",
                 )
         local = Path(load_environment(make_env("local")).address_directory_file)
         self.assertEqual(local, Path.home() / ".leg-platform-dev" / "address-directory.sqlite3")
@@ -620,7 +621,7 @@ class AddressDirectoryFileTests(SimpleTestCase):
     def test_the_default_is_the_same_for_every_missing_or_empty_value(self):
         self.assertEqual(
             load_environment(make_env("production", ADDRESS_DIRECTORY_FILE="")).address_directory_file,
-            "/var/lib/leg-platform/address-directory.sqlite3",
+            "/var/lib/leg-platform-production/address-directory.sqlite3",
         )
 
     def test_a_configured_absolute_path_outside_the_repository_is_accepted_and_nothing_is_created(self):
@@ -755,3 +756,47 @@ class SecuritySettingsTests(SimpleTestCase):
             with self.subTest(value=value):
                 with self.assertRaisesMessage(ImproperlyConfigured, "PROXY_SSL_HEADER"):
                     load_environment(make_env(DJANGO_SECURE_PROXY_SSL_HEADER=value))
+
+
+class InstanceTests(SimpleTestCase):
+    """LEG_INSTANCE (D-147): required outside local, strict, bound to the folders systemd gave."""
+
+    def test_required_outside_local(self):
+        for app_env in ("stage", "production"):
+            with self.subTest(app_env=app_env), self.assertRaisesMessage(ImproperlyConfigured, "LEG_INSTANCE"):
+                load_environment(make_env(app_env, LEG_INSTANCE=None))
+
+    def test_local_default(self):
+        self.assertEqual(load_environment(make_env("local", LEG_INSTANCE=None)).instance, "local")
+
+    def test_the_value_and_the_derived_defaults(self):
+        config = load_environment(make_env("stage", LEG_INSTANCE="stage"))
+        self.assertEqual(config.instance, "stage")
+        self.assertEqual(config.address_directory_file, "/var/lib/leg-platform-stage/address-directory.sqlite3")
+        self.assertEqual(config.log_directory, "/var/log/leg-platform-stage")
+
+    def test_a_web_port_is_no_longer_a_setting(self):
+        # D-147 (owner decision 2026-12-21): a Unix socket per instance; LEG_WEB_PORT is not read.
+        self.assertFalse(hasattr(load_environment(make_env()), "web_port"))
+
+    def test_an_invalid_identifier_is_refused_and_not_repeated(self):
+        for value in ("../etc", "Stage", "stage-1", "a" * 13, "stage\x00", "secret_value_42", "lock", "default"):
+            with self.subTest(value=value):
+                with self.assertRaises(ImproperlyConfigured) as raised:
+                    load_environment(make_env(LEG_INSTANCE=value))
+                self.assertIn("LEG_INSTANCE", str(raised.exception))
+                self.assertNotIn(value, str(raised.exception))
+
+    def test_the_folders_of_the_unit_must_belong_to_the_instance(self):
+        # The environment file of another instance in a unit of this one: refused (fail closed).
+        for name, value in (("STATE_DIRECTORY", "/var/lib/leg-platform-stage"),
+                            ("LOGS_DIRECTORY", "/var/log/leg-platform-stage")):
+            with self.subTest(name=name), self.assertRaisesMessage(ImproperlyConfigured, name):
+                load_environment(make_env(LEG_INSTANCE="production", **{name: value}))
+        config = load_environment(make_env(
+            LEG_INSTANCE="production", STATE_DIRECTORY="/var/lib/leg-platform-production",
+            LOGS_DIRECTORY="/var/log/leg-platform-production"))
+        self.assertEqual(config.instance, "production")
+        config = load_environment(make_env(
+            LEG_INSTANCE="production", STATE_DIRECTORY="/var/lib/other:/var/lib/leg-platform-production"))
+        self.assertEqual(config.instance, "production")
