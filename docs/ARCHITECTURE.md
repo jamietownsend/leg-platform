@@ -158,5 +158,5 @@ Source code in Git; reproducible installation and deployment; configuration outs
 * the review of the uploaded logos (D-073; security review and browser checks open)
 * whether Django's `redirect_authenticated_user` of the login view is used (social media fingerprinting warning in Django's documentation)
 * minimum number of participants for publishing aggregated figures, and the public interface needed for it (D-025); imprint and content of the privacy notice (D-022)
-* an optional guard that refuses to start outside `APP_ENV=local` while the placeholder email backend is active (not implemented; the deployment gates in the README apply)
+* an optional guard that refuses to start outside `APP_ENV=local` while the placeholder email backend is active (not implemented; the deployment gates in `docs/STATUS.md` apply)
 * which functions are restricted on mobile phones in later phases; timing and scope of later multilingual support

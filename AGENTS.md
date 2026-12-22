@@ -21,7 +21,7 @@ Then read only the documents and sections the task needs, chosen from this topic
 | Local environment, start and stop, test accounts, test runner and areas (section 13), troubleshooting | `docs/STARTUP.md` (by section) |
 | Deployment, installation, configuration variables, operation of an instance | `docs/DEPLOYMENT.md`, `docs/INSTALLATION.md`, `docs/OPERATIONS.md` (operations tasks only) |
 | Third-party services that receive personal data; licences | `docs/SERVICES.md`, `docs/THIRD_PARTY_LICENSES.md` (only when adding or changing a service or dependency) |
-| Current status and next steps | `README.md` |
+| Current status, next steps, deployment gates | `docs/STATUS.md` |
 
 * A task touching authentication, authorization, accounts, sessions, email, logging, secrets or web security always reads the matching sections of `docs/SECURITY.md` and `docs/DECISIONS.md`. The reduced reading never lowers a security rule.
 * Also read all directly affected files and tests (found through `docs/CODEMAP.md`, not by searching the whole code). A change that adds, moves, renames or removes a module, class or entry point named in `docs/CODEMAP.md` updates the map in the same change.
@@ -51,7 +51,7 @@ What is wanted vs how to do it:
 
 ### 2.3 Always English
 
-Identifiers (variables, functions, classes, modules, packages, apps, constants; no German terms, not even partially, e.g. no `get_teilnehmer`); database names and stored key values (e.g. status choices), models, fields, migrations; permission codenames; comments, docstrings, technical documentation in code; commit messages, branch names, pull request titles and descriptions, tags; log, error and exception messages; test names, descriptions and data identifiers; file and directory names; configuration keys, environment variables and their comments (e.g. `.env.example`); URL paths, URL names, API field names; names and output of management commands and scripts; project documentation (`README.md`, `AGENTS.md`, `CLAUDE.md`, `docs/`, `.claude/agents/`).
+Identifiers (variables, functions, classes, modules, packages, apps, constants; no German terms, not even partially, e.g. no `get_teilnehmer`); database names and stored key values (e.g. status choices), models, fields, migrations; permission codenames; comments, docstrings, technical documentation in code; commit messages, branch names, pull request titles and descriptions, tags; log, error and exception messages; test names, descriptions and data identifiers; file and directory names; configuration keys, environment variables and their comments (e.g. `.env.example`); URL paths, URL names, API field names; names and output of management commands and scripts; project documentation (`AGENTS.md`, `CLAUDE.md`, `docs/`, `.claude/agents/`). Only exception: `README.md`, the public overview on GitHub, is in German (owner, D-151); everything an agent needs stays in English in `docs/STATUS.md` and the other documents.
 
 ### 2.4 Language-Dependent (Default Swiss German)
 

@@ -204,7 +204,7 @@ The FTPES access of the instance to the Swisseldex Datahub. Collecting messages 
 | Area | Source paths |
 |---|---|
 | `packaging` | `.github/workflows/`, `scripts/check_minimum_constraints.py` |
-| `docs` | `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/` (runs `T.test_repository` only) |
+| `docs` | `docs/` (`docs/STATUS.md`: status and gates, D-151), `README.md` (German overview), `AGENTS.md`, `CLAUDE.md`, `.claude/` (runs `T.test_repository` only) |
 | `runbook` | `docs/DEPLOYMENT.md` (runs `T.test_nginx_runbook`, `T.test_maintenance_page`; D-148) |
 | `testing`, `local-scripts` | `scripts/test_areas.py`, `scripts/test.py`, `scripts/test.ps1` (runs `T.test_areas`, `T.test_runner_script`); `scripts/local/` (no Django tests; run `scripts/local/test-setup-dev-windows.ps1` by hand) |
 | `translations` | `locale/` (de_CH, fr, it) |

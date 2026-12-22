@@ -20,7 +20,7 @@ The Ittigen instance is planned on an Infomaniak "VPS Lite 1" (D-008). Start eve
 1. Never put secrets (passwords, secret key, database passwords, tokens, private keys) into Git, onto the USB stick, into chat, tickets, logs or screenshots. Keep them only as protected environment variables or in a secret store on the server, never in a file inside the project folder.
 2. Do not open `.env` or other secret files to read values. Do not print the environment (`env`, `set`, `Get-ChildItem env:`).
 3. Keep stage and production apart: separate databases, accounts and secrets; never reuse a secret; never use production data in tests or on the development computer.
-4. No production deployment before the owner has checked stage and approved, nor while a deployment gate in `README.md` ("Current Status") is open.
+4. No production deployment before the owner has checked stage and approved, nor while a deployment gate in `docs/STATUS.md` ("Current Status") is open.
 5. The application reads settings only from environment variables, not from `.env` (`.env.example`; D-027).
 6. Change the database structure only through Django migrations. On a server they run at the first start after a boot, or after the setup unit was stopped (`docs/DEPLOYMENT.md` 12.3 step 3; `setup_instance`, D-076, amendment of 2026-12-19). While one is pending the services refuse to start (start lock, `docs/DEPLOYMENT.md` 8.1; D-076, amendment of 2026-12-20). Never change tables by hand.
 7. Backups are the operator's job. Test a restore before the first production use (`docs/SECURITY.md`, section 9).
@@ -49,7 +49,7 @@ The Ittigen instance is planned on an Infomaniak "VPS Lite 1" (D-008). Start eve
 
 Routine deployment of an existing instance: `docs/DEPLOYMENT.md`, section 0.5, then 12.3. D2 to D10 are one-time setup. **NOT YET VERIFIED** on a server.
 
-* **D1.** Check the deployment gates (`README.md`, "Current Status"). Any open: stop.
+* **D1.** Check the deployment gates (`docs/STATUS.md`, "Current Status"). Any open: stop.
 * **D2. Server** (OS, web server with HTTPS, reverse proxy, logs, maintenance): `docs/DEPLOYMENT.md`, sections 2 to 7.
 * **D3. Database and application account:** commands `docs/DEPLOYMENT.md`, section 3.4; privileges `docs/INSTALLATION.md`, "Database privileges". An **empty** database and its one account, nothing else by hand (D-076). Connect only from the application host. A migration/runtime account split is open (D-008).
 * **D4. Configuration:** the variables of section 4 as protected environment variables of the service. Check that the names are set; never print the values.
@@ -68,7 +68,7 @@ Routine deployment of an existing instance: `docs/DEPLOYMENT.md`, section 0.5, t
 
 An existing production instance: `docs/DEPLOYMENT.md`, section 12.3, with its own instance record and explicit owner approval for the exact release accepted on stage. Never rerun initial setup; never copy stage databases, accounts or secrets. First production installation (**NOT YET VERIFIED**):
 
-1. Owner's written approval after stage was checked; all deployment gates in `README.md` closed.
+1. Owner's written approval after stage was checked; all deployment gates in `docs/STATUS.md` closed.
 2. Repeat D2 to D10 and D6 with production values (no stage data, secrets or accounts). Production allows `EMAIL_MODE=graph` or `smtp` (`leg_platform/environment.py`, D-143).
 3. Test a backup and a restore before the first real use (`docs/SECURITY.md`, section 9). Report to the owner.
 
@@ -86,7 +86,7 @@ Names only; never write values into a document, ticket or the repository. Stage 
 * **Optional:** `DJANGO_SECRET_KEY_FALLBACKS`, `DJANGO_DEBUG` (`False` or unset; `True` is refused outside `local`), `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_HSTS_SECONDS`, `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` (HSTS default one year; may be lowered for tests, not disabled; subdomains default `False`; D-028), `INSTANCE_NAME` (default `LEG Platform`, at most 100 characters), `INSTANCE_WEBSITE_URL`, `DB_HOST`, `DB_PORT` (defaults `127.0.0.1`, `3306`; encrypted transport for a remote host is open, D-028), `SECURITY_LOG_RETENTION_DAYS`, `SECURITY_LOG_LONG_RETENTION_DAYS` (defaults 30 and 365 days).
 * **Not read any more (D-116):** `EMAIL_ALLOWED_RECIPIENTS`, `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS`; a value stops the start. The sender and the contact address are set in the administration, chapter "Email".
 * `DJANGO_SECRET_KEY`: at least 50 characters, at least 5 different. `DJANGO_ALLOWED_HOSTS`: exact host names, no wildcards. `INSTANCE_BASE_URL`: `https://` origin without path, host in `DJANGO_ALLOWED_HOSTS`.
-* Microsoft Graph settings (sender, certificate) are entered in the Django admin, not in the environment; the SMTP connection is in the environment, the sender in the admin (`README.md`, gate 1; D-143).
+* Microsoft Graph settings (sender, certificate) are entered in the Django admin, not in the environment; the SMTP connection is in the environment, the sender in the admin (`docs/STATUS.md`, gate 1; D-143).
 
 Names follow `leg_platform/environment.py` and `leg_platform/settings.py`; not checked against a running server.
 
@@ -129,8 +129,8 @@ Decide or answer each before the step that depends on it.
 7. **`config.local.json`:** appears nowhere in the repository. The owner confirms whether such a file is wanted.
 8. **Stage environment:** whether a separate stage server exists (D-008). **Second computer:** its setup and who uses it.
 9. **Backup method, schedule, retention and restore test** (`docs/SECURITY.md`, section 9); supervision of mail worker and scheduler (D-008, D-041).
-10. **Operator** (D-074): the product, the person who acts, the access arrangements. Deployment gates: `README.md`.
+10. **Operator** (D-074): the product, the person who acts, the access arrangements. Deployment gates: `docs/STATUS.md`.
 
 **NOT YET VERIFIED** additionally: the default of `AXES_IPWARE_PROXY_COUNT`, the Graph sender steps, the emergency command on a server.
 
-Sources: `AGENTS.md`, `README.md` (gates), `docs/INSTALLATION.md`, `docs/SECURITY.md` (sections 3, 7 to 10), `.github/workflows/ci.yml`, `.github/dependabot.yml`, `leg_platform/environment.py`, `leg_platform/settings.py`.
+Sources: `AGENTS.md`, `docs/STATUS.md` (gates), `docs/INSTALLATION.md`, `docs/SECURITY.md` (sections 3, 7 to 10), `.github/workflows/ci.yml`, `.github/dependabot.yml`, `leg_platform/environment.py`, `leg_platform/settings.py`.

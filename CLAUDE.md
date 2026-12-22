@@ -26,7 +26,7 @@ Details: `AGENTS.md`, sections 2, 3 and 12.
 ### Communication and Language
 
 * Communicate with the project owner in German. Instructions given in German that affect the repository are written in English when they go into it.
-* All software and project documentation are in English (`AGENTS.md`, section 2.3). Only the user interface is language-dependent: Swiss German (`de-ch`) by default, never "ß", English source texts marked for translation, translations in `locale/de_CH/`.
+* All software and project documentation are in English (`AGENTS.md`, section 2.3), except the German public overview `README.md` (D-151). Only the user interface is language-dependent: Swiss German (`de-ch`) by default, never "ß", English source texts marked for translation, translations in `locale/de_CH/`.
 
 ### No Assumptions
 
@@ -60,4 +60,4 @@ The subagents in `.claude/agents/` and their workflow are defined in `docs/DECIS
 
 ## Starting Implementation
 
-Do not start with extensive implementation. Follow the next steps in `README.md` ("Current Status") one after another.
+Do not start with extensive implementation. Follow the next steps in `docs/STATUS.md` ("Current Status") one after another.
