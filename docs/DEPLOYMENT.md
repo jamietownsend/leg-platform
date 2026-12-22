@@ -2,7 +2,7 @@
 
 Target: the Ittigen instances (stage and production) on one Infomaniak "VPS Lite" (D-008, D-147). Other instances use the same structure (D-013); instance values come from the configuration, never from this document. One host runs one or more instances side by side, each named by its identifier `<ID>` (section 2.7). The commands are unverified on a real server. **UNVERIFIED** = the operator must verify a technical fact. **DECISION** = owner decision needed if not recorded.
 
-**No stage or production deployment before the deployment gates of `README.md` ("Current Status", "Deployment gates") are met, unless the owner decides otherwise in writing. The owner approves each production deployment (`docs/OPERATIONS.md` section 2 rule 4, step E1).**
+**No stage or production deployment before the deployment gates of `docs/STATUS.md` ("Current Status", "Deployment gates") are met, unless the owner decides otherwise in writing. The owner approves each production deployment (`docs/OPERATIONS.md` section 2 rule 4, step E1).**
 
 This document details `docs/OPERATIONS.md` (steps D and E); where they differ, the stricter rule applies and the difference is reported. Related: `docs/INSTALLATION.md`, `docs/SECURITY.md`, `docs/STARTUP.md`, `docs/DECISIONS.md` (D-053).
 
@@ -30,7 +30,7 @@ Initial installation of a fresh VPS (sections 2 to 10) and updates of an existin
 ### 0.3 STOP and ask the project owner when
 
 * An owner decision of section 1 is needed, not recorded and not resolvable from the instance configuration.
-* A deployment gate of `README.md` is open and no written owner decision allows the deployment.
+* A deployment gate of `docs/STATUS.md` is open and no written owner decision allows the deployment.
 * A command would affect a server, host name or account other than the one named by the owner.
 * A package source, key fingerprint or checksum does not match this runbook.
 * A step fails twice for an unexplained reason, or any check of section 11 fails.
@@ -2210,7 +2210,7 @@ No secret values. Contents:
 * Open points (every remaining UNVERIFIED point, failed or skipped check, open DECISION); risks and findings (13.3, anything new).
 * Rollback state (backup file name, previous commit); windows/outages.
 
-### 13.2 Deployment gates of `README.md` (all must be closed, or the owner decides otherwise in writing)
+### 13.2 Deployment gates of `docs/STATUS.md` (all must be closed, or the owner decides otherwise in writing)
 
 | Gate | Evidence |
 |---|---|
