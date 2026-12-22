@@ -140,6 +140,23 @@ class HeaderAndFooterTests(SimpleTestCase):
         self.assertEqual(Collect(html).find("img"), [])
         self.assertIn(">LEG Ittigen</span>", html)
 
+    def test_the_name_is_text_when_the_logo_is_switched_off(self):
+        html = mail_frame.build_html("S", "Body", portal(logo_light=LOGO, logo_light_type="png"), logo=False)
+        self.assertEqual(Collect(html).find("img"), [])
+        self.assertIn(">LEG Ittigen</span>", html)
+
+    def test_the_name_is_text_while_the_portal_is_locked(self):
+        # nginx answers the logo address with 503 while the portal is locked (D-148).
+        from unittest import mock
+
+        with mock.patch.object(mail_frame.lock, "instance_is_locked", return_value=True):
+            html = self.html(logo_light=LOGO, logo_light_type="png")
+        self.assertEqual(Collect(html).find("img"), [])
+        self.assertIn(">LEG Ittigen</span>", html)
+        with mock.patch.object(mail_frame.lock, "instance_is_locked", return_value=False):
+            html = self.html(logo_light=LOGO, logo_light_type="png")
+        self.assertEqual([i["src"] for i in Collect(html).find("img")], [BASE + LOGO])
+
     def test_a_protocol_relative_or_foreign_logo_address_is_never_used(self):
         for path in ("//evil.example.org/x.png", "https://evil.example.org/x.png", "javascript:x.png"):
             self.assertEqual(Collect(self.html(logo_light=path, logo_light_type="png")).find("img"), [], path)
@@ -251,6 +268,21 @@ class DeliveryTests(TestCase):
         self.assertIn(f">{link}</a>", html)
         self.assertIn('class="logo-box"', html)
         self.assertIn("</html>", html)
+
+    def test_the_lock_mail_shows_the_name_instead_of_the_logo(self):
+        # Sent just before the lock: its logo address would answer 503 when the mail is opened (D-148).
+        from unittest import mock
+
+        with mock.patch.object(mail_frame, "portal_values", return_value=portal(logo_light=LOGO, logo_light_type="png")):
+            message = emails.security_lock_message("a@example.org", {"kind": "kill_switch"})
+            other = emails._message("a@example.org", "S", "Body")
+        html = message.alternatives[0][0]
+        self.assertEqual(Collect(html).find("img"), [])
+        self.assertIn(">LEG Ittigen</span>", html)
+        self.assertNotIn(LOGO, html)
+        self.assertEqual(message.attachments, [])
+        # Every other system mail keeps the logo.
+        self.assertEqual([i["src"] for i in Collect(other.alternatives[0][0]).find("img")], [BASE + LOGO])
 
     def test_the_graph_payload_is_html_without_attachments(self):
         emails.send_password_changed("a@example.org")
