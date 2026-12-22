@@ -1,8 +1,9 @@
 """Weekly housekeeping of both databases (D-119).
 
 SQLite, address directory file (alias ``addresses``): ``PRAGMA quick_check`` before and after, then ``VACUUM`` in
-place. Only when no import runs and the free disk space is at least the file size plus 1 GiB. Never rebuilds,
-deletes or changes data; a rebuild happens only in the setup after a schema change (``setup.prepare_directory``).
+place. Only when no import runs and the free disk space is at least twice the file size plus 1 GiB (VACUUM writes a
+copy). Never rebuilds, deletes or changes data; a rebuild happens only in the setup after a schema change
+(``setup.prepare_directory``).
 
 MariaDB, application database: ``OPTIMIZE TABLE`` on the tables with many deletes, only when the status file of the
 housekeeping dump (written by the backup unit shortly before the run, ``docs/DEPLOYMENT.md``, section 12.5) reports a

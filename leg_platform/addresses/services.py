@@ -9,6 +9,7 @@ import re
 import time
 
 from django.db import DatabaseError
+from django.db.models import Q
 from django.utils.connection import ConnectionDoesNotExist
 from django.utils.translation import gettext as _
 
@@ -27,12 +28,15 @@ from .matching import (
 )
 from .models import Address, AddressPlace, AddressStreet, Directory
 
-# Street key first, so the index addr_generation_street delivers the rows in this order.
-ANSWER_ORDER = ("street_key", "street", "house_number", "postal_code", "locality")
-# With a house number: the covering index addr_house (street key, house number key, postal code, town key) delivers
-# them.
-HOUSE_ORDER = ("street_key", "house_number_key", "postal_code", "locality_key")
-# Town first, so the index addr_generation_locality delivers the rows in this order (D-111).
+# The order of the address answers: that of the covering index addr_house (street key, house number key, postal code,
+# town key), so the index delivers the rows in it, with and without a house number (D-149).
+ANSWER_ORDER = ("street_key", "house_number_key", "postal_code", "locality_key")
+# The addresses of this many street keys are read in one query (``street_rows``).
+STREET_CHUNK = 50
+# Beyond this many street keys a place-bound part reads the prefix range of the addresses instead (``street_rows``):
+# with that many streets their rows are no longer rare in the range, and the chunks would cost more (measured, D-149).
+STREET_KEYS_LIMIT = 500
+# Town first, so the index place_town of ``AddressPlace`` delivers the rows in this order (D-111).
 LOCALITY_FIELDS = ("postal_code", "locality")
 LOCALITY_ORDER = ("locality_key", "locality", "postal_code")
 LIMITS = {"street": 255, "house_number": 32, "postal_code": 4, "locality": 255, "country": 2}
@@ -169,20 +173,83 @@ def locality_matches(generation, values, home):
     return ranked_rows(places, home, order=LOCALITY_ORDER, columns=LOCALITY_FIELDS)
 
 
-def prefix_rows(query, values, home):
-    """``(rows, more)``: the addresses whose street (and house number, postal code, town) start like the typed text."""
-    prefix_query = query.filter(**prefix_range("street_key", key(values["street"])))
-    if values["house_number"]:
-        prefix_query = prefix_query.filter(**prefix_range("house_number_key", key(values["house_number"])))
+def typed_place(values):
+    """The ``Q`` of a typed postal code (complete or its start) and town (its start), or None when neither is typed.
+
+    Only columns that ``AddressStreet`` has too, so the same condition selects the streets and their addresses."""
+    condition = Q()
     postal_code = values["postal_code"]
     if len(postal_code) == POSTAL_CODE_LENGTH:
-        prefix_query = prefix_query.filter(postal_code=postal_code)
+        condition &= Q(postal_code=postal_code)
     elif postal_code:
-        prefix_query = prefix_query.filter(**prefix_range("postal_code", postal_code))
+        condition &= Q(**prefix_range("postal_code", postal_code))
     if values["locality"]:
-        prefix_query = prefix_query.filter(**prefix_range("locality_key", key(values["locality"])))
-    order = HOUSE_ORDER if values["house_number"] else ANSWER_ORDER
-    return ranked_rows(prefix_query, home, order=order, columns=FIELDS)
+        condition &= Q(**prefix_range("locality_key", key(values["locality"])))
+    return condition if condition.children else None
+
+
+def street_rows(generation, query, street_prefix, condition, wanted):
+    """At most ``wanted`` distinct address rows in ANSWER_ORDER of the streets that start with ``street_prefix`` and
+    lie where ``condition`` says (D-149).
+
+    The streets come from the small table ``AddressStreet``; their addresses are read in chunks of STREET_CHUNK street
+    keys in key order, so the chunks keep the order. Reading the prefix range of the addresses instead would pass over
+    every address of every street with that start (153,064 for "Rue") to find the few of one place. With more than
+    STREET_KEYS_LIMIT streets the prefix range is read after all (the same answer: the rows of those streets are
+    frequent in it)."""
+    keys = list(
+        AddressStreet.objects.filter(condition, generation=generation, **prefix_range("street_key", street_prefix))
+        .order_by("street_key").values_list("street_key", flat=True).distinct()[:STREET_KEYS_LIMIT + 1]
+    )
+    if len(keys) > STREET_KEYS_LIMIT:
+        return list(
+            query.filter(condition, **prefix_range("street_key", street_prefix)).order_by(*ANSWER_ORDER)
+            .values(*FIELDS).distinct()[:wanted]
+        )
+    rows = []
+    for start in range(0, len(keys), STREET_CHUNK):
+        rows += list(
+            query.filter(condition, street_key__in=keys[start:start + STREET_CHUNK]).order_by(*ANSWER_ORDER)
+            .values(*FIELDS).distinct()[:wanted - len(rows)]
+        )
+        if len(rows) >= wanted:
+            break
+    return rows
+
+
+def prefix_rows(generation, query, values, home):
+    """``(rows, more)``: the addresses whose street (and house number, postal code, town) start like the typed text;
+    those of the home area first, then all others (D-111), each part in ANSWER_ORDER. ``more`` says that there are
+    further rows (one row beyond RESULT_LIMIT is read).
+
+    Every part that is bound to a place (the home area, a typed postal code or town) takes its streets from
+    ``AddressStreet`` (``street_rows``); only the unbound part reads the prefix range of the addresses, where the first
+    rows in index order are the answer (D-149)."""
+    street_prefix = key(values["street"])
+    if values["house_number"]:
+        query = query.filter(**prefix_range("house_number_key", key(values["house_number"])))
+    wanted = RESULT_LIMIT + 1
+    typed = typed_place(values)
+    home = home_filter(home)
+
+    def unbound(condition, limit):
+        prefix = query.filter(**prefix_range("street_key", street_prefix))
+        if condition is not None:
+            prefix = prefix.filter(condition)
+        return list(prefix.order_by(*ANSWER_ORDER).values(*FIELDS).distinct()[:limit])
+
+    if home is None:
+        rows = unbound(None, wanted) if typed is None else street_rows(generation, query, street_prefix, typed, wanted)
+    elif typed is None:
+        rows = street_rows(generation, query, street_prefix, home, wanted)
+        if len(rows) < wanted:
+            # Outside the home area: the first rows of the prefix range in index order, the home rows left out.
+            rows += unbound(~home, wanted - len(rows))
+    else:
+        rows = street_rows(generation, query, street_prefix, typed & home, wanted)
+        if len(rows) < wanted:
+            rows += street_rows(generation, query, street_prefix, typed & ~home, wanted - len(rows))
+    return rows[:RESULT_LIMIT], len(rows) > RESULT_LIMIT
 
 
 def _answer(status, data_date=None, stale=False, kind="prefix"):
@@ -256,13 +323,15 @@ def _check(directory, query, values, home, approximate, fix, building=False):
     return answer
 
 
-def _suggest(generation, query, values, home, approximate):
+def _suggest(generation, query, values, home, approximate, minimum):
     """The parts of the answer of mode "suggest": the prefix search, with a house number split off the end of the street
     when the street as typed finds nothing ("Ittigenstrasse 5"); when that finds nothing either, the approximate
     street search."""
-    rows, more = prefix_rows(query, values, home)
-    if not rows and (split := split_house_number(values)) is not None:
-        rows, more = prefix_rows(query, split, home)
+    rows, more = prefix_rows(generation, query, values, home)
+    split = None if rows else split_house_number(values)
+    # The street left after the split must reach the minimum too (security review of #61, L-1: "s 9zz").
+    if split is not None and len(key(split["street"])) >= minimum:
+        rows, more = prefix_rows(generation, query, split, home)
     answer = {"results": rows, "more": more}
     if not rows:
         answer.update(_approximate(generation, query, values, home, approximate))
@@ -302,7 +371,7 @@ def lookup(values, *, mode="suggest", home=None, minimum=2, approximate=True, fi
     to a match (D-124); the endpoint allows it for a signed-in account only.
     Mode "locality" (D-111) answers ``results`` of ``{"postal_code", "locality"}`` for the typed postal code or town.
     ``home`` is ``(postal code, town)`` of the LEG: its addresses come first. ``minimum`` is the shortest street
-    or town that is searched. ``approximate`` allows the approximate street search after a prefix search without a hit
+    or town that is searched (its folded key). ``approximate`` allows the approximate street search after a prefix search without a hit
     (True, False, or a function that is called only when the search would run and says whether it may; the endpoint
     gives it a budget and refuses it to an anonymous client, ``limits.allow_approximate``).
     """
@@ -323,8 +392,10 @@ def lookup(values, *, mode="suggest", home=None, minimum=2, approximate=True, fi
             result["results"], result["more"] = locality_matches(directory.generation, values, home)
         elif mode == "check":
             result.update(_check(directory, query, values, home, approximate, fix, building))
-        elif len(values["street"]) >= minimum and key(values["street"]):
-            result.update(_suggest(directory.generation, query, values, home, approximate))
+        # The folded key counts, not the typed text: combining marks fold away, and "s" with two of them must not search
+        # the range of a single letter (security review of #61, L-1).
+        elif len(key(values["street"])) >= minimum:
+            result.update(_suggest(directory.generation, query, values, home, approximate, minimum))
     except (DatabaseError, ConnectionDoesNotExist):
         logger.warning("Address directory lookup is unavailable.")
         result.update(_answer("unavailable", result["data_date"], result["stale"]))

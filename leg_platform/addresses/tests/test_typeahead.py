@@ -186,7 +186,7 @@ class LocalityTests(TypeaheadBase):
 
 
 class QueryPlanTests(TypeaheadBase):
-    PLAN = r"SEARCH addresses_address USING (COVERING )?INDEX addr_(generation_|house)"
+    PLAN = r"SEARCH addresses_address USING (COVERING )?INDEX addr_(house|generation_egid)"
 
     def plans(self, values, mode, table, **extra):
         with CaptureQueriesContext(connections["addresses"]) as queries:
@@ -212,6 +212,24 @@ class QueryPlanTests(TypeaheadBase):
                 for plan in plans:
                     self.assertRegex(plan, self.PLAN)
                     self.assertNotIn("SCAN addresses_address", plan)
+
+    def test_the_streets_of_a_place_come_from_the_small_street_table_through_its_indexes(self):
+        # D-149: the home area and a typed postal code or town select their streets in AddressStreet.
+        scenarios = {
+            "street and area": {"street": "gantrisch"},
+            "street and postal code": {"street": "gantrisch", "postal_code": "3063"},
+            "street and town": {"street": "gantrisch", "locality": "itt"},
+        }
+        for name, values in scenarios.items():
+            with self.subTest(name):
+                plans = self.plans(values, "suggest", "addresses_addressstreet")
+                self.assertTrue(plans, name)
+                for plan in plans:
+                    self.assertRegex(
+                        plan, r"SEARCH addresses_addressstreet USING (COVERING )?INDEX "
+                              r"(street_postal|street_town|sqlite_autoindex_addresses_addressstreet_1)",
+                    )
+                    self.assertNotIn("SCAN addresses_addressstreet", plan)
 
     def test_the_town_searches_read_the_small_place_table_through_its_indexes(self):
         # Since the lookup tables (H) the postal code and the town are answered from AddressPlace, never from the addresses.

@@ -633,7 +633,7 @@ class SetupInstanceDirectoryTests(TransactionTestCase):
             self.assertIn("import queued", output)
             self.assertFalse(Directory.objects.exists())
             with alias.cursor() as cursor:
-                self.assertIn("addr_generation_locality", alias.introspection.get_constraints(
+                self.assertIn("addr_generation_egid", alias.introspection.get_constraints(
                     cursor, "addresses_address"))
             job = ImportRequest.objects.get(pk=1)
             self.assertEqual((job.state, job.requested_at), (ImportRequest.State.QUEUED, requested_at))
@@ -646,7 +646,7 @@ class SetupInstanceDirectoryTests(TransactionTestCase):
             self.run_command()
             Directory.objects.create(pk=1, row_count=7)
             with alias.cursor() as cursor:
-                cursor.execute("DROP INDEX addr_generation_locality")
+                cursor.execute("DROP INDEX addr_generation_egid")
             output, errors = self.run_command()
             self.assertEqual(errors, "")
             self.assertIn("import queued", output)
@@ -898,7 +898,7 @@ class SetupInstanceDirectoryTests(TransactionTestCase):
                 self.run_command()
                 # Require a real schema rebuild, rather than a no-op setup.
                 with alias.cursor() as cursor:
-                    cursor.execute("DROP INDEX addr_generation_locality")
+                    cursor.execute("DROP INDEX addr_generation_egid")
                     cursor.execute("CREATE TABLE cursor_probe (value integer)")
                 options = {**alias.settings_dict, "NAME": str(path)}
                 alias.close()

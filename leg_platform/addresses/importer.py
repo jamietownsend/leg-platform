@@ -100,10 +100,10 @@ READ_REPORT_ROWS = 10_000
 PRUNE_BATCH_SIZE = 900
 # Import refused below this free space on the disk of the directory file (D-075). At most two generations exist (the
 # published one and the one being loaded; every other one is deleted before loading), so one import grows the file by
-# at most one generation: about 1.7 GB (3.3 million addresses with the lookup tables and indexes), plus the downloaded
-# archive (at most 256 MiB, written next to the file, not to the system temporary folder) and the WAL and SQLite
-# temporary files (a few hundred MB, estimate): about 2.3 GB. The rest (about 0.9 GB) is margin for the estimates and
-# for the instance database on the same disk. Deleting rows does not shrink the file: the next import reuses the freed
+# at most one generation: about 1.0 GB (3.3 million addresses with the lookup tables and indexes, measured 2026-12-22,
+# D-149), plus the downloaded archive (at most 256 MiB, written next to the file, not to the system temporary folder)
+# and the WAL and SQLite temporary files (a few hundred MB, estimate): about 1.6 GB. The rest (about 1.4 GB) is margin
+# for the estimates and for the instance database on the same disk. Deleting rows does not shrink the file: the next import reuses the freed
 # pages, so the file settles at about two generations. The weekly housekeeping VACUUM (D-119) shrinks it; after a VACUUM,
 # an installed prebuilt file (D-134) or on the first import the next import grows it by a whole generation.
 MIN_FREE_DISK_BYTES = 3 * 1024**3

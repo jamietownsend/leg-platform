@@ -33,11 +33,11 @@ def fixed_time(moment):
     return patch.object(schedule, "timezone", SimpleNamespace(now=lambda: moment, localtime=lambda value: value))
 
 
-def publish_directory(*, has_egid=True, rows=3):
+def publish_directory(*, has_egid=True, rows=3, cantons=""):
     Directory.objects.update_or_create(
         pk=1, defaults={
             "generation": uuid.uuid4(), "data_date": timezone.localdate(), "imported_at": timezone.now(),
-            "checksum": "0" * 64, "row_count": rows, "has_egid": has_egid,
+            "checksum": "0" * 64, "row_count": rows, "has_egid": has_egid, "cantons": cantons,
         },
     )
 
@@ -338,6 +338,26 @@ class DailyRunTests(TestCase):
         with patch(IMPORT, return_value=3) as download:
             self.assertEqual(schedule.run_daily(at(3, 0)), schedule.IMPORTED)
         download.assert_called_once()
+
+    def test_another_canton_filter_than_the_published_one_is_due_without_a_flag(self):
+        # D-149: a changed ADDRESS_DIRECTORY_CANTONS loads at the next daily run, not after the 90-day refresh.
+        cases = (("", ("BE",)), ("BE", ()), ("BE", ("BE", "SO")))
+        for day, (published, wanted) in enumerate(cases, start=19):
+            with self.subTest(published=published, wanted=wanted), override_settings(ADDRESS_DIRECTORY_CANTONS=wanted):
+                publish_directory(cantons=published)
+                ImportRequest.objects.update(last_automatic_attempt_at=timezone.now() - timedelta(days=1), update_flag_set_at=None)
+                with patch(IMPORT, return_value=3) as download:
+                    self.assertEqual(schedule.run_daily(at(3, 0, day=day)), schedule.IMPORTED)
+                download.assert_called_once()
+
+    def test_the_same_canton_filter_is_not_due_before_the_regular_refresh(self):
+        for day, (published, wanted) in enumerate((("", ()), ("BE", ("BE",)), ("BE,SO", ("SO", "BE"))), start=19):
+            with self.subTest(published=published), override_settings(ADDRESS_DIRECTORY_CANTONS=wanted):
+                publish_directory(cantons=published)
+                ImportRequest.objects.update(last_automatic_attempt_at=timezone.now() - timedelta(days=1), update_flag_set_at=None)
+                with patch(IMPORT) as download:
+                    self.assertEqual(schedule.run_daily(at(3, 0, day=day)), schedule.NOT_DUE)
+                download.assert_not_called()
 
     def test_a_missing_directory_and_the_regular_refresh_are_due_as_before(self):
         # Real-time based: the run time is midnight, so every moment of the day is after it.

@@ -35,7 +35,7 @@ from leg_platform.addresses import setup as directory_setup
 from leg_platform.addresses.keys import key
 from leg_platform.addresses.management.commands import seed_local_address_directory as seed
 from leg_platform.addresses.models import (
-    Address, AddressPlace, AddressStreet, Directory, ImportRequest, Municipality, PLACE_SAMPLE, fill_lookup_tables,
+    Address, AddressPlace, AddressStreet, Directory, ImportRequest, Municipality, fill_lookup_tables,
     fill_place_centres,
 )
 from leg_platform.addresses.storage import DIRECTORY_ALIAS, directory_open_guard
@@ -165,20 +165,22 @@ class FillTablesTests(TestCase):
         untouched = AddressPlace.objects.get(generation=other)
         self.assertEqual((untouched.easting, untouched.northing), (None, None))
 
-    def test_a_sample_of_at_most_the_sample_size_is_read_per_place(self):
-        self.assertGreater(PLACE_SAMPLE, 0)
+    def test_the_centres_are_one_grouped_query_over_all_addresses(self):
+        """No index of the addresses starts with the postal code or the town (D-149): one pass, not one per place."""
         Address.objects.bulk_create([
-            address(self.generation, "Ittigenstrasse", str(number), ITTIGEN, 2602000, 1203000) for number in range(1, 8)
-        ])
+            address(self.generation, "Ittigenstrasse", str(number), ITTIGEN, 2602000 + number, 1203000)
+            for number in range(1, 8)
+        ] + [address(self.generation, "Hauptstrasse", "1", BERN, 2600000, 1200000)])
+        from django.test.utils import CaptureQueriesContext
 
-        with mock.patch("leg_platform.addresses.models.PLACE_SAMPLE", 3):
-            from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connections[DIRECTORY_ALIAS]) as queries:
+            fill_place_centres(self.generation)
 
-            with CaptureQueriesContext(connections[DIRECTORY_ALIAS]) as queries:
-                fill_place_centres(self.generation)
-
-        self.assertTrue(any("LIMIT 3" in query["sql"] for query in queries.captured_queries))
-        self.assertEqual(AddressPlace.objects.get(generation=self.generation).easting, 2602000.0)
+        grouped = [query["sql"] for query in queries.captured_queries if "GROUP BY" in query["sql"]]
+        self.assertEqual(len(grouped), 1)
+        self.assertFalse(any("LIMIT" in query["sql"] for query in queries.captured_queries))
+        self.assertEqual(AddressPlace.objects.get(generation=self.generation, postal_code="3063").easting, 2602004.0)
+        self.assertEqual(AddressPlace.objects.get(generation=self.generation, postal_code="3000").easting, 2600000.0)
 
 
 @tag("mariadb")
@@ -486,6 +488,7 @@ class InPlaceMigrationTests(TransactionTestCase):
             "0020_lookup_tables_and_house_index", "0021_addressplace_centre",
             "0022_import_queue_and_published_figures", "0023_importrequest_worker_seen_at",
             "0024_address_generation_egid_index", "0025_municipalities", "0028_directory_cantons",
+            "0029_drop_unused_address_indexes",
         ):
             self.assertTrue(loader.get_migration("addresses", name).in_place, name)
         for name in ("0010_address_coordinates", "0019_importrequest_progress_units_and_more"):

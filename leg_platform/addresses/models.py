@@ -4,6 +4,7 @@ import uuid
 from datetime import time, timedelta
 
 from django.db import models
+from django.db.models import Avg
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -109,25 +110,11 @@ class Address(models.Model):
     class Meta:
         default_permissions = ()
         indexes = [
-            # Check of a complete address, candidate streets of the approximate search, addresses of one street.
-            models.Index(
-                fields=["generation", "postal_code", "street_key", "street", "house_number_key"],
-                name="addr_generation_postal_street",
-            ),
-            # Suggestions: prefix range on the street key, in answer order.
-            models.Index(
-                fields=["generation", "street_key", "street", "house_number", "postal_code", "locality"],
-                name="addr_generation_street",
-            ),
-            # Towns and their postal codes (D-111): prefix range on the town key, covering, in answer order. The
-            # postal code comes last, so that the check of a complete address still prefers the index of the postal code.
-            models.Index(
-                fields=["generation", "locality_key", "locality", "postal_code"],
-                name="addr_generation_locality",
-            ),
-            # Every lookup by street AND house number (the check of a complete address, the addresses of one house
-            # number in all places, the suggestions with a house number, the rows of one street): covering, so that no
-            # table row is read and the rows of one street and number are adjacent pages.
+            # Every lookup of addresses goes through it (D-149): the check of a complete address, the addresses of one
+            # house number in all places, the suggestions (prefix range on the street key, in its order), the addresses
+            # of the streets that ``AddressStreet`` found, the rows of one street. Covering, so that no table row is
+            # read and the rows of one street and number are adjacent pages. The towns and the streets of a postal
+            # code or town come from ``AddressPlace`` and ``AddressStreet``, never from an index of the addresses.
             models.Index(
                 fields=[
                     "generation", "street_key", "house_number_key", "postal_code", "locality_key", "street",
@@ -161,7 +148,7 @@ class AddressPlace(models.Model):
     postal_code = models.CharField(max_length=4)
     locality = models.CharField(max_length=255)
     locality_key = models.CharField(max_length=255)
-    # LV95 position of the place: the mean of up to PLACE_SAMPLE addresses of it (``fill_place_centres``). The fixes
+    # LV95 position of the place: the mean of all its addresses with coordinates (``fill_place_centres``). The fixes
     # of the address check rank places by their distance (km), a postal code far away is no near offer. Null: the file
     # has none.
     easting = models.FloatField(null=True, editable=False)
@@ -207,27 +194,24 @@ class AddressStreet(models.Model):
         ]
 
 
-# Addresses of a place whose coordinates give its centre (a sample, not the mean of all: a pass over every address
-# would take far longer).
-PLACE_SAMPLE = 60
-
-
 def fill_place_centres(generation, *, using=None, on_place=None):
-    """Set the centre of every place of ``generation`` from the coordinates of up to PLACE_SAMPLE of its addresses.
+    """Set the centre of every place of ``generation``: the mean of the coordinates of all its addresses (one grouped
+    pass over the generation; an address without coordinates does not count, a place without any keeps none).
 
-    ``on_place(done, total)`` (the import's progress, D-132 amendment 2026-12-19) is called after every place."""
+    One pass instead of one indexed query per place: no index of the addresses starts with the postal code or the town
+    (D-149). ``on_place(done, total)`` (the import's progress, D-132 amendment 2026-12-19) is called after every
+    place."""
+    means = {
+        (row["postal_code"], row["locality_key"]): (row["east"], row["north"])
+        for row in Address.objects.using(using).filter(generation=generation, easting__isnull=False,
+                                                       northing__isnull=False)
+        .order_by().values("postal_code", "locality_key").annotate(east=Avg("easting"), north=Avg("northing"))
+    }
     places = list(AddressPlace.objects.using(using).filter(generation=generation))
     for done, place in enumerate(places, start=1):
-        points = [
-            (float(e), float(n))
-            for e, n in Address.objects.using(using)
-            .filter(generation=generation, postal_code=place.postal_code, locality_key=place.locality_key)
-            .order_by().values_list("easting", "northing")[:PLACE_SAMPLE]
-            if e is not None and n is not None
-        ]
-        if points:
-            place.easting = sum(e for e, _ in points) / len(points)
-            place.northing = sum(n for _, n in points) / len(points)
+        mean = means.get((place.postal_code, place.locality_key))
+        if mean is not None:
+            place.easting, place.northing = float(mean[0]), float(mean[1])
         if on_place is not None:
             on_place(done, len(places))
     AddressPlace.objects.using(using).bulk_update(places, ["easting", "northing"], batch_size=500)
