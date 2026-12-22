@@ -545,26 +545,23 @@ class AdministrationShellTests(TestCase):
         self.assertTrue(title.startswith("Mitarbeitenden-Bereich: "), title)
         self.assertEqual(title.count("Mitarbeitenden-Bereich"), 1)
 
-    def test_the_chip_and_the_links_have_touch_targets(self):
+    def test_the_links_of_the_header_are_underlined_text_and_logout_is_a_post_button(self):
+        # D-150 replaces the 44 px rule of D-097 for /admin/ (the page is made for desktop windows): no touch-size rule in the
+        # header any more, but the links stay underlined (the faint border of the admin is no sign of a link).
         css = (STATIC / "css" / "admin-portal.css").read_text(encoding="utf-8")
+        self.assertNotIn("pointer: coarse", css)
         self.assertRegex(
             css,
-            r"@media \(pointer: coarse\), \(max-width: 767px\) \{\s*#user-tools a,\s*#user-tools #logout-form button \{[^}]*min-height: 44px;",
+            r"#user-tools a,\s*#logout-form button \{[^}]*border-bottom: 0;[^}]*text-decoration: underline;[^}]*text-underline-offset: 3px;",
         )
-        touch = part(css, "@media (pointer: coarse), (max-width: 767px) {\n  #user-tools a,", "\n}\n")
-        # DA-9: the links are underlined (the faint border of the admin is no sign of a link) and the theme button is 44 px.
-        self.assertRegex(touch, r"#user-tools a \{[^}]*border-bottom: 0;[^}]*text-decoration: underline;[^}]*text-underline-offset: 3px;")
-        self.assertRegex(touch, r"#user-tools #logout-form button \{[^}]*border-bottom: 0;[^}]*text-decoration: underline;[^}]*text-underline-offset: 3px;")
-        # The selector is the real one of Django's admin/base.html: a button in the form ``logout-form`` in ``user-tools``.
-        from django.contrib.admin import __file__ as admin_init
-
-        base = (Path(admin_init).parent / "templates" / "admin" / "base.html").read_text(encoding="utf-8")
+        # The selector is the real one of the frame (templates/admin/base.html): a button in the form ``logout-form`` in ``user-tools``.
+        base = (TEMPLATES / "admin" / "base.html").read_text(encoding="utf-8")
         self.assertIn('<div id="user-tools">', base)
-        self.assertRegex(base, r'(?s)<form id="logout-form"[^>]*>.*?<button type="submit">')
-        self.assertRegex(touch, r"#header \.theme-toggle \{[^}]*min-width: 44px;[^}]*min-height: 44px;")
+        self.assertRegex(base, r'(?s)<form id="logout-form" method="post"[^>]*>.*?\{% csrf_token %\}.*?<button type="submit">')
 
     def test_the_chip_is_readable_on_the_header_of_the_administration(self):
-        # DA-3: the chip uses the header colour of the admin (the yellow of the site name had 3.65:1), at least 4.5:1.
+        # DA-3: the chip uses the header colour of the admin (the yellow of the site name had 3.65:1), at least 4.5:1, on the
+        # header of both colour modes (the header colours are the own tokens of admin-portal.css, D-150).
         from django.contrib.admin import __file__ as admin_init
 
         from leg_platform.branding import contrast
@@ -575,12 +572,12 @@ class AdministrationShellTests(TestCase):
         self.assertIn("border: 1px solid var(--header-color);", chip)
         self.assertNotIn("header-branding-color", chip)
         base = (Path(admin_init).parent / "static" / "admin" / "css" / "base.css").read_text(encoding="utf-8")
-
-        def value(name):
-            found = re.search(rf"--{name}:\s*(#[0-9a-fA-F]{{3,6}})", base).group(1)
-            return "#" + "".join(c * 2 for c in found[1:]) if len(found) == 4 else found
-
-        self.assertGreaterEqual(contrast(value("header-color"), value("secondary")), 4.5)
+        header_color = re.search(r"--header-color:\s*(#[0-9a-fA-F]{3,6})", base).group(1)
+        header_color = "#" + "".join(c * 2 for c in header_color[1:]) if len(header_color) == 4 else header_color
+        light = re.search(r'html\[data-theme="light"\] \{[^}]*--header-bg:\s*(#[0-9a-fA-F]{6})', css, re.S).group(1)
+        dark = re.search(r':root\[data-theme="dark"\] \{[^}]*--header-bg:\s*(#[0-9a-fA-F]{6})', css, re.S).group(1)
+        for background in (light, dark):
+            self.assertGreaterEqual(contrast(header_color, background), 4.5, background)
 
     def test_the_login_page_of_the_administration_has_no_chip(self):
         html = Client().get(reverse("admin:login"), follow=True).content.decode()

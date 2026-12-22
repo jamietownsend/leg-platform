@@ -1,11 +1,32 @@
 {% extends "admin/change_form.html" %}
-{% load i18n admin_urls admin_display %}
-{# Breadcrumb with the group of the start page instead of the app (design package, final spot check, 3). #}
+{% load i18n admin_urls admin_display admin_modify %}
+{# Breadcrumb with the group of the start page (a link) instead of the app (design package, final spot check, 3). The way back to the #}
+{# list keeps the search, the filters and the page of the list: Django's preserved filters (add_preserved_filters), never an address #}
+{# of the request (D-150). A page that is the whole model (``is_single_page``, one row) has no list to go back to. #}
+{# The actions of the page (history, lifecycle, ...) are Django's object tools, moved from the page head into the form, directly #}
+{# after the error note: the error comes first in the document and on the screen, no reordering by style (D-150). A template that #}
+{# shows the tools to some accounts only overrides the block ``page-actions``. #}
+{% block object-tools %}{% endblock %}
+{% block field_sets %}
+{% block page-actions %}{% if change and not is_popup %}
+<ul class="object-tools">
+  {% block object-tools-items %}
+    {% change_form_object_tools %}
+  {% endblock %}
+</ul>
+{% endif %}{% endblock %}
+{{ block.super }}
+{% endblock %}
 {% block breadcrumbs %}
+{% url opts|admin_urlname:'changelist' as list_url %}{% add_preserved_filters list_url as back_url %}
 <ol class="breadcrumbs">
 <li><a href="{% url 'admin:index' %}">{% translate 'Home' %}</a></li>
 {% include "admin/_crumb_group.html" %}
-<li>{% if has_view_permission %}<a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>{% else %}{{ opts.verbose_name_plural|capfirst }}{% endif %}</li>
+{% if not adminform.model_admin.is_single_page %}<li>{% if has_view_permission %}<a href="{{ back_url }}">{{ opts.verbose_name_plural|capfirst }}</a>{% else %}{{ opts.verbose_name_plural|capfirst }}{% endif %}</li>{% endif %}
 <li aria-current="page">{% if add %}{% blocktranslate with name=opts.verbose_name %}Add {{ name }}{% endblocktranslate %}{% else %}{{ original|to_object_display_value|truncatewords:"18" }}{% endif %}</li>
 </ol>
 {% endblock %}
+{% block pretitle %}{% if has_view_permission and not is_popup and not adminform.model_admin.is_single_page %}
+{% url opts|admin_urlname:'changelist' as list_url %}{% add_preserved_filters list_url as back_url %}
+<p class="back-link"><a href="{{ back_url }}">{% blocktranslate with name=opts.verbose_name_plural|capfirst %}Back to {{ name }}{% endblocktranslate %}</a></p>
+{% endif %}{% endblock %}

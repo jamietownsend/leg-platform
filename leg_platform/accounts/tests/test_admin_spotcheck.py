@@ -340,4 +340,4 @@ class AdminStyleSheetTests(SimpleTestCase):
         self.assertIn("width: 100%", self.declarations('.field-subject input[type="text"]'))
 
     def test_the_status_of_the_first_steps_has_a_fixed_column(self):
-        self.assertIn("grid-template-columns: 18em", self.declarations(".portal-steps li"))
+        self.assertIn("grid-template-columns: minmax(12em, 18em) minmax(0, 1fr)", self.declarations(".portal-steps li"))

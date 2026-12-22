@@ -5,6 +5,7 @@ and without the second factor. They are replaced by the portal's own pages, so t
 one login and one password change.
 """
 
+import django
 from django.conf import settings
 from django.contrib.admin.apps import AdminConfig
 from django.contrib.admin.sites import AdminSite
@@ -48,6 +49,13 @@ SYSTEM_ORDER = (
 )
 # Entries that are not in the sidebar (design review B): the mail settings are reached from the log menu.
 SIDEBAR_HIDDEN = ("AccessAttempt", "AccessFailureLog", "GraphConfiguration")
+# The own pages of the System group that are no model (URL names of ``get_urls``): their breadcrumb shows the group, too (D-150).
+SYSTEM_VIEW_NAMES = frozenset(
+    (
+        "logs", "logs_view", "logs_tail", "logs_download", "failed_logins", "logmenu", "logmenu_settings",
+        "logmenu_download", "security_updates", "security_updates_settings", "security_updates_lock",
+    )
+)
 INDEX_HINT = _(
     "You maintain the name, the logo, the colours and the addresses of the portal and the "
     "texts of the emails under Content."
@@ -80,16 +88,27 @@ class PortalAdminSite(AdminSite):
         # The pages of a model show the group of the start page in the breadcrumb ("Inhalte >
         # Mailtexte"), not the name of the app (design package, final spot check, 3).
         context["portal_group"] = self._group_of_request(request)
+        # Where the page defines its actions: Django 6.0 inside its content block, Django 6.1 in the slot of the page head
+        # (``templates/admin/base.html`` shows the slot only where they are not in the content).
+        context["tools_in_content"] = django.VERSION < (6, 1)
         return context
 
     def _group_of_request(self, request):
+        """The group of the page that is shown: ``{"key", "name", "url"}`` or None (a link to its card on the start page)."""
         match = getattr(request, "resolver_match", None)
         url_name = getattr(match, "url_name", None) or ""
+        index_url = reverse("admin:index", current_app=self.name)
+        if url_name in SYSTEM_VIEW_NAMES:
+            return {"key": "system", "name": self.group_names()["system"], "url": index_url}
         for model in self._registry:
             if url_name.startswith(f"{model._meta.app_label}_{model._meta.model_name}_"):
-                _key, name = self.group_of(model._meta.object_name)
-                return {"name": name, "url": reverse("admin:index", current_app=self.name)}
+                key, name = self.group_of(model._meta.object_name)
+                return {"key": key, "name": name, "url": index_url}
         return None
+
+    @staticmethod
+    def group_names():
+        return {key: name for key, name, _object_names in ADMIN_GROUPS}
 
     def index(self, request, extra_context=None):
         # The hint names the group "Content": only an account that sees that group gets it. An
@@ -273,9 +292,6 @@ class PortalAdminSite(AdminSite):
                         "models": [dict(m, current=is_current_page(m["admin_url"], request.path)) for m in members],
                     }
                 )
-        for group in grouped:
-            # A group is open only when it holds the current page (design review; the sidebar and the start page).
-            group["current"] = any(model["current"] for model in group["models"])
         return grouped
 
     def get_urls(self):

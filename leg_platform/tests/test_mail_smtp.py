@@ -656,9 +656,9 @@ SMTP_HOST = "smtp-host.example.org"
 def panel_entry(page, label):
     """``(state class, status)`` of the item of the box "Erste Schritte" with this label, or None."""
     match = re.search(
-        r'<span class="status-dot (status-\w+)" aria-hidden="true"></span>([^<]*)</span>\s*<a href="[^"]*">'
+        r'<a href="[^"]*">'
         + re.escape(label)
-        + "</a>",
+        + r'</a>\s*<span class="portal-state"><span class="status-dot (status-\w+)" aria-hidden="true"></span>([^<]*)</span>',
         page,
     )
     return match.groups() if match else None

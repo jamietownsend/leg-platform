@@ -148,9 +148,10 @@ class UserAdmin(AddressSuggestionsMixin, PermissionLabelsMixin, admin.ModelAdmin
         "hidden_tasks_display",
     )
     privilege_fields = ("is_staff", "is_superuser", "groups", "user_permissions")
+    # The titles only group the fields on the page (D-150); the fields, their order and their rights are unchanged.
     fieldsets = (
         (
-            None,
+            _("Account"),
             {
                 "fields": (
                     "internal_number",
@@ -162,9 +163,9 @@ class UserAdmin(AddressSuggestionsMixin, PermissionLabelsMixin, admin.ModelAdmin
                 )
             },
         ),
-        (None, {"fields": ("salutation", "first_name", "last_name", "organisation_name")}),
+        (_("Name"), {"fields": ("salutation", "first_name", "last_name", "organisation_name")}),
         (
-            None,
+            _("Address"),
             {
                 "fields": (
                     "address_line_1",
@@ -177,8 +178,8 @@ class UserAdmin(AddressSuggestionsMixin, PermissionLabelsMixin, admin.ModelAdmin
                 )
             },
         ),
-        (None, {"fields": ("phone_number",)}),
-        (None, {"fields": ("hidden_tasks_display",)}),
+        (_("Phone"), {"fields": ("phone_number",)}),
+        (_("Hidden tasks"), {"fields": ("hidden_tasks_display",)}),
     )
 
     @admin.display(description=_("internal number"))
@@ -233,7 +234,7 @@ class UserAdmin(AddressSuggestionsMixin, PermissionLabelsMixin, admin.ModelAdmin
     def get_fieldsets(self, request, obj=None):
         fieldsets = super().get_fieldsets(request, obj)
         if request.user.is_superuser and obj is not None and obj.pk != request.user.pk:
-            return (*fieldsets, (None, {"fields": self.privilege_fields}))
+            return (*fieldsets, (_("Access and rights"), {"fields": self.privilege_fields}))
         return fieldsets
 
     def get_readonly_fields(self, request, obj=None):

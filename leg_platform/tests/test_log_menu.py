@@ -397,7 +397,7 @@ class NotificationFormLayoutTests(LogMenuBase):
 
 
 class PageLayoutTests(LogMenuBase):
-    """Design review: the sidebar opens only the group of the current page and marks the page by its exact URL;
+    """Design review: the sidebar marks the page by its exact URL (every group is open, D-150);
     the log page has one sources block, one box and one download under each box, and a visible confirmation block."""
 
     def test_the_path_test_is_exact_and_never_a_substring(self):
@@ -408,11 +408,10 @@ class PageLayoutTests(LogMenuBase):
         self.assertFalse(is_current_page("/admin/log", "/admin/logs/"))
         self.assertFalse(is_current_page("/admin/accounts/user/", "/admin/accounts/users/"))
 
-    def test_only_the_group_of_the_current_page_is_open(self):
+    def test_every_group_is_open_and_only_the_current_page_is_marked(self):
         html = self.client_for(self.superuser).get(reverse("admin:logmenu")).content.decode()
-        self.assertIn('class="admin-group app-system" open', html)
-        self.assertNotIn('class="admin-group app-users" open', html)
-        self.assertNotIn('class="admin-group app-content" open', html)
+        for key in ("users", "content", "data", "system"):
+            self.assertIn(f'class="admin-group app-{key}" open', html)
         self.assertIn('href="/admin/logmenu/" aria-current="page"', html)
         self.assertNotIn('href="/admin/logs/" aria-current="page"', html)
 

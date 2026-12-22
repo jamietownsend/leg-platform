@@ -1,7 +1,8 @@
-{% load i18n %}{# The admin groups as collapsible blocks (spec section 2): the sidebar and the start page share this list. #}
+{% load i18n %}{# The admin groups as blocks of the side navigation (D-150): native <details>, all open until the person closes one #}
+{# (no script, the choice is not kept). One label per group: the summary. #}
 {% if app_list %}
   {% for app in app_list %}
-    <details class="admin-group app-{{ app.app_label }}"{% if app.current %} open{% endif %}>
+    <details class="admin-group app-{{ app.app_label }}" open>
       <summary class="admin-group-title">{{ app.name }}</summary>
       <ul class="admin-group-entries">
         {% for model in app.models %}
@@ -11,5 +12,5 @@
     </details>
   {% endfor %}
 {% else %}
-  <p>{% translate 'You don’t have permission to view or edit anything.' %}</p>
+  <p class="admin-nav-empty">{% translate 'You don’t have permission to view or edit anything.' %}</p>
 {% endif %}

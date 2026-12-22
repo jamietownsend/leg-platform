@@ -1,4 +1,836 @@
-/* Additions for the portal's own pages in the Django admin (widths and small boxes only). */
+/* The administration (D-150, docs/DESIGN.md section 6): a desktop interface for windows of 1024 to 1920 px. The frame (header,
+   side navigation, breadcrumb, page head), the start page, lists and forms are laid out here on top of Django's stylesheet and
+   its colour variables, so that Django's widgets keep working. Below 900 px every page says that it is made for desktop windows;
+   nothing is hidden there (the navigation follows the content, the header and the way out stay). No script, no inline style. */
+
+/* ---- Colours (light, dark): Django's variables where Django has one, own tokens for the side navigation. Every pair is
+   checked by test_admin_frame (4.5:1 for text, 3:1 for lines and focus). The dark values sit under the selectors that
+   Django's dark mode uses (the button of the header and the system setting), never behind a bare :root. ---- */
+:root {
+  --portal-nav-width: 256px;
+}
+
+:root,
+html[data-theme="light"] {
+  --portal-nav-bg: #17324d;
+  --portal-nav-fg: #ffffff;
+  --portal-nav-muted: #cbd7e3;
+  --portal-nav-hover: #24476a;
+  --portal-nav-current-bg: #eaf2f8;
+  --portal-nav-current-fg: #12293f;
+  --portal-nav-current-bar: #5aa9e6;
+  --portal-nav-focus: #ffd166;
+  --portal-focus: #0b6bcb;
+  --portal-control-border: #6b7480;
+  --header-bg: #0f2f4b;
+  --primary: #2d5f80;
+  --link-fg: #005ba2;
+  --link-hover-color: #00487f;
+  --button-bg: #005ba2;
+  --button-hover-bg: #00487f;
+  --default-button-bg: #005ba2;
+  --default-button-hover-bg: #00487f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --portal-nav-bg: #0d1b2a;
+    --portal-nav-hover: #1b3047;
+    --portal-nav-current-bg: #274a6d;
+    --portal-nav-current-fg: #ffffff;
+    --portal-nav-current-bar: #81d4fa;
+    --portal-focus: #81d4fa;
+    --portal-control-border: #8d96a0;
+    --header-bg: #0b1722;
+    --link-fg: #81d4fa;
+    --link-hover-color: #4ac1f7;
+    --button-bg: #2a6fb0;
+    --button-hover-bg: #1f5c96;
+    --default-button-bg: #2a6fb0;
+    --default-button-hover-bg: #1f5c96;
+  }
+}
+
+:root[data-theme="dark"] {
+  --portal-nav-bg: #0d1b2a;
+  --portal-nav-hover: #1b3047;
+  --portal-nav-current-bg: #274a6d;
+  --portal-nav-current-fg: #ffffff;
+  --portal-nav-current-bar: #81d4fa;
+  --portal-focus: #81d4fa;
+  --portal-control-border: #8d96a0;
+  --header-bg: #0b1722;
+  --link-fg: #81d4fa;
+  --link-hover-color: #4ac1f7;
+  --button-bg: #2a6fb0;
+  --button-hover-bg: #1f5c96;
+  --default-button-bg: #2a6fb0;
+  --default-button-hover-bg: #1f5c96;
+}
+
+/* A visible focus on every control (3:1 against the surface, WCAG 2.4.7, 2.4.11); on the navy of the frame the light ring. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--portal-focus);
+  outline-offset: 2px;
+}
+
+#header a:focus-visible,
+#header button:focus-visible,
+#nav-sidebar a:focus-visible,
+#nav-sidebar summary:focus-visible {
+  outline-color: var(--portal-nav-focus);
+}
+
+/* ---- The frame ---- */
+#container {
+  min-width: 0;
+}
+
+/* Django's #container is a column of the window's height: nothing in it may shrink below its content. */
+#container > #header,
+#container > .desktop-notice,
+#container > #footer {
+  flex: none;
+}
+
+#header {
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-height: 56px;
+  padding: 8px 24px;
+  box-sizing: border-box;
+}
+
+#branding {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+#site-name {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+#user-tools,
+#logout-form button {
+  font-size: 0.875rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+#user-tools {
+  float: none;
+  margin: 0 0 0 auto;
+  text-align: right;
+}
+
+#user-tools a,
+#logout-form button {
+  border-bottom: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#user-tools a:focus,
+#user-tools a:hover,
+#logout-form button:hover {
+  text-decoration: underline;
+}
+
+#container > .main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+#container > .main:has(> #nav-sidebar) {
+  grid-template-columns: var(--portal-nav-width) minmax(0, 1fr);
+  /* The navy column runs the whole height of the page; the navigation itself scrolls along (sticky). */
+  background: linear-gradient(to right, var(--portal-nav-bg) var(--portal-nav-width), transparent var(--portal-nav-width));
+}
+
+.main > .content {
+  min-width: 0;
+  max-width: none;
+}
+
+#content {
+  padding: 16px 32px 48px;
+}
+
+#nav-sidebar {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  box-sizing: border-box;
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: 12px 8px 24px;
+  background: var(--portal-nav-bg);
+  color: var(--portal-nav-fg);
+  scrollbar-color: var(--portal-nav-muted) var(--portal-nav-bg);
+}
+
+.admin-group {
+  margin: 0 0 4px;
+}
+
+.admin-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--portal-nav-muted);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  list-style: none;
+  cursor: pointer;
+}
+
+.admin-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-group > summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.admin-group[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.admin-group > summary:hover {
+  background: var(--portal-nav-hover);
+}
+
+.admin-group-entries {
+  margin: 0;
+  padding: 0 0 6px;
+  list-style: none;
+}
+
+.admin-group-entries li {
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+#nav-sidebar .admin-group-entries a:link,
+#nav-sidebar .admin-group-entries a:visited,
+#nav-sidebar .admin-group-entries a:hover,
+#nav-sidebar .admin-group-entries a:focus {
+  display: block;
+  padding: 6px 8px 6px 22px;
+  border-left: 4px solid transparent;
+  border-radius: 6px;
+  color: var(--portal-nav-fg);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+#nav-sidebar .admin-group-entries a:hover {
+  background: var(--portal-nav-hover);
+}
+
+#nav-sidebar .admin-group-entries a[aria-current="page"] {
+  background: var(--portal-nav-current-bg);
+  border-left-color: var(--portal-nav-current-bar);
+  color: var(--portal-nav-current-fg);
+  font-weight: 700;
+}
+
+/* The notice for narrow windows (owner decision 2026-12-22): on every page, from the first line; the page itself stays. */
+.desktop-notice {
+  display: none;
+  padding: 12px 16px;
+  border-bottom: 2px solid var(--error-fg);
+  background: var(--message-error-bg);
+  color: var(--body-fg);
+  font-weight: 700;
+}
+
+.desktop-notice p {
+  margin: 0 0 4px;
+}
+
+@media (max-width: 899px) {
+  .desktop-notice {
+    display: block;
+  }
+
+  #container > .main,
+  #container > .main:has(> #nav-sidebar) {
+    grid-template-columns: minmax(0, 1fr);
+    background: none;
+  }
+
+  /* The navigation follows the content (it is reached by the link of the notice). */
+  #nav-sidebar {
+    position: static;
+    max-height: none;
+    order: 2;
+  }
+
+  #header {
+    padding: 8px 16px;
+  }
+
+  #user-tools {
+    margin-left: 0;
+    text-align: left;
+  }
+
+  #content {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 1199px) {
+  :root {
+    --portal-nav-width: 216px;
+  }
+
+  #content {
+    padding: 16px 16px 40px;
+  }
+}
+
+/* The breadcrumb and the head of a page: the title, the way back, then the actions of the page. */
+.main > .content > nav {
+  margin: 0;
+}
+
+ol.breadcrumbs {
+  margin: 0 0 8px;
+  padding: 0;
+  background: transparent;
+  color: var(--body-quiet-color);
+}
+
+ol.breadcrumbs a:link,
+ol.breadcrumbs a:visited {
+  color: var(--link-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+ol.breadcrumbs a:focus,
+ol.breadcrumbs a:hover {
+  color: var(--link-hover-color);
+}
+
+ol.breadcrumbs li[aria-current="page"] {
+  color: var(--body-fg);
+  font-weight: 600;
+}
+
+.titles-and-tools {
+  display: block;
+  margin: 0 0 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline-color);
+}
+
+.titles h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.titles h2 {
+  margin: 4px 0 0;
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--body-quiet-color);
+}
+
+.back-link {
+  margin: 0 0 4px;
+  font-size: 0.875rem;
+}
+
+.back-link a::before {
+  content: "\2190\00a0";
+}
+
+/* The actions of a page sit under its title, at the left, next to the form (not at the far edge of a wide window). On a form they
+   follow the error note (templates/admin/change_form.html). */
+.object-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.change-form .object-tools {
+  margin: 0 0 16px;
+}
+
+.object-tools li,
+.object-tools li + li {
+  display: block;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.object-tools a:link,
+.object-tools a:visited {
+  display: inline-flex;
+  float: none;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 4px 14px;
+  border: 1px solid var(--portal-control-border);
+  border-radius: 6px;
+  background: var(--body-bg);
+  color: var(--link-fg);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.object-tools a:hover,
+.object-tools a:focus {
+  background: var(--darkened-bg);
+  color: var(--link-hover-color);
+  text-decoration: none;
+}
+
+.object-tools a.addlink,
+.object-tools a.viewsitelink {
+  padding-right: 14px;
+  background-image: none;
+}
+
+.object-tools a.object-tool-danger:link,
+.object-tools a.object-tool-danger:visited {
+  border-color: var(--error-fg);
+  color: var(--error-fg);
+}
+
+ul.messagelist {
+  margin: 0 0 16px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+/* ---- The start page: "First steps" and the four groups as a grid ---- */
+.admin-start .portal-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(32rem, 1fr));
+  gap: 0 32px;
+}
+
+.group-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* Two columns below 1280 px: the long group "Management data" takes two rows, so that the group after it sits next to it
+   and every group is in view early. */
+#group-data {
+  grid-row: span 2;
+}
+
+@media (min-width: 1280px) {
+  .group-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  #group-data {
+    grid-row: auto;
+  }
+}
+
+@media (max-width: 899px) {
+  .group-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #group-data {
+    grid-row: auto;
+  }
+
+  .admin-start .portal-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.group-card {
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  background: var(--body-bg);
+  scroll-margin-top: 16px;
+}
+
+.group-card h2 {
+  margin: 0 0 8px;
+  font-size: 1.125rem;
+}
+
+.group-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group-card li {
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--hairline-color);
+  font-size: 0.875rem;
+}
+
+.group-card li:last-child {
+  border-bottom: 0;
+}
+
+.group-card li a {
+  display: block;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Lists: the whole width; the filters are one row above the table (they come first in the page, too) ---- */
+#changelist .changelist-form-container,
+#changelist .changelist-form-container:has(#changelist-filter) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+#changelist .changelist-form-container:has(#changelist-filter) > div {
+  max-width: none;
+}
+
+#changelist-filter {
+  flex: none;
+  order: 0;
+  margin: 0 0 16px;
+  padding: 8px 16px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  background: var(--body-bg);
+}
+
+#changelist-filter > h2 {
+  display: inline-block;
+  margin: 0 16px 0 0;
+  padding: 0;
+  background: transparent;
+  color: var(--body-fg);
+  font-size: 0.875rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+#changelist-filter #changelist-filter-extra-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin: 0;
+  border-bottom: 0;
+  font-size: 0.875rem;
+}
+
+#changelist-filter #changelist-filter-extra-actions h3 {
+  margin: 0;
+  padding: 0;
+  font-size: 0.875rem;
+}
+
+/* One row per filter: its name, then its choices side by side. The chosen one is bold with a line under it (never colour alone). */
+#changelist-filter details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 6px 0;
+  border-top: 1px solid var(--hairline-color);
+}
+
+#changelist-filter details:first-of-type {
+  margin-top: 6px;
+}
+
+#changelist-filter details summary {
+  flex: 0 0 14rem;
+  margin: 0;
+  padding: 0;
+  font-weight: 600;
+}
+
+#changelist-filter details > ul {
+  display: flex;
+  flex: 1 1 20rem;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+#changelist-filter li,
+#changelist-filter li.selected {
+  margin: 0;
+  padding: 0;
+  border-left: 0;
+}
+
+#changelist-filter a {
+  display: inline;
+  color: var(--link-fg);
+}
+
+#changelist-filter li.selected a {
+  border-bottom: 2px solid currentColor;
+  color: var(--body-fg);
+  font-weight: 700;
+}
+
+#changelist-filter a:focus,
+#changelist-filter a:hover {
+  color: var(--link-hover-color);
+}
+
+#changelist-search .small,
+#changelist .small {
+  font-size: 0.875rem;
+}
+
+/* Below 1280 px a list of eight columns must fit the width of the page without scrolling sideways, and nothing is left out: the
+   headers are written in small letters (a word of the header is the least width of its column; capitals are about a sixth
+   wider), the cells are narrower, and a long cell of an address or a name wraps. */
+@media (max-width: 1279px) {
+  #changelist #result_list thead th {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+    hyphens: auto;
+    font-size: 0.8125rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  #changelist #result_list thead th .text,
+  #changelist #result_list thead th .text a {
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  #changelist #result_list td,
+  #changelist #result_list th {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+
+  #changelist #result_list td.field-first_name,
+  #changelist #result_list td.field-last_name {
+    overflow-wrap: anywhere;
+  }
+
+  /* An e-mail address is one piece: it stays on one line (a broken address is hard to read and makes every row three lines
+     high); the other columns give way. */
+  #changelist #result_list td.field-email {
+    white-space: nowrap;
+  }
+
+  /* The three yes/no columns of the account list have long headers (and cells with one small icon): the header is written
+     horizontally and wraps at a syllable (the page language is set, so that the browser hyphenates), the column is no wider
+     than its header's longest syllable, and the cell is centred under it. The header stays a sort link. */
+  .model-user #changelist #result_list thead th.column-retention_obligation,
+  .model-user #changelist #result_list thead th.column-is_staff,
+  .model-user #changelist #result_list thead th.column-is_superuser {
+    width: 1%;
+    min-width: 5rem;
+    vertical-align: bottom;
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  .model-user #changelist #result_list td.field-retention_obligation,
+  .model-user #changelist #result_list td.field-is_staff,
+  .model-user #changelist #result_list td.field-is_superuser {
+    text-align: center;
+  }
+}
+
+/* If the columns of a list do not fit even so (a long word of a translation), the table scrolls inside its own box (Django's
+   own rule); the box is a named region with a tabindex (templates/admin/change_list_results.html), so that it can be scrolled
+   without a mouse, and its focus is seen. */
+#changelist .results {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+#changelist .results:focus-visible {
+  outline: 3px solid var(--portal-focus);
+  outline-offset: -3px;
+}
+
+/* A yes/no value (D-150): a check mark for "yes", a quiet dash for "no" - a "no" is a normal value, not a failure, so it is not
+   red (docs/DESIGN.md section 3.5: red only for a real problem). Django prints the value as an image with the text as its
+   alternative text; the image stays (a screen reader reads its text) but is drawn through a mask of the own icon in the
+   colour of the text tokens, dark mode included. The image is made as wide as its padding, so that it paints nothing itself. */
+img[src$="/icon-yes.svg"],
+img[src$="/icon-no.svg"] {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  padding-left: 16px;
+  overflow: hidden;
+  vertical-align: -3px;
+  -webkit-mask: center / 16px 16px no-repeat;
+  mask: center / 16px 16px no-repeat;
+  background-color: currentColor;
+}
+
+img[src$="/icon-yes.svg"] {
+  color: var(--status-ok);
+  -webkit-mask-image: url("../img/admin-yes.svg");
+  mask-image: url("../img/admin-yes.svg");
+}
+
+img[src$="/icon-no.svg"] {
+  color: var(--status-muted);
+  -webkit-mask-image: url("../img/admin-no.svg");
+  mask-image: url("../img/admin-no.svg");
+}
+
+/* ---- Forms: a readable width; the label at the left of its field, the field's own help and errors under each other next to it;
+   the save row right under the form (in the normal flow) ---- */
+.change-form #content-main {
+  float: none;
+  width: auto;
+  max-width: 64rem;
+}
+
+.change-form .form-row {
+  padding: 8px 12px;
+  font-size: 0.875rem;
+}
+
+.change-form label,
+.change-form legend {
+  font-size: 0.875rem;
+}
+
+.change-form fieldset.module {
+  margin: 0 0 16px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.change-form fieldset .fieldset-heading {
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline-color);
+  background: var(--darkened-bg);
+  color: var(--body-fg);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: start;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container > label {
+  grid-column: 1;
+  grid-row: 1;
+  padding-top: 6px;
+  color: var(--body-fg);
+  font-weight: 600;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container > :not(label) {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.change-form .form-row select:not([multiple]),
+.change-form .form-row input[type="text"],
+.change-form .form-row input[type="email"],
+.change-form .form-row input[type="url"],
+.change-form .form-row input[type="number"] {
+  box-sizing: border-box;
+  max-width: min(100%, 32rem);
+}
+
+.change-form .form-row .readonly {
+  padding: 6px 0;
+}
+
+.change-form .submit-row {
+  margin: 0 0 20px;
+  border-radius: 8px;
+}
+
+/* Wide windows (1700 px and more): the titled groups of the account form and of the portal settings stand in two columns, filled
+   from the top of the first to the top of the second (the order of the document is the order on the screen); the error note,
+   the actions of the page and the save row span both. Every group stays whole. The width of one field is not widened. */
+@media (min-width: 1700px) {
+  .model-user.change-form #content-main,
+  .model-portalsettings.change-form #content-main {
+    max-width: 104rem;
+  }
+
+  .model-user.change-form #content-main form > div,
+  .model-portalsettings.change-form #content-main form > div {
+    column-count: 2;
+    column-gap: 24px;
+  }
+
+  .model-user.change-form #content-main form > div > fieldset.module,
+  .model-portalsettings.change-form #content-main form > div > fieldset.module {
+    break-inside: avoid;
+  }
+
+  .model-user.change-form #content-main form > div > :not(fieldset),
+  .model-portalsettings.change-form #content-main form > div > :not(fieldset) {
+    column-span: all;
+  }
+}
+
+li,
+dt,
+dd {
+  font-size: 0.875rem;
+}
 
 /* The administration is part of the staff area (D-113): the chip next to the name in the header, in the colours of the
    header (the admin's own variable ``--header-color``: about 5:1 on the header, the yellow of the site name has 3.65:1),
@@ -13,44 +845,6 @@
   font-weight: 600;
   color: var(--header-color);
   white-space: nowrap;
-}
-
-/* On a touch screen and up to 767 px the links of the header are at least 44 px high (DESIGN section 1), underlined (the
-   admin's faint bottom border is no sign of a link there) and the theme button is a 44 px target. */
-@media (pointer: coarse), (max-width: 767px) {
-  #user-tools a,
-  #user-tools #logout-form button {
-    display: inline-flex;
-    align-items: center;
-    box-sizing: border-box;
-    min-height: 44px;
-    padding: 0 8px;
-  }
-
-  #user-tools a {
-    border-bottom: 0;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  /* "Ausloggen" is a button of the form ``#logout-form`` (Django's admin/base.html), not a link: the same sign. */
-  #user-tools #logout-form button {
-    border-bottom: 0;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  #header .theme-toggle {
-    min-width: 44px;
-    min-height: 44px;
-  }
-}
-
-@media (max-width: 767px) {
-  #branding {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
 }
 
 .button.recovery-action {
@@ -114,12 +908,14 @@ fieldset .description,
   list-style: none;
 }
 
+/* An entry of the first steps: the entry (a link) first, its status (the dot and the word) right next to it, in a column of its own. */
 .portal-steps li {
   display: grid;
-  grid-template-columns: 18em minmax(0, 1fr);
+  grid-template-columns: minmax(12em, 18em) minmax(0, 1fr);
   align-items: baseline;
   gap: 12px;
   padding: 4px 0;
+  border-bottom: 1px solid var(--hairline-color);
 }
 
 .portal-state {
@@ -150,14 +946,39 @@ input.portal-colour {
   min-height: 32px;
 }
 
+/* The swatch of a colour field (made by static/js/portal-preview.js, after the field): a square with a clear border in both modes,
+   right next to the field, then the contrast text; the field and the text carry the value, the colour is never the only sign. */
 .portal-swatch {
   display: inline-block;
-  width: 24px;
-  height: 24px;
-  margin: 0 8px;
-  border: 1px solid var(--hairline-color, #ccc);
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border: 2px solid var(--body-fg);
   border-radius: 4px;
+  background-clip: padding-box;
   vertical-align: middle;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) {
+  grid-template-columns: 13rem 9em 28px minmax(0, 1fr);
+  align-items: center;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > :not(label) {
+  grid-column: 2 / -1;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > input.portal-colour {
+  grid-column: 2;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > .portal-swatch {
+  grid-column: 3;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > .portal-contrast {
+  grid-column: 4;
 }
 
 .portal-contrast {
@@ -575,31 +1396,6 @@ ol.breadcrumbs {
 
 .import-facts dd {
   margin: 0;
-}
-
-/* The buttons of the pages of the import and the logs are the admin buttons; on a touch screen they are 44 px high
-   (DESIGN section 4, UX-003). */
-@media (pointer: coarse), (max-width: 767px) {
-  .import-form input[type="submit"],
-  .log-controls .button,
-  .log-controls a,
-  .log-controls label,
-  .log-files a {
-    display: inline-flex;
-    align-items: center;
-    box-sizing: border-box;
-    min-height: 44px;
-  }
-
-  .import-form input[type="submit"] {
-    padding: 0 20px;
-  }
-
-  .log-controls input[type="checkbox"] {
-    width: 24px;
-    height: 24px;
-    margin: 0 8px 0 0;
-  }
 }
 
 @media (max-width: 767px) {

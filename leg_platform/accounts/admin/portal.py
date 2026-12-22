@@ -33,6 +33,7 @@ class PortalSettingsAdmin(admin.ModelAdmin):
     superusers pass automatically. Every change is a security event and is in the history.
     """
 
+    is_single_page = True  # one row: its list redirects to it, so the change form has no list to go back to (D-150)
     form = PortalSettingsForm
     change_form_template = "admin/accounts/portalsettings/change_form.html"
     readonly_fields = (

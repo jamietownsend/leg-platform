@@ -127,6 +127,7 @@ class GraphConfigurationAdmin(admin.ModelAdmin):
     """No row can be added or deleted; only the public certificate data is displayed. With EMAIL_MODE=smtp only the
     sender, the contact address and the link to the texts are shown and accepted (``get_fieldsets``, ``get_form``)."""
 
+    is_single_page = True  # one row: its list redirects to it, so the change form has no list to go back to (D-150)
     form = GraphConfigurationForm
     fieldsets = (
         (

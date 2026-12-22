@@ -8,7 +8,7 @@
 {# Saving needs one proof of identity (D-088): the field "Confirmation" at the end of the form. #}
 
 {# The history names the acting accounts and is for system administrators only (D-073). #}
-{% block object-tools %}{% if request.user.is_superuser %}{{ block.super }}{% endif %}{% endblock %}
+{% block page-actions %}{% if request.user.is_superuser %}{{ block.super }}{% endif %}{% endblock %}
 
 {% block form_top %}
 {{ block.super }}

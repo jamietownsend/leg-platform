@@ -173,7 +173,7 @@ AREAS: dict[str, Area] = {
         paths=("locale/",),
         tests=(
             _labels(A, "test_translations", "test_usability", "test_acceptance_final",
-                    "test_acceptance_owner_decisions", "test_admin_acceptance",
+                    "test_acceptance_owner_decisions", "test_admin_acceptance", "test_admin_frame",
                     "test_portal_branding", "test_portal_favicon")
             + _labels(T, "test_error_pages", "test_presentation", "test_language")
             + ("leg_platform.customer.tests.test_translations", A + "test_workspaces")
@@ -202,7 +202,7 @@ AREAS: dict[str, Area] = {
             _labels(A, "test_entry_shell", "test_entry_pages", "test_frame", "test_usability",
                     "test_translations", "test_token_page_forms", "test_portal_views",
                     "test_profile", "test_profile_acceptance", "test_address_notice",
-                    "test_admin_acceptance", "test_admin_spotcheck", "test_registration",
+                    "test_admin_acceptance", "test_admin_spotcheck", "test_admin_frame", "test_registration",
                     "test_password_reset", "test_phase4_review", "test_portal_branding",
                     "test_portal_favicon", "test_workspaces")
             + _FLOW_REVIEWS
@@ -217,7 +217,7 @@ AREAS: dict[str, Area] = {
         tests=(
             _labels(T, "test_design_assets", "test_sizes", "test_presentation", "test_error_pages")
             + _labels(A, "test_entry_shell", "test_frame", "test_usability", "test_address_notice",
-                      "test_portal_branding", "test_portal_favicon", "test_workspaces")
+                      "test_portal_branding", "test_portal_favicon", "test_workspaces", "test_admin_frame")
             + _labels(M, "test_components", "test_onboarding_assets")
             + ("leg_platform.customer.tests.test_templates",)
         ),
@@ -393,7 +393,8 @@ AREAS: dict[str, Area] = {
     ),
     "admin": Area(
         "The administration: users, rights, email texts, Graph configuration, portal settings and the Datahub access.",
-        paths=("leg_platform/accounts/admin/", "leg_platform/admin_site.py", "leg_platform/community/admin.py",
+        paths=("leg_platform/accounts/admin/", "leg_platform/admin_site.py", "leg_platform/accounts/admin_boolean.py",
+               "leg_platform/community/admin.py",
                "leg_platform/community/raw_tables.py", "leg_platform/community/templatetags/",
                "leg_platform/log_views.py", "leg_platform/logfiles.py",
                "leg_platform/addresses/admin.py", "leg_platform/accounts/permission_names.py",
@@ -401,7 +402,7 @@ AREAS: dict[str, Area] = {
                "leg_platform/*/templates/admin/"),
         tests=(
             _labels(A, "test_admin", "test_admin_acceptance", "test_admin_exposure", "test_admin_groups",
-                    "test_admin_spotcheck", "test_portal_settings", "test_graph_test_email_limits",
+                    "test_admin_spotcheck", "test_admin_frame", "test_portal_settings", "test_graph_test_email_limits",
                     "test_email_texts", "test_translations", "test_acceptance_negative_authorization",
                     "test_portal_branding", "test_portal_favicon", "test_workspaces")
             + _labels(T, "test_mail_graph", "test_mail_smtp", "test_logs", "test_language")

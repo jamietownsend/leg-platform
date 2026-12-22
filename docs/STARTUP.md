@@ -353,16 +353,16 @@ python3 scripts/test.py --full --durations 50
 * The test settings use the MD5 password hasher. One module without the script: `manage.py test <label> --settings=leg_platform.test_settings --noinput` (same one-run rule). `manage.py test --exclude-tag mariadb ...` needs no MariaDB.
 * Other checks (need MariaDB): `manage.py check --fail-level WARNING`; `manage.py makemigrations --check --dry-run` (must report "No changes detected").
 
-Deployment check with synthetic production-style variables (no real secrets; the variables exist only in this PowerShell process). It is the CI step "Deployment checks with production settings"; with `$env:APP_ENV = 'stage'` it is the stage step (D-070):
+Deployment check with synthetic production-style variables (no real secrets; the variables exist only in this PowerShell process). It is the CI step "Deployment checks with production settings" (`.github/workflows/ci.yml`, step env `APP_ENV`, `EMAIL_MODE`, `DJANGO_ALLOWED_HOSTS`, `INSTANCE_BASE_URL`, `INSTANCE_PRIVACY_URL`, `LEG_INSTANCE: production`; command `manage.py check --deploy --database default --fail-level WARNING`); with `$env:APP_ENV = 'stage'` and `$env:LEG_INSTANCE = 'stage'` it is the stage step (D-070). `LEG_INSTANCE` is required outside `APP_ENV=local` (D-147, `environment.parse_instance`; the identifier of the instance, here equal to `APP_ENV`); without it the check refuses to start:
 
 ```powershell
-$env:APP_ENV = 'production'; $env:EMAIL_MODE = 'graph'
+$env:APP_ENV = 'production'; $env:EMAIL_MODE = 'graph'; $env:LEG_INSTANCE = 'production'
 $env:DJANGO_ALLOWED_HOSTS = 'portal.example.org'
 $env:INSTANCE_BASE_URL = 'https://portal.example.org'
 $env:INSTANCE_PRIVACY_URL = 'https://www.example.org/privacy'
 $env:DJANGO_SECRET_KEY = (.\.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(50))")
 Remove-Item Env:DJANGO_DEBUG, Env:EMAIL_ALLOWED_RECIPIENTS, Env:EMAIL_SMTP_HOST, Env:EMAIL_SMTP_PORT, Env:EMAIL_SMTP_SECURITY, Env:EMAIL_SMTP_USERNAME, Env:EMAIL_SMTP_PASSWORD -ErrorAction SilentlyContinue
-.\.venv\Scripts\python manage.py check --deploy --fail-level WARNING
+.\.venv\Scripts\python manage.py check --deploy --database default --fail-level WARNING
 ```
 
 Expected: `System check identified no issues (3 silenced).` (`security.W005`, `security.W021`, `axes.W006`; D-028).

@@ -413,6 +413,26 @@ msgstr ""
 msgid "Home"
 msgstr "Startseite"
 
+# Frame of the administration (D-150)
+msgid "This page is designed for desktop resolution; the mobile view is not available."
+msgstr "Diese Seite ist für Desktop-Auflösung ausgelegt; mobile Ansicht nicht verfügbar."
+
+msgid "Go to the navigation (below the page content)"
+msgstr "Zur Navigation (unterhalb des Seiteninhalts)"
+
+#, python-format
+msgid "Back to %(name)s"
+msgstr "Zurück zu %(name)s"
+
+msgid "Hidden tasks"
+msgstr "Ausgeblendete Aufgaben"
+
+msgid "Access and rights"
+msgstr "Zugang und Rechte"
+
+msgid "List of results"
+msgstr "Ergebnisliste"
+
 msgid "I confirm this account change."
 msgstr "Ich bestätige diese Kontoänderung."
 

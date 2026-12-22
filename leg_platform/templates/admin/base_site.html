@@ -1,18 +1,21 @@
 {% extends "admin/base_site.html" %}
 {% load i18n static %}
-{# The own stylesheet of the administration: a few additions for the pages of the portal. The look #}
-{# of the administration stays Django's (docs/DESIGN.md). #}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-portal.css' %}">{% endblock %}
+{# The own stylesheet of the administration (D-150): the frame, the side navigation and the pages of the portal, on top of #}
+{# Django's stylesheet and its colour variables (docs/DESIGN.md, section 6). #}
+{# The own stylesheet comes last in the <head> (in ``extrahead``, which follows every ``extrastyle``): it overrides Django's #}
+{# stylesheets of a page (changelists.css, forms.css) at equal specificity. #}
 {# The browser tab icon of the portal (an uploaded favicon or the built-in one) on every administration page. #}
-{% block extrahead %}{{ block.super }}{% include "_favicon.html" with address=instance_favicon kind=instance_favicon_type %}{% endblock %}
+{% block extrahead %}{{ block.super }}{% include "_favicon.html" with address=instance_favicon kind=instance_favicon_type %}<link rel="stylesheet" href="{% static 'css/admin-portal.css' %}">{% endblock %}
 {# The administration is part of the staff area (D-113, DESIGN section 6, "Two workspaces"): the title of the tab starts with #}
 {# "Staff area: ...", the header shows the chip "Staff area", and "View site" is replaced by the two ways back into the portal #}
 {# (the same tab). The title is Django's: "subtitle | title | site title". Without a login (has_permission) nothing is added. #}
 {% block title %}{% if has_permission %}{% if subtitle %}{% blocktranslate with page=subtitle %}Staff area: {{ page }}{% endblocktranslate %} | {{ title }}{% else %}{% blocktranslate with page=title %}Staff area: {{ page }}{% endblocktranslate %}{% endif %} | {{ site_title|default:_('Django site admin') }}{% else %}{{ block.super }}{% endif %}{% endblock %}
-{# One breadcrumb pattern (DESIGN section 1): an ordered list, the page last. Pages with their own list override this block. #}
+{# One breadcrumb pattern (DESIGN section 1): an ordered list, home, the group of the start page (a link) where the page has #}
+{# one, the page last. Pages with their own list override this block. #}
 {% block breadcrumbs %}
 <ol class="breadcrumbs">
   <li><a href="{% url 'admin:index' %}">{% translate 'Home' %}</a></li>
+  {% if portal_group %}{% include "admin/_crumb_group.html" %}{% endif %}
   {% if title %}<li aria-current="page">{{ title }}</li>{% endif %}
 </ol>
 {% endblock %}

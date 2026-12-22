@@ -318,7 +318,8 @@ class WordsOfTheAdministrationTests(TestCase):
             reverse("admin:accounts_user_change", args=(self.other.pk,))
         ).content.decode()
 
-        self.assertIn('<li>Benutzer</li>', page)
+        # The group is a link to its card on the start page (D-150), the app of Django is not in the path.
+        self.assertIn('<li><a href="/admin/#group-users">Benutzer</a></li>', page)
         self.assertNotIn('<a href="/admin/accounts/">', page)
         self.assertIn("Änderungsverlauf", page)
         self.assertNotIn("Geschichte", page)

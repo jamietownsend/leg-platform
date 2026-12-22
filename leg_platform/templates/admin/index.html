@@ -1,24 +1,47 @@
-{% extends "admin/index.html" %}
+{% extends "admin/base_site.html" %}
 {% load i18n %}
-{# The start page of the administration: Django's page with the box "First steps" (the live status of #}
-{# the settings) and one hint above the groups (WL-23, acceptance P1-1, P2-4). The name, logo and #}
-{# colours are an item of the box (D-073). #}
+{# The start page of the administration (D-150): the box "First steps" (the live status of the settings), the hint, and the #}
+{# four groups as a grid, so that every group is visible without a click. The groups and entries are the list of #}
+{# PortalAdminSite.get_app_list (what this account may see); no counters, no search, no descriptions. The side navigation #}
+{# is the frame's own. Django's box of recent actions is not part of the page (design review C). #}
+{% block coltype %}{% endblock %}
+{% block bodyclass %}{{ block.super }} admin-start{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+  <li aria-current="page">{% translate 'Home' %}</li>
+</ol>
+{% endblock %}
 {% block content %}
+<div id="content-main">
   {% if first_steps %}
     <section class="portal-box" aria-labelledby="first-steps-title">
       <h2 id="first-steps-title">{% translate "First steps" %}</h2>
       <ul class="portal-steps">
         {% for step in first_steps %}
           <li>
-            <span class="portal-state"><span class="status-dot {% if step.ok is True %}status-ok{% elif step.ok is False %}status-warn{% else %}status-muted{% endif %}" aria-hidden="true"></span>{{ step.status }}</span>
             <a href="{{ step.url }}">{{ step.label }}</a>
+            <span class="portal-state"><span class="status-dot {% if step.ok is True %}status-ok{% elif step.ok is False %}status-warn{% else %}status-muted{% endif %}" aria-hidden="true"></span>{{ step.status }}</span>
           </li>
         {% endfor %}
       </ul>
     </section>
   {% endif %}
   {% if index_hint %}<p class="help">{{ index_hint }}</p>{% endif %}
-  {{ block.super }}
+  {% if app_list %}
+    <div class="group-grid">
+      {% for app in app_list %}
+        <section class="group-card" id="group-{{ app.app_label }}" aria-labelledby="group-{{ app.app_label }}-title">
+          <h2 id="group-{{ app.app_label }}-title">{{ app.name }}</h2>
+          <ul>
+            {% for model in app.models %}
+              <li><a href="{{ model.admin_url }}">{{ model.name }}</a></li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p>{% translate 'You don’t have permission to view or edit anything.' %}</p>
+  {% endif %}
+</div>
 {% endblock %}
-{# The box of recent actions is removed (design review C): the start page shows the groups only. #}
-{% block sidebar %}{% endblock %}

@@ -1,6 +1,7 @@
 """The one entry "Failed logins" (owner decision): superusers see it with both sections, the old lists redirect there,
 nobody can add or delete a row, staff with any right see nothing of it."""
 
+import re
 from datetime import timedelta
 
 from axes.models import AccessAttempt, AccessFailureLog
@@ -173,8 +174,11 @@ class FilterRowTests(TestCase):
         self.assertIn("Nach Zeitpunkt", html)
         self.assertNotIn("<details data-filter-title", html)
 
-    def test_a_breadcrumb_group_is_plain_text_not_a_link(self):
+    def test_the_breadcrumb_names_the_group_as_a_link_to_its_card_and_the_page_last(self):
+        # D-150 (was plain text before): the group is a link to its card on the start page; no app name, the page is last.
         html = self.client_.get(reverse("admin:accounts_securityevent_changelist")).content.decode()
-        self.assertIn("<li>System</li>", html)
-        self.assertNotRegex(html, r'<a [^>]*>System</a>')
+        crumbs = re.search(r'<ol class="breadcrumbs">(.*?)</ol>', html, re.S).group(1)
+        self.assertIn(f'<li><a href="{reverse("admin:index")}#group-system">System</a></li>', crumbs)
+        self.assertTrue(crumbs.strip().endswith('<li aria-current="page">Sicherheitsereignisse</li>'), crumbs)
+        self.assertNotIn(">Accounts<", crumbs)
 

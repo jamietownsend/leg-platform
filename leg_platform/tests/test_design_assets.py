@@ -11,6 +11,7 @@ from leg_platform.branding import contrast
 
 STATIC = Path(settings.BASE_DIR) / "leg_platform" / "static"
 CSS = (STATIC / "css" / "portal.css").read_text(encoding="utf-8")
+ADMIN_CSS = (STATIC / "css" / "admin-portal.css").read_text(encoding="utf-8")
 HEX_TOKEN = re.compile(r"--([a-z-]+):\s*(#[0-9a-fA-F]{6});")
 
 
@@ -127,6 +128,28 @@ class StyleSheetTests(SimpleTestCase):
             if reference.startswith("../"):
                 with self.subTest(reference=reference):
                     self.assertTrue((STATIC / "css" / reference).resolve().is_file())
+
+    def test_the_admin_stylesheet_loads_nothing_from_outside_and_only_existing_local_files(self):
+        # The CSP allows the own origin only (docs/SECURITY.md): no data image, no address, no @import; every url() is a local file.
+        css = re.sub(r"/\*.*?\*/", "", ADMIN_CSS, flags=re.S)
+        self.assertNotRegex(css, r"url\(\s*[\"']?\s*data:")
+        self.assertNotRegex(css, r"(?i)https?:|//[a-z0-9.-]+\.[a-z]{2,}")
+        self.assertNotIn("@import", css)
+        references = re.findall(r"url\(\s*([\"']?)([^)\"']*)\1\s*\)", css)
+        self.assertGreaterEqual(len(references), 2)  # the two icons of the yes/no values
+        for _quote, reference in references:
+            with self.subTest(reference=reference):
+                self.assertTrue(reference.startswith("../"), "a local path relative to static/css")
+                self.assertTrue((STATIC / "css" / reference).resolve().is_file())
+                self.assertTrue((STATIC / "css" / reference).resolve().is_relative_to(STATIC.resolve()))
+
+    def test_the_icons_of_the_yes_no_values_are_plain_svg(self):
+        for name in ("admin-yes.svg", "admin-no.svg"):
+            with self.subTest(name=name):
+                text = (STATIC / "img" / name).read_text(encoding="utf-8")
+                self.assertIn("<svg", text)
+                for forbidden in ("<script", "javascript:", "onload", "href=", "<image", "<foreignObject", "<style"):
+                    self.assertNotIn(forbidden, text)
 
     def test_the_icons_of_the_alerts_and_the_check_marks_exist_and_are_plain_svg(self):
         for reference in (

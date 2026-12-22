@@ -130,6 +130,7 @@ def server_changed(stored, values):
 
 @admin.register(DatahubConfiguration)
 class DatahubConfigurationAdmin(admin.ModelAdmin):
+    is_single_page = True  # one row: its list redirects to it, so the change form has no list to go back to (D-150)
     form = DatahubConfigurationForm
     fieldsets = (
         (

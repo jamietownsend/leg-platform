@@ -1,12 +1,17 @@
 {% extends "admin/delete_confirmation.html" %}
 {% load i18n admin_urls admin_display %}
-{# Breadcrumb with the group of the start page instead of the app (design package, final spot check, 3). #}
+{# Breadcrumb with the group of the start page (a link) instead of the app (design package, final spot check, 3); the way back to the #}
+{# list keeps its search, filters and page (Django's preserved filters, D-150). The list and the object are links only for an account #}
+{# that may view them. #}
 {% block breadcrumbs %}
+{% admin_may_view opts as may_view_list %}{% admin_may_view opts object as may_view_object %}
+{% url opts|admin_urlname:'changelist' as list_url %}{% add_preserved_filters list_url as back_url %}
+{% url opts|admin_urlname:'change' object.pk|admin_urlquote as object_url %}{% add_preserved_filters object_url as object_back_url %}
 <ol class="breadcrumbs">
 <li><a href="{% url 'admin:index' %}">{% translate 'Home' %}</a></li>
 {% include "admin/_crumb_group.html" %}
-<li><a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a></li>
-<li><a href="{% url opts|admin_urlname:'change' object.pk|admin_urlquote %}">{{ object|to_object_display_value|truncatewords:"18" }}</a></li>
+<li>{% if may_view_list %}<a href="{{ back_url }}">{{ opts.verbose_name_plural|capfirst }}</a>{% else %}{{ opts.verbose_name_plural|capfirst }}{% endif %}</li>
+<li>{% if may_view_object %}<a href="{{ object_back_url }}">{{ object|to_object_display_value|truncatewords:"18" }}</a>{% else %}{{ object|to_object_display_value|truncatewords:"18" }}{% endif %}</li>
 <li aria-current="page">{% translate 'Delete' %}</li>
 </ol>
 {% endblock %}

@@ -19,7 +19,7 @@ the area and a viewer who may enter it.
     <li><a href="{% url 'admin:accounts_user_lifecycle' original.pk 'unblock' %}">{% translate "Unblock account" %}</a></li>
   {% endif %}
   {% if original.status != "deactivated" %}
-    <li><a href="{% url 'admin:accounts_user_lifecycle' original.pk 'delete' %}">{% translate "Delete account" %}</a></li>
+    <li><a href="{% url 'admin:accounts_user_lifecycle' original.pk 'delete' %}" class="object-tool-danger">{% translate "Delete account" %}</a></li>
   {% else %}
     <li><a href="{% url 'admin:accounts_user_lifecycle' original.pk 'reactivate' %}">{% translate "Restore account" %}</a></li>
   {% endif %}
