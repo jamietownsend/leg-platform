@@ -678,16 +678,17 @@ Replace the temporary file by these files (limits 7.3, headers 7.4, log redactio
 # Token URLs must not reach the access log (D-037, docs/SECURITY.md sections 6 and 10).
 # Same URL patterns as leg_platform/log_filters.py (TOKEN_URL_PATTERN) and the token location of each instance (below).
 # Add every new token URL to all three (leg_platform/tests/test_nginx_runbook.py compares them).
-# Two keys: the normalised path ($uri, decoded, slashes merged: what selects the location) catches every spelling of a
-# token URL; the raw $request_uri keeps its form after the internal redirect to the maintenance page of a locked instance.
+# The key is the normalised path ($uri: decoded, dots resolved, slashes merged; the path that selects the location), so every
+# spelling of a token URL is caught. While the instance is locked, the 503 redirects internally to the maintenance page and $uri
+# becomes /leg-maintenance.html: then no path is logged at all (the original could be a token URL in any spelling).
 map $uri $leg_token_path {
     default "";
     "~^/(?:(?:register|password-reset|two-factor-reset|email-change|sign-in-method)/verify|email-change/stop)/[^/]" "token";
 }
-map "$leg_token_path|$request_uri" $leg_logged_uri {
+map "$leg_token_path|$uri" $leg_logged_uri {
     default $request_uri;
     "~^token\|" "<redacted token URL>";
-    "~^\|(?<leg_prefix>/(?:(?:register|password-reset|two-factor-reset|email-change|sign-in-method)/verify|email-change/stop)/)[^/?#]*(?<leg_suffix>.*)$" "${leg_prefix}<redacted>${leg_suffix}";
+    "|/leg-maintenance.html" "<locked: path not logged>";
 }
 log_format leg_redacted '$remote_addr [$time_local] "$request_method $leg_logged_uri $server_protocol" $status $body_bytes_sent "$http_user_agent"';
 
@@ -1427,7 +1428,7 @@ Then the administrator uploads the real certificate and key (10.1): 16384 bytes 
 | --- | --- | --- |
 | V40 | The script below (failed login from the server with forged `X-Forwarded-For: 203.0.113.9`) | `200` (form error); then `sudo leg-manage <ID> web shell --no-imports -c "from leg_platform.accounts.login_protection import client_ip_digest as d; from leg_platform.accounts.models import LoginIpBucket as B; print(B.objects.filter(digest=d('127.0.0.1')).exists(), B.objects.filter(digest=d('203.0.113.9')).exists())"` prints `True False` (forged header ignored) |
 | V41 | `seq 1 100 \| xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code}\n' https://<HOST>/login/ \| sort \| uniq -c` | mostly `200`, some `429`; wait a minute afterwards |
-| V42 | `curl -s -o /dev/null https://<HOST>/register/verify/DUMMYTOKENDUMMYTOKENDUMMYTOKENDUMMYTOKEN1/`; `sudo grep -c DUMMYTOKEN /var/log/nginx/leg-platform-<ID>.access.log`; `sudo journalctl -u leg-platform-web@<ID> --since '5 min ago' \| grep -c DUMMYTOKEN` | `0` and `0`; `sudo grep -c 'verify/<redacted>/' /var/log/nginx/leg-platform-<ID>.access.log` at least `1` |
+| V42 | `curl -s -o /dev/null https://<HOST>/register/verify/DUMMYTOKENDUMMYTOKENDUMMYTOKENDUMMYTOKEN1/`; the same with `--path-as-is` and `/register/%76erify/DUMMYTOKENDUMMYTOKENDUMMYTOKENDUMMYTOKEN1/` and `//register/verify/DUMMYTOKENDUMMYTOKENDUMMYTOKENDUMMYTOKEN1/`; `sudo grep -c DUMMYTOKEN /var/log/nginx/leg-platform-<ID>.access.log`; `sudo journalctl -u leg-platform-web@<ID> --since '5 min ago' \| grep -c DUMMYTOKEN`; `sudo grep -c '<redacted token URL>' /var/log/nginx/leg-platform-<ID>.access.log`. Then while the instance is locked (V71) the same three requests and `sudo grep -c '<locked: path not logged>' /var/log/nginx/leg-platform-<ID>.access.log` | `0` and `0`; the redacted count at least `3` (D-148: the map keys on the normalised path); while locked again `0` DUMMYTOKEN and at least `3` `<locked: path not logged>` |
 | V43 | `sudo systemctl stop leg-platform-web@<ID>.socket leg-platform-web@<ID>.service`; `systemctl is-active leg-platform-mail@<ID>` (`active`: the mail worker does not depend on the socket, 8.2); request the dummy URL again and `https://<HOST>/sign-in-method/verify/DUMMYTOKENDUMMYTOKENDUMMYTOKENDUMMYTOKEN2/` (both `502`); `curl -s -o /dev/null https://<HOST>/login/` (`502`); `sudo grep -c DUMMYTOKEN /var/log/nginx/error.log`; `sudo grep -c 'connect() to unix:/run/leg-platform-web-<ID>.sock' /var/log/nginx/error.log`; `sudo systemctl start leg-platform-web@<ID>.socket leg-platform-web@<ID>.service` | `0` (the token location discards its error log, 7.2, D-148); the second count at least `1` (the `/login/` request: faults still reach the log); otherwise the nginx error log keeps token URLs: report F-5 with file permissions and rotation; no production without the owner's decision |
 
 Script for V40 (**UNVERIFIED**: if the answer is not `200`, read the field names from the page):

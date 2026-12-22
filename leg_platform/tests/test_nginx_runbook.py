@@ -52,17 +52,16 @@ def other_paths():
 
 
 class NginxRunbookTests(SimpleTestCase):
-    def access_map(self):
-        """The raw key of the second map (``|`` + ``$request_uri`` when the normalised path is no token route)."""
-        match = re.search(r'^\s*"~\^\\\|(\(\?<leg_prefix>.*\$)" "\$\{leg_prefix\}<redacted>\$\{leg_suffix\}";$', runbook(), re.M)
-        self.assertIsNotNone(match, "the raw map line of 7.2 was not found")
-        return pcre("^" + match.group(1))
+    def logged_map(self):
+        """The body of the map that fills $leg_logged_uri."""
+        match = re.search(r'^map "\$leg_token_path\|\$uri" \$leg_logged_uri \{\n((?:    .*\n)+?)\}', runbook(), re.M)
+        self.assertIsNotNone(match, "the map of $leg_logged_uri of 7.2 was not found")
+        return match.group(1)
 
     def path_map(self):
         """The pattern of the map on the normalised path ``$uri``."""
         match = re.search(r'^map \$uri \$leg_token_path \{\n\s*default "";\n\s*"~(\^\S+)" "token";\n\}', runbook(), re.M)
         self.assertIsNotNone(match, "the map on $uri of 7.2 was not found")
-        self.assertIn('"~^token\\|" "<redacted token URL>";', runbook())
         return match.group(1)
 
     def token_locations(self):
@@ -73,18 +72,26 @@ class NginxRunbookTests(SimpleTestCase):
         # Guards the tests below against an empty list.
         self.assertGreaterEqual(len(token_paths()), 6, token_paths())
 
+    def test_the_logged_path_is_the_request_unless_it_is_a_token_route_or_the_locked_page(self):
+        # Three lines only: no other branch may log a path that holds a token (re-check of #60, N-1).
+        lines = [line.strip() for line in self.logged_map().splitlines()]
+        self.assertEqual(lines, [
+            "default $request_uri;",
+            '"~^token\\|" "<redacted token URL>";',
+            '"|/leg-maintenance.html" "<locked: path not logged>";',
+        ])
+        self.assertIn('"$request_method $leg_logged_uri $server_protocol"', runbook())
+
     def test_every_token_route_is_redacted_in_the_access_log_and_in_the_application_log(self):
-        access_map = self.access_map()
+        path_map = pcre(self.path_map())
         for path in token_paths():
             with self.subTest(path=path):
-                match = access_map.match(path)
-                self.assertIsNotNone(match)
-                self.assertNotIn(TOKEN, match.group("leg_prefix") + "<redacted>" + match.group("leg_suffix"))
+                self.assertIsNotNone(path_map.match(path))
                 self.assertNotIn(TOKEN, TOKEN_URL_PATTERN.sub("x", path))
 
     def test_every_spelling_of_a_token_url_is_redacted_by_the_normalised_path(self):
         # nginx decodes the path and merges slashes before it selects the location and fills $uri (security review of
-        # #60, L-2); the raw $request_uri of such a spelling is not matched by the raw map.
+        # #60, L-2), so the map on $uri sees the same path as the location.
         path_map = pcre(self.path_map())
         for raw in ("/register/%76erify/" + TOKEN + "/", "/register/verify%2F" + TOKEN + "/", "//register/verify/" + TOKEN + "/",
                     "/register/./verify/" + TOKEN + "/", "/sign-in-method/verify/" + TOKEN):
