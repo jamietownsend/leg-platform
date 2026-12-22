@@ -8,6 +8,7 @@ The patterns are compared with the URL configuration and with ``log_filters.TOKE
 
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 from django.conf import settings
 from django.test import SimpleTestCase
@@ -52,9 +53,17 @@ def other_paths():
 
 class NginxRunbookTests(SimpleTestCase):
     def access_map(self):
-        match = re.search(r'^\s*"~(\^\(\?<leg_prefix>.*\$)" "\$\{leg_prefix\}<redacted>\$\{leg_suffix\}";$', runbook(), re.M)
-        self.assertIsNotNone(match, "the map line of 7.2 was not found")
-        return pcre(match.group(1))
+        """The raw key of the second map (``|`` + ``$request_uri`` when the normalised path is no token route)."""
+        match = re.search(r'^\s*"~\^\\\|(\(\?<leg_prefix>.*\$)" "\$\{leg_prefix\}<redacted>\$\{leg_suffix\}";$', runbook(), re.M)
+        self.assertIsNotNone(match, "the raw map line of 7.2 was not found")
+        return pcre("^" + match.group(1))
+
+    def path_map(self):
+        """The pattern of the map on the normalised path ``$uri``."""
+        match = re.search(r'^map \$uri \$leg_token_path \{\n\s*default "";\n\s*"~(\^\S+)" "token";\n\}', runbook(), re.M)
+        self.assertIsNotNone(match, "the map on $uri of 7.2 was not found")
+        self.assertIn('"~^token\\|" "<redacted token URL>";', runbook())
+        return match.group(1)
 
     def token_locations(self):
         found = re.findall(r"^    location ~ (\S+) \{\n((?:        .*\n)+?)    \}", runbook(), re.M)
@@ -72,6 +81,28 @@ class NginxRunbookTests(SimpleTestCase):
                 self.assertIsNotNone(match)
                 self.assertNotIn(TOKEN, match.group("leg_prefix") + "<redacted>" + match.group("leg_suffix"))
                 self.assertNotIn(TOKEN, TOKEN_URL_PATTERN.sub("x", path))
+
+    def test_every_spelling_of_a_token_url_is_redacted_by_the_normalised_path(self):
+        # nginx decodes the path and merges slashes before it selects the location and fills $uri (security review of
+        # #60, L-2); the raw $request_uri of such a spelling is not matched by the raw map.
+        path_map = pcre(self.path_map())
+        for raw in ("/register/%76erify/" + TOKEN + "/", "/register/verify%2F" + TOKEN + "/", "//register/verify/" + TOKEN + "/",
+                    "/register/./verify/" + TOKEN + "/", "/sign-in-method/verify/" + TOKEN):
+            with self.subTest(raw=raw):
+                normalised = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/", unquote(raw)))
+                self.assertIsNotNone(path_map.match(normalised))
+        for path in token_paths():
+            self.assertIsNotNone(path_map.match(path), path)
+
+    def test_the_path_map_and_the_token_location_use_the_same_pattern(self):
+        self.assertEqual([p.pattern for p, _ in self.token_locations()], [self.path_map().replace("(?<", "(?P<")])
+
+    def test_no_secret_route_uses_another_parameter_name(self):
+        # A new secret route named <slug:key> or <str:code> would be missed by the map and the location (L-3).
+        for route in routes():
+            if re.search(r"(?:^|/)(?:verify|stop)/", route) and "<" in route:
+                with self.subTest(route=route):
+                    self.assertEqual(re.findall(r"<[^>]+>", route), ["<slug:token>"])
 
     def test_exactly_one_token_location_discards_the_error_log_of_every_token_route(self):
         locations = self.token_locations()
