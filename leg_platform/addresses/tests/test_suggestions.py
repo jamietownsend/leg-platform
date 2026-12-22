@@ -345,6 +345,22 @@ class PlaceBoundSuggestionTests(SuggestionBase):
             )
         self.assertEqual(answer["results"], [])
         self.assertFalse([q for q in queries.captured_queries if 'FROM "addresses_address"' in q["sql"]])
+        # Nor through the split of a house number at the end ("s 9zz": the street left is one letter).
+        for street in ("B 9zz", "B\u0301\u0301 9zz"):
+            with self.subTest(street=street), patch.object(services, "prefix_rows", wraps=services.prefix_rows) as spy:
+                lookup(
+                    {"street": street, "house_number": "", "postal_code": "", "locality": ""}, mode="suggest",
+                    home=HOME, minimum=3, approximate=False,
+                )
+            searched = [services.key(call.args[2]["street"]) for call in spy.call_args_list]
+            self.assertTrue(all(len(text) >= 3 for text in searched), searched)
+        self.assertEqual(
+            self.labels(lookup(
+                {"street": "Ittigenstrasse 5", "house_number": "", "postal_code": "", "locality": ""}, mode="suggest",
+                home=HOME, minimum=3,
+            )["results"])[:1],
+            ["Ittigenstrasse 5, 3063 Ittigen"],
+        )
         self.assertTrue(lookup(
             {"street": "Ba\u0301c", "house_number": "", "postal_code": "", "locality": ""}, mode="suggest", home=HOME,
             minimum=3,

@@ -323,12 +323,14 @@ def _check(directory, query, values, home, approximate, fix, building=False):
     return answer
 
 
-def _suggest(generation, query, values, home, approximate):
+def _suggest(generation, query, values, home, approximate, minimum):
     """The parts of the answer of mode "suggest": the prefix search, with a house number split off the end of the street
     when the street as typed finds nothing ("Ittigenstrasse 5"); when that finds nothing either, the approximate
     street search."""
     rows, more = prefix_rows(generation, query, values, home)
-    if not rows and (split := split_house_number(values)) is not None:
+    split = None if rows else split_house_number(values)
+    # The street left after the split must reach the minimum too (security review of #61, L-1: "s 9zz").
+    if split is not None and len(key(split["street"])) >= minimum:
         rows, more = prefix_rows(generation, query, split, home)
     answer = {"results": rows, "more": more}
     if not rows:
@@ -393,7 +395,7 @@ def lookup(values, *, mode="suggest", home=None, minimum=2, approximate=True, fi
         # The folded key counts, not the typed text: combining marks fold away, and "s" with two of them must not search
         # the range of a single letter (security review of #61, L-1).
         elif len(key(values["street"])) >= minimum:
-            result.update(_suggest(directory.generation, query, values, home, approximate))
+            result.update(_suggest(directory.generation, query, values, home, approximate, minimum))
     except (DatabaseError, ConnectionDoesNotExist):
         logger.warning("Address directory lookup is unavailable.")
         result.update(_answer("unavailable", result["data_date"], result["stale"]))
