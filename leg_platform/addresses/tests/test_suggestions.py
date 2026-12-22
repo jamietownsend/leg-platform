@@ -259,6 +259,93 @@ class RankedRowsTests(SuggestionBase):
         self.assertTrue(more)
 
 
+class PlaceBoundSuggestionTests(SuggestionBase):
+    """D-149: the home area and a typed postal code or town take their streets from ``AddressStreet`` and read the
+    addresses of those streets in chunks; the answer stays that of one ordered query over all addresses."""
+
+    def setUp(self):
+        super().setUp()
+        self.add([
+            ("Bachweg", "2", "3063", "Ittigen", None, None),
+            ("Bachweg", "1", "3000", "Bern", None, None),
+            ("Bächweg", "1", "3052", "Zollikofen", None, None),
+            ("Bachstrasse", "4", "3063", "Ittigen", None, None),
+            ("Bachstrasse", "3", "8001", "Zürich", None, None),
+            ("Badweg", "1", "3063", "Ittigen", None, None),
+        ])
+
+    @staticmethod
+    def search(street, postal_code="", town=""):
+        return lookup(
+            {"street": street, "house_number": "", "postal_code": postal_code, "locality": town},
+            mode="suggest", home=HOME, minimum=2,
+        )["results"]
+
+    def expected(self, prefix, inside, outside):
+        """The answer as one ordered query over all addresses would give it: home rows first, then the others."""
+        rows = Address.objects.filter(generation=self.generation, street_key__startswith=prefix).order_by(
+            *services.ANSWER_ORDER
+        ).values(*matching.FIELDS).distinct()
+        home = [row for row in rows if inside(row)]
+        return self.labels(home + [row for row in rows if outside(row) and not inside(row)])[:services.RESULT_LIMIT]
+
+    def test_every_chunk_size_gives_the_same_answer_in_the_same_order(self):
+        def home(row):
+            return row["postal_code"] == "3063" or row["locality"] == "Ittigen"
+
+        expected = self.expected("ba", home, lambda row: True)
+        for chunk in (1, 2, 50):
+            with self.subTest(chunk=chunk), patch.object(services, "STREET_CHUNK", chunk):
+                self.assertEqual(self.labels(self.search("Ba")), expected)
+        # Beyond the limit of street keys the prefix range gives the same answer.
+        for limit in (0, 1, 2):
+            with self.subTest(limit=limit), patch.object(services, "STREET_KEYS_LIMIT", limit):
+                self.assertEqual(self.labels(self.search("Ba")), expected)
+                self.assertEqual(
+                    self.labels(self.search("Bach", postal_code="30")),
+                    self.expected(
+                        "bach", lambda row: row["postal_code"] == "3063",
+                        lambda row: row["postal_code"].startswith("30"),
+                    ),
+                )
+
+    def test_a_typed_town_or_postal_code_keeps_the_home_rows_first_and_leaves_other_places_out(self):
+        def home(row):
+            return row["postal_code"] == "3063"
+
+        for typed, inside_typed in (
+            ({"postal_code": "30"}, lambda row: row["postal_code"].startswith("30")),
+            ({"town": "Itt"}, lambda row: row["locality"].startswith("Itt")),
+            ({"town": "Zol"}, lambda row: row["locality"].startswith("Zol")),
+            ({"postal_code": "3063"}, lambda row: row["postal_code"] == "3063"),
+        ):
+            with self.subTest(typed=typed), patch.object(services, "STREET_CHUNK", 1):
+                expected = self.expected(
+                    "bach", lambda row: inside_typed(row) and home(row), inside_typed,
+                )
+                self.assertEqual(self.labels(self.search("Bach", **typed)), expected)
+
+    def test_spellings_of_one_street_key_follow_the_house_number(self):
+        # One order for all answers, that of the covering index addr_house (D-149): street key, house number key, postal
+        # code, town key; spellings with the same key (Bachweg, Bächweg) share the street key.
+        answer = lookup(
+            {"street": "Bachweg", "house_number": "", "postal_code": "", "locality": ""}, mode="suggest", minimum=3,
+        )
+        self.assertEqual(
+            self.labels(answer["results"]),
+            ["Bachweg 1, 3000 Bern", "Bächweg 1, 3052 Zollikofen", "Bachweg 2, 3063 Ittigen"],
+        )
+
+    def test_a_place_bound_part_never_reads_the_prefix_range_of_the_addresses(self):
+        with CaptureQueriesContext(connections["addresses"]) as queries:
+            self.assertTrue(self.search("Ba", town="Itt"))
+        addresses = [query["sql"] for query in queries.captured_queries if 'FROM "addresses_address"' in query["sql"]]
+        self.assertTrue(addresses)
+        for sql in addresses:
+            self.assertIn('"street_key" IN', sql)
+            self.assertNotIn('"street_key" >=', sql)
+
+
 class FixReasonTests(SuggestionBase):
     """E1, F1 to F9: one reason at a time, up to three complete addresses."""
 

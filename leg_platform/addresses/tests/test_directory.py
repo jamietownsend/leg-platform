@@ -3508,13 +3508,7 @@ class MigrateTests(SimpleTestCase):
                 "has_egid", "cantons", "import_token", "import_lease_until",
             })
             self.assertEqual(address_indexes, {
-                "addr_generation_postal_street": [
-                    "generation", "postal_code", "street_key", "street", "house_number_key",
-                ],
-                "addr_generation_street": [
-                    "generation", "street_key", "street", "house_number", "postal_code", "locality",
-                ],
-                "addr_generation_locality": ["generation", "locality_key", "locality", "postal_code"],
+                # 0029 dropped addr_generation_postal_street, addr_generation_street and addr_generation_locality (D-149).
                 # 0020: the covering index of the lookups by street and house number (H).
                 "addr_house": [
                     "generation", "street_key", "house_number_key", "postal_code", "locality_key", "street",
@@ -3550,6 +3544,7 @@ class MigrateTests(SimpleTestCase):
                 ("addresses", "0024_address_generation_egid_index"),
                 ("addresses", "0025_municipalities"), ("addresses", "0026_clear_service_postal_codes"),
                 ("addresses", "0027_service_municipalities"), ("addresses", "0028_directory_cantons"),
+                ("addresses", "0029_drop_unused_address_indexes"),
                 ("addresses", "0014_housekeepingerror_housekeepingstatus_notify_email_and_more"),
                 ("addresses", "0013_housekeepingstatus"),
             })

@@ -36,6 +36,7 @@ from django.utils import timezone
 from django.utils.connection import ConnectionDoesNotExist
 
 from . import jobs
+from .importer import canton_filter
 from .models import DEFAULT_RUN_TIME, Directory, ImportQueueEntry, ImportRequest
 
 logger = logging.getLogger(__name__)
@@ -68,19 +69,24 @@ def set_import_run_time(value):
     ImportRequest.objects.filter(pk=1).update(run_time=value.replace(second=0, microsecond=0, tzinfo=None))
 
 
-def _directory_needs_identifiers():
-    """True when a directory is published but was imported without the building identifiers."""
+def _directory_needs_reload():
+    """True when a published directory does not hold what this instance asks for: it was imported without the building
+    identifiers, or with another canton filter than ``ADDRESS_DIRECTORY_CANTONS`` now names (D-075 amendment
+    2026-12-07, D-149). The import itself loads again for another filter (``importer._is_published``)."""
     try:
         directory = Directory.objects.filter(pk=1).first()
     except (DatabaseError, ConnectionDoesNotExist):
         # An unreadable file is the regular refresh's concern (``jobs.directory_is_empty``).
         return False
-    return directory is not None and directory.row_count > 0 and not directory.has_egid
+    if directory is None or directory.row_count == 0:
+        return False
+    return not directory.has_egid or directory.cantons != canton_filter()
 
 
 def refresh_is_due(job, now):
-    """Whether an import is due: flag set, directory without identifiers, or the regular refresh (D-090)."""
-    if job.update_flag_set_at is not None or _directory_needs_identifiers():
+    """Whether an import is due: flag set, a directory that needs loading again (no identifiers, another canton
+    filter), or the regular refresh (D-090)."""
+    if job.update_flag_set_at is not None or _directory_needs_reload():
         return True
     interval = jobs.EMPTY_DIRECTORY_INTERVAL if jobs.directory_is_empty() else jobs.AUTOMATIC_INTERVAL
     last = job.last_automatic_attempt_at
