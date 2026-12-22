@@ -336,6 +336,20 @@ class PlaceBoundSuggestionTests(SuggestionBase):
             ["Bachweg 1, 3000 Bern", "Bächweg 1, 3052 Zollikofen", "Bachweg 2, 3063 Ittigen"],
         )
 
+    def test_the_minimum_counts_the_folded_key_not_the_typed_characters(self):
+        # Security review of #61 (L-1): combining marks fold away; one letter with two of them is one character.
+        with CaptureQueriesContext(connections["addresses"]) as queries:
+            answer = lookup(
+                {"street": "B\u0301\u0301", "house_number": "zz", "postal_code": "", "locality": ""},
+                mode="suggest", home=HOME, minimum=3,
+            )
+        self.assertEqual(answer["results"], [])
+        self.assertFalse([q for q in queries.captured_queries if 'FROM "addresses_address"' in q["sql"]])
+        self.assertTrue(lookup(
+            {"street": "Ba\u0301c", "house_number": "", "postal_code": "", "locality": ""}, mode="suggest", home=HOME,
+            minimum=3,
+        )["results"])
+
     def test_a_place_bound_part_never_reads_the_prefix_range_of_the_addresses(self):
         with CaptureQueriesContext(connections["addresses"]) as queries:
             self.assertTrue(self.search("Ba", town="Itt"))

@@ -369,7 +369,7 @@ def lookup(values, *, mode="suggest", home=None, minimum=2, approximate=True, fi
     to a match (D-124); the endpoint allows it for a signed-in account only.
     Mode "locality" (D-111) answers ``results`` of ``{"postal_code", "locality"}`` for the typed postal code or town.
     ``home`` is ``(postal code, town)`` of the LEG: its addresses come first. ``minimum`` is the shortest street
-    or town that is searched. ``approximate`` allows the approximate street search after a prefix search without a hit
+    or town that is searched (its folded key). ``approximate`` allows the approximate street search after a prefix search without a hit
     (True, False, or a function that is called only when the search would run and says whether it may; the endpoint
     gives it a budget and refuses it to an anonymous client, ``limits.allow_approximate``).
     """
@@ -390,7 +390,9 @@ def lookup(values, *, mode="suggest", home=None, minimum=2, approximate=True, fi
             result["results"], result["more"] = locality_matches(directory.generation, values, home)
         elif mode == "check":
             result.update(_check(directory, query, values, home, approximate, fix, building))
-        elif len(values["street"]) >= minimum and key(values["street"]):
+        # The folded key counts, not the typed text: combining marks fold away, and "s" with two of them must not search
+        # the range of a single letter (security review of #61, L-1).
+        elif len(key(values["street"])) >= minimum:
             result.update(_suggest(directory.generation, query, values, home, approximate))
     except (DatabaseError, ConnectionDoesNotExist):
         logger.warning("Address directory lookup is unavailable.")
