@@ -77,10 +77,11 @@ def _deliver(address, subject, body, html=None, framed=True):
     _message(address, subject, body, html, framed).send(fail_silently=False)
 
 
-def _message(address, subject, body, html=None, framed=True):
-    """The message of ``_deliver``, built (database reads included) but not sent."""
+def _message(address, subject, body, html=None, framed=True, logo=True):
+    """The message of ``_deliver``, built (database reads included) but not sent. ``logo=False``: the frame shows the
+    name instead of the logo (``mail_frame.build_html``)."""
     if html is None and framed:
-        html = mail_frame.build_html(subject, body)
+        html = mail_frame.build_html(subject, body, logo=logo)
     # An automatic message that answers no email (RFC 3834, section 5.2).
     message_class = EmailMultiAlternatives if html else EmailMessage
     message = message_class(
@@ -293,7 +294,8 @@ def security_lock_message(address, cause, actor=None):
             reason,
             steps,
         ])
-    return _message(address, subject, body)
+    # The portal is locked right after this mail: its logo address would answer 503 when the mail is opened (D-148).
+    return _message(address, subject, body, logo=False)
 
 
 def send_security_update(address, result, step, package, installed, target, advisories):

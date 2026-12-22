@@ -11,6 +11,10 @@ links of the instance, each re-checked here. The colours come from the portal va
 tokens (docs/DESIGN.md, 3.1); the tint of header and footer is the accent mixed 9 % over the page
 background, as on the login page. The dark-mode block is an enhancement, holds only platform tokens
 and no operator data. Nothing of it is logged.
+
+The logo is an address on the portal itself. While the portal is locked (D-145) nginx answers it with 503, so a mail
+built for a locked portal, or for the lock itself (the lock mail is sent just before the lock), shows the name as
+text instead of a broken image (``build_html(..., logo=False)``, ``instance_is_locked``; D-148).
 """
 
 import re
@@ -24,6 +28,7 @@ from django.utils.translation import gettext
 from leg_platform.accounts.code_mail import _text, paragraphs
 from leg_platform.accounts.portal_settings import portal_values
 from leg_platform.branding import COLOUR_DEFAULTS, HEX_COLOUR, MIN_CONTRAST, contrast
+from leg_platform.vulnerabilities import lock
 
 FONT = "Arial,Helvetica,sans-serif"
 LOGO_HEIGHT = 64
@@ -187,12 +192,17 @@ def _dark_style():
     )
 
 
-def build_html(subject, body, portal=None):
-    """Return the HTML document of a system email: the logo header, ``body`` (composed plain text) and the footer."""
+def build_html(subject, body, portal=None, logo=True):
+    """Return the HTML document of a system email: the logo header, ``body`` (composed plain text) and the footer.
+
+    ``logo=False``, or a locked portal (fail closed: a lock state that cannot be read counts as locked), puts the name
+    as text into the header: the address of the logo would be answered with 503 (D-148).
+    """
     portal = portal or portal_values()
     colours = _colours(portal)
+    source = logo_source(portal) if logo and not lock.instance_is_locked() else ""
     with translation.override(settings.LANGUAGE_CODE):
-        header = _header(portal, logo_source(portal), colours)
+        header = _header(portal, source, colours)
         footer = _footer(portal, colours)
     rows = "".join(
         f'<tr><td class="fg" style="padding:0 28px 16px 28px;font-family:{FONT};font-size:16px;line-height:24px;'

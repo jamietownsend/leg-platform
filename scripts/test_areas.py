@@ -144,6 +144,12 @@ AREAS: dict[str, Area] = {
         ),
         tests=(T + "test_repository",),
     ),
+    "runbook": Area(
+        "The deployment runbook: the tests that read docs/DEPLOYMENT.md (the nginx text, D-148, and the CSP line of the "
+        "maintenance page, D-145).",
+        paths=("docs/DEPLOYMENT.md",),
+        tests=_labels(T, "test_nginx_runbook", "test_maintenance_page"),
+    ),
     "packaging": Area(
         "Continuous integration and the minimum version check. The workflow is also covered by "
         "the environment area (the stage deployment check, D-072).",
@@ -243,7 +249,7 @@ AREAS: dict[str, Area] = {
         tests=_labels(
             T, "test_environment", "test_settings", "test_production_settings", "test_responses",
             "test_instance_configuration", "test_request_body_limit", "test_database",
-            "test_error_pages", "test_logs",
+            "test_error_pages", "test_logs", "test_nginx_runbook",
         ),
     ),
     "address-directory": Area(
