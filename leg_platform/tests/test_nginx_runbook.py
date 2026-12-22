@@ -82,6 +82,13 @@ class NginxRunbookTests(SimpleTestCase):
         ])
         self.assertIn('"$request_method $leg_logged_uri $server_protocol"', runbook())
 
+    def test_the_maintenance_page_is_the_only_internal_redirect(self):
+        # The locked branch of the map relies on it: another error_page would log $request_uri of its original request.
+        pages = re.findall(r"^\s*error_page\s+(.+);$", runbook(), re.M)
+        self.assertEqual(pages, ["503 /leg-maintenance.html"])
+        self.assertIn('"|/leg-maintenance.html"', self.logged_map())
+        self.assertIn("location = /leg-maintenance.html {", runbook())
+
     def test_every_token_route_is_redacted_in_the_access_log_and_in_the_application_log(self):
         path_map = pcre(self.path_map())
         for path in token_paths():
