@@ -1672,6 +1672,7 @@ class DirectoryDatabaseTests(TestCase):
         bad = item_bytes(archive, **{"checksum:multihash": "1220" + "f" * 64})
         self.assertTrue(request_import())
         with patch.object(importer.requests, "Session", return_value=session_for(archive, metadata=bad)):
+            # The automatic run is off here: no hourly retry, so the mismatch alarms at once (D-154).
             with self.assertLogs("leg_platform.addresses.jobs", level="ERROR"):
                 with self.assertRaises(importer.ImportFailure):
                     process_one()
@@ -3547,6 +3548,8 @@ class MigrateTests(SimpleTestCase):
                 ("addresses", "0029_drop_unused_address_indexes"),
                 # 0030 adds a column of the queue in MariaDB only (D-153); the directory file records it unchanged.
                 ("addresses", "0030_queue_entry_is_automatic"),
+                # 0031 adds two columns of the job row in MariaDB only (D-154).
+                ("addresses", "0031_importrequest_checksum_mismatch"),
                 ("addresses", "0014_housekeepingerror_housekeepingstatus_notify_email_and_more"),
                 ("addresses", "0013_housekeepingstatus"),
             })

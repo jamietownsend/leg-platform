@@ -279,6 +279,11 @@ class ImportRequest(models.Model):
     heartbeat_at = models.DateTimeField(null=True, editable=False)
     # The last time the import worker looked at the queue (D-133): the data imports page says when none is running.
     worker_seen_at = models.DateTimeField(null=True, editable=False)
+    # A downloaded address archive that did not match its published checksum (D-154): the first and the last such
+    # failure of a run of them. The first hours are retried every hour without the alarm (a CDN that still serves the
+    # previous file); a mismatch that lasts gives the failure, the import log entry and the security event as before.
+    checksum_mismatch_since = models.DateTimeField(null=True, editable=False)
+    checksum_mismatch_at = models.DateTimeField(null=True, editable=False)
     # One of ``progress.PHASES`` while running; "unchanged" after a success without a download.
     phase = models.CharField(max_length=16, blank=True, default="", editable=False)
     bytes_done = models.PositiveBigIntegerField(null=True, editable=False)

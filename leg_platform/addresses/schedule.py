@@ -6,7 +6,8 @@ looks, once per day, whether the directory is due for an update. When the import
 only puts the import into the durable queue as an automatic entry and the worker runs it (D-153): the scheduled tasks
 unit has a start timeout and must not wait hours for a slow disk. Without a live worker the run claims and runs the
 import in its own process, as before. Both use the same claim as the button (``jobs.claim``): one import at a time over
-the web workers, the worker and this run, so no double download. At most one download per day.
+the web workers, the worker and this run, so no double download. At most one download per day, except that an archive
+which did not match its published checksum is tried again every hour for six hours without the alarm (D-154).
 
 Due is: the update flag is set (a building was found neither locally nor at swisstopo, ``jobs.set_update_flag``);
 or the published directory has no building identifiers yet; or the regular refresh is due (90 days, 24 hours while
@@ -174,20 +175,23 @@ def _run_address(now):
         return IMPORTED
     if not settings.ADDRESS_IMPORT_AUTOMATIC:
         return DISABLED
-    if now.time() < import_run_time():
-        return BEFORE_TIME
     today = now.date()
     with transaction.atomic():
         ImportRequest.objects.get_or_create(pk=1)
         job = ImportRequest.objects.select_for_update().get(pk=1)
-        if job.last_scheduled_run_on == today:
+        # A checksum mismatch within its quiet hours is tried again every hour, at any time of day (D-154).
+        retry = jobs.checksum_retry_due(job, now)
+        if not retry and now.time() < import_run_time():
+            return BEFORE_TIME
+        if not retry and job.last_scheduled_run_on == today:
             return ALREADY_RAN
-        if job.columns_missing_at is not None and now < job.columns_missing_at + COLUMNS_RETRY_INTERVAL:
+        # The column backoff is about the content of a file that was read; a checksum retry never got that far (D-154).
+        if not retry and job.columns_missing_at is not None and now < job.columns_missing_at + COLUMNS_RETRY_INTERVAL:
             # The official file itself lacks a required column (jobs.COLUMN_FAILURES): the same download would
             # fail again. Wait a week; the button is not held back.
             ImportRequest.objects.filter(pk=1).update(last_scheduled_run_on=today)
             return BACKOFF
-        if not refresh_is_due(job, now):
+        if not retry and not refresh_is_due(job, now):
             ImportRequest.objects.filter(pk=1).update(last_scheduled_run_on=today)
             return NOT_DUE
         if jobs.worker_is_alive(job):
