@@ -1,0 +1,13 @@
+{% load i18n management_ui %}{% comment %}
+The small block "Notifications" of the settings page (D-155): one optional address that gets a mail for every new
+process. Its own form and button, like the block "Address directory". Context: ``notification_form``.
+{% endcomment %}<form method="post" action="{% url 'management:settings_notifications' %}" novalidate>
+  {% csrf_token %}
+  <section class="mgmt-card" aria-labelledby="notification-title">
+    <h2 id="notification-title">{% translate "Notifications" %}</h2>
+    {% if notification_form.errors %}{% with form=notification_form %}{% include "accounts/_error_summary.html" %}{% endwith %}{% endif %}
+    {% operator_name as operator %}<p class="mgmt-hint">{% blocktranslate trimmed %}This address receives an email for every new process: a submitted application, a deregistration, and an account deleted during a registration at the {{ operator }}. The email names no person and no address, only the customer number, and links to the process. Leave the field empty for no emails.{% endblocktranslate %}</p>
+    {% include "management/_field_row.html" with field=notification_form.notification_email optional=True %}
+    <div class="mgmt-actions"><button type="submit" class="btn btn-primary">{% translate "Save the address" %}</button></div>
+  </section>
+</form>

@@ -24,7 +24,7 @@ from django.utils import timezone
 
 from leg_platform.accounts import mail_queue
 from leg_platform.accounts.models import MailJob
-from leg_platform.community import addressing, buildings, contracts, history, numbers, own_iban
+from leg_platform.community import addressing, buildings, contracts, history, numbers, own_iban, staff_notifications
 from leg_platform.community.application_common import (
     MAX_BUILDINGS_PER_APPLICATION,
     MAX_DRAFTS_PER_PERSON,
@@ -764,7 +764,7 @@ def submit(person, application, *, today=None):
     ``ApplicationError("incomplete", missing=[...])`` lists the open steps. Metering point numbers and EGIDs are checked
     again; another account's is the neutral refusal. The confirmation mail goes to every address of the account, but only
     at the first submission of the application (no history entry ``application_submitted`` yet); every later submission
-    sends none."""
+    sends none. The mail to the staff address (D-155) follows the same rule."""
     today = today or timezone.localdate()
     try:
         with transaction.atomic():
@@ -797,6 +797,8 @@ def submit(person, application, *, today=None):
             history.record(draft, HistoryEvent.APPLICATION_SUBMITTED, fresh)
             if first_submission:
                 mail_queue.enqueue_for_account(MailJob.Kind.APPLICATION_SUBMITTED, fresh)
+                # The staff address gets one mail per new application, by the same rule (D-155).
+                staff_notifications.queue_application_submitted(draft)
     except buildings.Refusal as refusal:
         buildings.refuse(refusal, person)
     return draft

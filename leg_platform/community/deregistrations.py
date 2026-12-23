@@ -24,7 +24,7 @@ from django.utils import timezone
 
 from leg_platform.accounts import mail_queue
 from leg_platform.accounts.models import MailJob
-from leg_platform.community import history, metering_points
+from leg_platform.community import history, metering_points, staff_notifications
 from leg_platform.community.application_common import (
     ApplicationError,
     add_months,
@@ -118,7 +118,8 @@ def request_deregistration(person, *, metering_point_ids=None, location_id=None,
     ``not_found``. ``not_active_yet`` for a point of the account that cannot be deregistered (ended, archived or in a
     deregistration already); ``nothing_to_deregister`` for a building without such points. A missing IBAN of a feed-in
     and the number of open deregistrations never refuse it (owner decision 2026-10-29: the customer can always cancel; the
-    staff sees the IBAN state in the process). Queues the confirmation mail to every address."""
+    staff sees the IBAN state in the process). Queues the confirmation mail to every address and the mail to the staff
+    address (D-155)."""
     today = today or timezone.localdate()
     if (metering_point_ids is None) == (location_id is None):
         raise ApplicationError("not_found")
@@ -165,6 +166,7 @@ def request_deregistration(person, *, metering_point_ids=None, location_id=None,
             {"metering_points": len(locked), "desired_date": deregistration.desired_date.isoformat()},
         )
         mail_queue.enqueue_for_account(MailJob.Kind.DEREGISTRATION_SUBMITTED, fresh)
+        staff_notifications.queue_deregistration_submitted(deregistration)
     return deregistration
 
 

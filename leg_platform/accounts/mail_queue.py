@@ -47,9 +47,11 @@ NOTIFICATION_STALE_AFTER = timedelta(hours=24)
 RETRY_UNTIL_STALE_KINDS = frozenset(
     {
         *MailJob.NOTIFICATION_KINDS, MailJob.Kind.INVITATION, MailJob.Kind.LOG_NOTIFICATION,
-        MailJob.Kind.VULNERABILITY_NOTICE,
+        MailJob.Kind.VULNERABILITY_NOTICE, *MailJob.STAFF_NOTICE_KINDS,
     }
 )
+# Kept as long as the notifications by ``delete_stale_jobs`` (an outage of some hours must not lose them, D-138).
+LONG_KEPT_KINDS = (*MailJob.NOTIFICATION_KINDS, *MailJob.STAFF_NOTICE_KINDS)
 # Kinds that are no longer queued; a job left from an older version is dropped without a send.
 RETIRED_KINDS = frozenset(
     {MailJob.Kind.EMAIL_CHANGE, MailJob.Kind.EMAIL_CHANGE_EXISTING_ACCOUNT, MailJob.Kind.APPLICATION_RETURNED}
@@ -130,6 +132,33 @@ HANDLERS = {
     MailJob.Kind.APPLICATION_REJECTED: _notification(emails.send_application_rejected),
     MailJob.Kind.APPLICATION_REJECTED_OPERATOR: _notification(emails.send_application_rejected_operator),
 }
+
+def _staff_notice(kind):
+    """A handler for a mail to the staff address about a new process (D-155). The job holds only the object id
+    (``MailJob.reference``); the text is made now from the object (``community.staff_notifications.compose``). An
+    object that is gone meanwhile sends nothing. The mail goes to the address in the settings when it is sent (a change
+    redirects waiting mails), never to the one stored in the job; a cleared or invalid
+    setting sends nothing."""
+
+    def handler(reference, _queued_address):
+        # Imported here: ``community`` imports this package.
+        from leg_platform.community import staff_notifications
+
+        current = staff_notifications.recipient()
+        if not current:
+            return None
+        composed = staff_notifications.compose(kind, reference)
+        if composed is None:
+            return None
+        subject, body = composed
+        return lambda: emails.send_staff_notice(current, subject, body)
+
+    return handler
+
+
+# Handlers of the staff mails get the object id and the address.
+STAFF_HANDLERS = {kind: _staff_notice(kind) for kind in MailJob.STAFF_NOTICE_KINDS}
+
 
 def _application_reminder(account_id, address, greeting_name=""):
     """The reminder "not completed yet" names the day on which the paused application is deleted. The job has no
@@ -225,19 +254,23 @@ def submit_mail_request(request, kind, email, *, account=None):
     return True
 
 
-def enqueue(kind, address, account=None, greeting_name=""):
+def enqueue(kind, address, account=None, greeting_name="", reference=None):
     """Queue an email that no request limit applies to (e.g. a notification).
 
     ``greeting_name`` is the cleaned name for a notification (D-068); empty means the neutral
     greeting. A name for any other kind, or for the deleted-account notice, is dropped here.
+    ``reference`` is the object id of a staff mail (``MailJob.STAFF_NOTICE_KINDS``, D-155) and is dropped for any other kind.
     """
     if kind not in MailJob.NOTIFICATION_KINDS or kind == MailJob.Kind.ACCOUNT_DELETED:
         greeting_name = ""
+    if kind not in MailJob.STAFF_NOTICE_KINDS:
+        reference = None
     MailJob.objects.create(
         kind=kind,
         address=address,
         account=account,
         greeting_name=greeting_name,
+        reference=reference,
         next_attempt_at=timezone.now(),
     )
 
@@ -299,7 +332,7 @@ def process_pending(limit=50):
 
 
 def _claim():
-    """Take the next due job: (id, kind, address, account id, greeting name), or DONE/FAILED if one was
+    """Take the next due job: (id, kind, address, account id, greeting name, reference), or DONE/FAILED if one was
     discarded. The name is personal data and is never logged."""
     now = timezone.now()
     with transaction.atomic():
@@ -326,14 +359,14 @@ def _claim():
         job.attempts += 1
         job.next_attempt_at = now + min(RETRY_DELAY * job.attempts, MAX_RETRY_DELAY)
         job.save(update_fields=["attempts", "next_attempt_at"])
-        return job.pk, job.kind, job.address, job.account_id, job.greeting_name
+        return job.pk, job.kind, job.address, job.account_id, job.greeting_name, job.reference
 
 
 def _process_next():
     claimed = _claim()
     if claimed is None or isinstance(claimed, str):
         return claimed
-    job_id, kind, address, account_id, greeting_name = claimed
+    job_id, kind, address, account_id, greeting_name, reference = claimed
     # Imported here to avoid a module cycle: email_change enqueues notifications through this module.
     from leg_platform.accounts import email_change
 
@@ -345,6 +378,8 @@ def _process_next():
                 send = email_change.process_secondary_request(account_id, address)
             elif kind == MailJob.Kind.EMAIL_CHANGE_NOTICE:
                 send = email_change.process_notice(account_id, address, greeting_name)
+            elif kind in STAFF_HANDLERS:
+                send = STAFF_HANDLERS[kind](reference, address)
             elif kind in ACCOUNT_HANDLERS:
                 send = ACCOUNT_HANDLERS[kind](account_id, address, greeting_name)
             elif kind in MailJob.NOTIFICATION_KINDS:
@@ -367,15 +402,15 @@ def delete_stale_jobs(now=None):
     """Delete jobs that were never processed; requests hold addresses of persons without accounts.
 
     A notification belongs to a known account and is kept longer, so that a worker that was
-    down for some hours does not lose a security notification.
+    down for some hours does not lose a security notification; so is a staff mail about a new process (D-155).
     """
     now = now or timezone.now()
     count, _ = (
-        MailJob.objects.exclude(kind__in=MailJob.NOTIFICATION_KINDS)
+        MailJob.objects.exclude(kind__in=LONG_KEPT_KINDS)
         .filter(created_at__lt=now - STALE_AFTER)
         .delete()
     )
     notifications, _ = MailJob.objects.filter(
-        kind__in=MailJob.NOTIFICATION_KINDS, created_at__lt=now - NOTIFICATION_STALE_AFTER
+        kind__in=LONG_KEPT_KINDS, created_at__lt=now - NOTIFICATION_STALE_AFTER
     ).delete()
     return count + notifications

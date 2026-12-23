@@ -15,6 +15,7 @@ from leg_platform.accounts.models.common import (
     validate_hex_colour,
     validate_https_address,
     validate_instance_name,
+    validate_sender_address,
 )
 from leg_platform.accounts.models.customer_numbers import (
     CUSTOMER_NUMBER_ATTEMPTS,

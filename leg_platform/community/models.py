@@ -11,7 +11,13 @@ from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from leg_platform.accounts.models import EXACT_COLLATION, SWISS_POSTAL_CODE, SWISS_POSTAL_CODE_MESSAGE
+from leg_platform.accounts.models import (
+    EMAIL_MAX_LENGTH,
+    EXACT_COLLATION,
+    SWISS_POSTAL_CODE,
+    SWISS_POSTAL_CODE_MESSAGE,
+    validate_sender_address,
+)
 from leg_platform.community import addressing, numbers
 from leg_platform.community import iban as iban_module
 from leg_platform.community.status import MeteringPointStatus, derive_status, status_filter
@@ -506,6 +512,11 @@ class ManagementSettings(models.Model):
     iban_missing_reminder_days = models.PositiveIntegerField(
         _("reminder: bank connection missing (days)"), default=DEFAULT_IBAN_MISSING_REMINDER_DAYS,
         validators=[MinValueValidator(1)],
+    )
+    # The one address of the staff that gets a mail for every new process (D-155; ``community.staff_notifications``).
+    # Empty: no mail. One plain address in the strict pattern of the sender (no display name, no list, no line break).
+    notification_email = models.EmailField(
+        _("email for new processes"), max_length=EMAIL_MAX_LENGTH, blank=True, validators=[validate_sender_address]
     )
     updated_at = models.DateTimeField(auto_now=True, editable=False)
 

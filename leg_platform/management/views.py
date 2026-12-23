@@ -19,7 +19,7 @@ from leg_platform.community.settings_service import EDITABLE_FIELDS
 from leg_platform.management import navigation, overview_tasks
 from leg_platform.management.access import ManagementAccessMixin
 from leg_platform.management.deadline_forms import DEADLINES, MAX_DIGITS, DeadlinesForm, RunTimeForm
-from leg_platform.management.forms import ADDRESS_FIELDS, ManagementSettingsForm
+from leg_platform.management.forms import ADDRESS_FIELDS, ManagementSettingsForm, NotificationEmailForm
 
 
 @dataclass(frozen=True)
@@ -177,13 +177,14 @@ class SettingsView(ManagementAccessMixin, View):
             return {"notice": check.not_found_notice}
         return {}
 
-    def show(self, request, form, check, deadline_form=None, run_time_form=None):
+    def show(self, request, form, check, deadline_form=None, run_time_form=None, notification_form=None):
         mail_text_link = (
             reverse("admin:accounts_emailtext_changelist")
             if any(request.user.has_perm(permission) for permission in navigation.EMAIL_TEXT_PERMISSIONS) else ""
         )
         deadline_form = deadline_form or DeadlinesForm.from_settings()
         run_time_form = run_time_form or RunTimeForm.from_settings()
+        notification_form = notification_form or NotificationEmailForm.from_settings()
         deadline_rows = [
             {
                 "name": deadline.name,
@@ -204,6 +205,7 @@ class SettingsView(ManagementAccessMixin, View):
                 "form": form,
                 "deadline_form": deadline_form,
                 "run_time_form": run_time_form,
+                "notification_form": notification_form,
                 "deadline_rows": deadline_rows,
                 "mail_text_link": mail_text_link,
                 "suggestion_text": check.get("suggestion", ""),
@@ -223,3 +225,26 @@ class SettingsView(ManagementAccessMixin, View):
         if model_admin is None or not model_admin.has_view_permission(request):
             return ""
         return reverse("admin:community_gridoperator_change", args=(1,))
+
+
+class NotificationEmailView(SettingsView):
+    """POST: the email for new processes (D-155; its own small block of the settings page). A GET leads back. Every
+    staff account that may save the settings may save it (D-086); the service checks the address again and records the
+    change in the history without the address."""
+
+    http_method_names = ["get", "head", "options", "post"]
+
+    def get(self, request):
+        return redirect("management:settings")
+
+    def post(self, request):
+        form = NotificationEmailForm(request.POST)
+        if not form.is_valid():
+            row = ManagementSettings.load()
+            return self.show(
+                request, ManagementSettingsForm(instance=row),
+                self.address_check(row.sender_address(), row.sender_suggestion_dismissed_for), notification_form=form,
+            )
+        settings_service.set_notification_email(form.cleaned_data["notification_email"], request.user)
+        messages.success(request, _("Saved."))
+        return redirect("management:settings")

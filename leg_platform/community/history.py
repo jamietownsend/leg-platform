@@ -80,6 +80,8 @@ class HistoryEvent(models.TextChoices):
     LOCATION_DETAILS_CHANGED = "location_details_changed", _("Building details changed")
     DEADLINES_CHANGED = "deadlines_changed", _("Reminders and deadlines changed")
     IMPORT_RUN_TIME_CHANGED = "import_run_time_changed", _("Time of the daily address directory run changed")
+    # D-155: the detail says only whether an address is set now (``{"set": bool}``), never the address.
+    NOTIFICATION_EMAIL_CHANGED = "notification_email_changed", _("Email for new processes changed")
     APPLICATION_STARTED = "application_started", _("Application started")
     APPLICATION_BUILDING_SET = "application_building_set", _("Building chosen")
     APPLICATION_SUBMITTED = "application_submitted", _("Application submitted")

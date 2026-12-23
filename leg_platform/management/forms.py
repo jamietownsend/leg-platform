@@ -3,9 +3,11 @@
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from leg_platform.accounts.models import EMAIL_MAX_LENGTH
+from leg_platform.community import settings_service
 from leg_platform.community.models import ManagementSettings
 from leg_platform.community.settings_service import EDITABLE_FIELDS
-from leg_platform.management.form_fields import PasswordManagerIgnoreMixin
+from leg_platform.management.form_fields import ManagementForm, PasswordManagerIgnoreMixin
 
 ADDRESS_FIELDS = ("sender_street", "sender_house_number", "sender_postal_code", "sender_town")
 
@@ -68,3 +70,23 @@ class ManagementSettingsForm(PasswordManagerIgnoreMixin, forms.ModelForm):
     def settings_values(self):
         """The cleaned values of all editable fields (after ``is_valid``)."""
         return {name: self.cleaned_data[name] for name in EDITABLE_FIELDS}
+
+
+class NotificationEmailForm(ManagementForm):
+    """The email for new processes (D-155): its own small block of the settings page. Optional; the rules (one plain
+    address, never the sender of the portal) are in ``community.settings_service.clean_notification_email``."""
+
+    notification_email = forms.CharField(
+        label=_("Email for new processes"),
+        required=False,
+        max_length=EMAIL_MAX_LENGTH,
+        widget=forms.EmailInput(attrs={"class": "form-control", "autocomplete": "off", "spellcheck": "false"}),
+    )
+
+    @classmethod
+    def from_settings(cls):
+        """The form with the stored address."""
+        return cls(initial={"notification_email": ManagementSettings.load().notification_email})
+
+    def clean_notification_email(self):
+        return settings_service.clean_notification_email(self.cleaned_data["notification_email"])

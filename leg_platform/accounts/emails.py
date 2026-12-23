@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.urls import reverse
 from django.utils import formats, translation
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 
 from leg_platform.accounts import code_mail, email_texts, greeting, mail_addresses, mail_frame
 from leg_platform.accounts.models import EmailText
@@ -167,6 +167,18 @@ def send_log_notification(address, notices):
             label = log_menu.source_label(notice["source"])
             lines.append(f"{when} | {notice['severity']} | {label}")
     _deliver(address, subject, "\n".join(lines))
+
+
+def send_staff_notice(address, subject, body):
+    """A mail to the staff address about a new process (D-155). Subject and body are made by
+    ``community.staff_notifications.compose`` in the instance language: the kind, the customer number, small counts, a
+    date and the link to the staff page; never a name, an address, an email address, an IBAN, a metering point number or
+    a note. Fixed texts (not editable, D-039 is for the mails to customers). The HTML footer says why the staff address
+    gets it, not "your account"."""
+    reason = gettext_lazy(
+        "You are receiving this email because this address is entered as the email for new processes at %(name)s."
+    )
+    _deliver(address, subject, body, html=mail_frame.build_html(subject, body, reason=reason))
 
 
 def _finding_block(notice):

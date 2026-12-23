@@ -11219,3 +11219,94 @@ msgstr "La mise à jour a échoué (%(step)s). Rien n'a été modifié ; l'ancie
 
 msgid "The new version did not work (%(step)s). The old version was restored and runs."
 msgstr "La nouvelle version n'a pas fonctionné (%(step)s). L'ancienne version a été rétablie et fonctionne."
+
+# Staff notification mail for new processes (D-155)
+msgid "email for new processes"
+msgstr "e-mail pour les nouveaux dossiers"
+
+msgid "Email for new processes changed"
+msgstr "E-mail pour les nouveaux dossiers modifié"
+
+msgid "Email for new processes"
+msgstr "E-mail pour les nouveaux dossiers"
+
+msgid "Enter an address other than the sender of the portal. Nobody reads the sender mailbox."
+msgstr "Saisissez une autre adresse que celle de l’expéditeur du portail. Personne ne lit la boîte de l’expéditeur."
+
+msgid "Notifications"
+msgstr "Notifications"
+
+msgid "This address receives an email for every new process: a submitted application, a deregistration, and an account deleted during a registration at the %(operator)s. The email names no person and no address, only the customer number, and links to the process. Leave the field empty for no emails."
+msgstr "Cette adresse reçoit un e-mail pour chaque nouveau dossier : une demande soumise, une désinscription et un compte supprimé pendant une annonce auprès de %(operator)s. L’e-mail ne nomme ni personne ni adresse, seulement le numéro de client, et renvoie au dossier. Laissez le champ vide pour ne recevoir aucun e-mail."
+
+msgid "Save the address"
+msgstr "Enregistrer l’adresse"
+
+msgid "You receive this email because this address is entered as the email for new processes in the settings of the management area."
+msgstr "Vous recevez cet e-mail parce que cette adresse est saisie comme e-mail pour les nouveaux dossiers dans les paramètres de la gestion."
+
+msgid "New application: %(account)s"
+msgstr "Nouvelle demande : %(account)s"
+
+msgid "New application"
+msgstr "Nouvelle demande"
+
+msgid "%(account)s submitted an application."
+msgstr "%(account)s a soumis une demande."
+
+msgid "An account submitted an application."
+msgstr "Un compte a soumis une demande."
+
+msgid "Buildings: %(count)d"
+msgstr "Bâtiments : %(count)d"
+
+msgid "Metering points: %(count)d"
+msgstr "Points de mesure : %(count)d"
+
+msgid "Submitted on: %(date)s"
+msgstr "Soumise le : %(date)s"
+
+msgid "Open the application in the staff area (after you log in):"
+msgstr "Ouvrir la demande dans l’espace collaborateurs (après connexion) :"
+
+msgid "New deregistration: %(account)s"
+msgstr "Nouvelle désinscription : %(account)s"
+
+msgid "New deregistration"
+msgstr "Nouvelle désinscription"
+
+msgid "%(account)s requested a deregistration."
+msgstr "%(account)s a demandé une désinscription."
+
+msgid "An account requested a deregistration."
+msgstr "Un compte a demandé une désinscription."
+
+msgid "Desired date: %(date)s"
+msgstr "Date souhaitée : %(date)s"
+
+msgid "Open the deregistration in the staff area (after you log in):"
+msgstr "Ouvrir la désinscription dans l’espace collaborateurs (après connexion) :"
+
+msgid "Withdraw a registration: %(account)s"
+msgstr "Retirer une annonce : %(account)s"
+
+msgid "Withdraw a registration"
+msgstr "Retirer une annonce"
+
+msgid "%(account)s was deleted while its registration at the %(operator)s was in progress."
+msgstr "%(account)s a été supprimé alors que son annonce auprès de %(operator)s était en cours."
+
+msgid "An account was deleted while its registration at the %(operator)s was in progress."
+msgstr "Un compte a été supprimé alors que son annonce auprès de %(operator)s était en cours."
+
+msgid "Withdraw the registration at the %(operator)s."
+msgstr "Retirez l’annonce auprès de %(operator)s."
+
+msgid "Deleted on: %(date)s"
+msgstr "Supprimé le : %(date)s"
+
+msgid "Open the notices in the staff area (after you log in):"
+msgstr "Ouvrir les avis dans l’espace collaborateurs (après connexion) :"
+
+msgid "You are receiving this email because this address is entered as the email for new processes at %(name)s."
+msgstr "Vous recevez cet e-mail parce que cette adresse est saisie comme e-mail pour les nouveaux dossiers auprès de %(name)s."

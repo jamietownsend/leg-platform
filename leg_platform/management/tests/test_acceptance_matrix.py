@@ -277,6 +277,7 @@ class MatrixBase(TestCase):
                 "operator_confirmation_days": "15", "iban_missing_reminder_days": "8",
             }, changes=True),
             Case("settings_run_time", data={"run_time": "04:30"}, changes=True),
+            Case("settings_notifications", data={"notification_email": "processes@example.org"}, changes=True),
             Case("list_widths", ("locations",), {"widths": {"street": 200}}, json=True),
             # Processes and notices (D-103)
             Case("processes"),
