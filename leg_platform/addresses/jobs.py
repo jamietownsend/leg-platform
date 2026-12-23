@@ -423,6 +423,21 @@ def _clear_failures(source, now, keep_kinds=()):
 # The information event of an unchanged file (D-122): level notice, not an error.
 UNCHANGED_TEXT = "The downloaded file is unchanged since the last run."
 
+# A checksum mismatch of the address archive (D-154): while a CDN still serves the previous file the published checksum
+# is already the new one. Such a failure is retried every hour without the alarm; one that still occurs this long after
+# the first is recorded as a failure with its import log entry and security event (the file is refused either way).
+CHECKSUM_MISMATCH = "Official archive checksum mismatch."
+CHECKSUM_RETRY_INTERVAL = timedelta(hours=1)
+CHECKSUM_ALARM_AFTER = timedelta(hours=6)
+
+
+def checksum_retry_due(job, now):
+    """True when the last address run failed on the checksum within the quiet hours and an hour has passed (D-154)."""
+    since, last = job.checksum_mismatch_since, job.checksum_mismatch_at
+    if since is None or last is None or last - since >= CHECKSUM_ALARM_AFTER:
+        return False
+    return now >= last + CHECKSUM_RETRY_INTERVAL
+
 
 def record_success(claimed, count, *, downloaded=None, transformer=None):
     """Store and log a completed import (the claim must still be ours). ``transformer``: the result of a scan (D-118)."""
@@ -444,6 +459,8 @@ def record_success(claimed, count, *, downloaded=None, transformer=None):
         fields["columns_missing_at"] = None
     unchanged = downloaded is False and claimed.source == ImportRequest.Source.ADDRESS
     if claimed.source == ImportRequest.Source.ADDRESS:
+        # A matching download ends a run of checksum mismatches (D-154).
+        fields["checksum_mismatch_since"] = fields["checksum_mismatch_at"] = None
         # Consecutive runs that found the file unchanged (D-122); a changed download starts again at zero.
         previous = ImportRequest.objects.filter(pk=1).values_list("unchanged_runs", flat=True).first() or 0
         fields["unchanged_runs"] = previous + 1 if unchanged else 0
@@ -514,17 +531,33 @@ def record_failure(claimed, exc):
     scan = claimed.source == ImportRequest.Source.TRANSFORMER
     reason = str(exc) if is_expected_failure(claimed.source, exc) else UNEXPECTED_FAILURE
     now = timezone.now()
-    step = ImportRequest.objects.filter(pk=1).values_list("phase", flat=True).first() or ""
+    row = ImportRequest.objects.filter(pk=1).values("phase", "checksum_mismatch_since").first() or {}
+    step = row.get("phase") or ""
+    address = not plant and not scan
+    mismatch = {}
+    quiet = False
+    if address and reason == CHECKSUM_MISMATCH:
+        # A run of mismatches (D-154): quiet while it is younger than ``CHECKSUM_ALARM_AFTER``.
+        since = row.get("checksum_mismatch_since") or now
+        mismatch = {"checksum_mismatch_since": since, "checksum_mismatch_at": now}
+        quiet = now - since < CHECKSUM_ALARM_AFTER
+    elif address:
+        mismatch = {"checksum_mismatch_since": None, "checksum_mismatch_at": None}
     finished = ImportRequest.objects.filter(pk=1, claim_token=claimed.token).update(
         state=ImportRequest.State.FAILED, finished_at=now, heartbeat_at=None,
         phase="", last_error=reason[:255],
         # The file itself lacks a required column: the daily run waits (``schedule.COLUMNS_RETRY_INTERVAL``).
-        **({"columns_missing_at": now} if not plant and not scan and reason in COLUMN_FAILURES else {}),
+        **({"columns_missing_at": now} if address and reason in COLUMN_FAILURES else {}),
+        **mismatch,
         **source_result(claimed.source, ImportRequest.State.FAILED, now, reason[:255]),
     )
     if not finished:
         # Taken over meanwhile: the new holder owns the row.
         logger.warning("An import failed, but its job was taken over meanwhile.")
+        return
+    if quiet:
+        # Refused and kept out of the import log and the security log for now; the daily run tries again in an hour.
+        logger.warning("Address directory import (%s): %s It is tried again in an hour.", _kind(claimed), reason)
         return
     _log_failure(claimed.source, reason, step, now)
     what = "Plant register import" if plant else "Transformer station scan" if scan else "Address directory import"

@@ -4,7 +4,7 @@ at most one download per day, the same claim as the button, the flag cleared by 
 import time as clock_time
 import uuid
 from datetime import datetime, time, timedelta
-from io import StringIO
+from io import BytesIO, StringIO
 from types import SimpleNamespace
 from unittest.mock import ANY, patch
 from zoneinfo import ZoneInfo
@@ -16,7 +16,7 @@ from django.utils import timezone
 from leg_platform.accounts.management.commands import run_scheduled_tasks
 from leg_platform.accounts.models import SecurityEvent
 from leg_platform.addresses import importer, jobs, runner, schedule
-from leg_platform.addresses.models import Directory, ImportQueueEntry, ImportRequest
+from leg_platform.addresses.models import Directory, ImportLogEntry, ImportQueueEntry, ImportRequest
 
 State = ImportRequest.State
 ZURICH = ZoneInfo("Europe/Zurich")
@@ -377,6 +377,84 @@ class DailyRunTests(TestCase):
         with patch(IMPORT, return_value=3) as download:
             self.assertEqual(schedule.run_daily(base + timedelta(days=2)), schedule.IMPORTED)
         download.assert_called_once()
+
+
+@tag("mariadb")
+@override_settings(ADDRESS_IMPORT_AUTOMATIC=True)
+class ChecksumMismatchTests(TestCase):
+    """D-154: a checksum mismatch is refused, retried every hour without the alarm, and alarms when it lasts six hours."""
+
+    databases = {"default", "addresses"}
+
+    def setUp(self):
+        self.enterContext(patch.object(schedule, "run_plant_daily", return_value=schedule.DISABLED))
+        self.enterContext(patch.object(schedule, "run_transformer_weekly", return_value=schedule.NOT_SATURDAY))
+        publish_directory()
+        ImportRequest.objects.create(pk=1, last_automatic_attempt_at=timezone.now() - timedelta(days=1))
+        jobs.set_update_flag()
+        schedule.set_import_run_time(time(0, 0))
+
+    def job(self):
+        return ImportRequest.objects.get(pk=1)
+
+    def mismatch(self):
+        return patch(IMPORT, side_effect=importer.ImportFailure(jobs.CHECKSUM_MISMATCH))
+
+    def alarms(self):
+        return (
+            ImportLogEntry.objects.filter(reason=jobs.CHECKSUM_MISMATCH).count(),
+            SecurityEvent.objects.filter(event=SecurityEvent.Event.ADDRESS_IMPORT_FAILED).count(),
+        )
+
+    def test_the_text_is_the_one_of_the_importer(self):
+        self.assertIn(jobs.CHECKSUM_MISMATCH, jobs.SAFE_FAILURES)
+        with patch.object(importer, "_chunks", return_value=[b"x"]), self.assertRaisesMessage(
+            importer.ImportFailure, jobs.CHECKSUM_MISMATCH,
+        ):
+            importer._download_and_publish(None, BytesIO(), "0" * 64, None, repair=False)
+
+    def test_a_first_mismatch_is_refused_without_the_alarm_and_tried_again_after_an_hour(self):
+        with self.mismatch(), self.assertRaises(importer.ImportFailure):
+            schedule.run_daily(timezone.localtime())
+        job = self.job()
+        self.assertEqual((job.state, job.last_error), (State.FAILED, jobs.CHECKSUM_MISMATCH))
+        self.assertIsNotNone(job.checksum_mismatch_since)
+        self.assertEqual(self.alarms(), (0, 0))
+        # Within the hour the day is used up as before.
+        with patch(IMPORT) as download:
+            self.assertEqual(schedule.run_daily(timezone.localtime()), schedule.ALREADY_RAN)
+        download.assert_not_called()
+        # After the hour it runs again, before the run time and on the same day.
+        ImportRequest.objects.update(checksum_mismatch_at=timezone.now() - timedelta(minutes=61))
+        schedule.set_import_run_time(time(23, 59, 59) if timezone.localtime().time() < time(23, 59) else time(0, 0))
+        with patch(IMPORT, return_value=3) as download:
+            self.assertEqual(schedule.run_daily(timezone.localtime()), schedule.IMPORTED)
+        download.assert_called_once()
+        job = self.job()
+        self.assertEqual((job.state, job.checksum_mismatch_since, job.checksum_mismatch_at), (State.SUCCEEDED, None, None))
+
+    def test_a_mismatch_that_lasts_six_hours_alarms_and_is_no_longer_retried_every_hour(self):
+        first = timezone.now() - jobs.CHECKSUM_ALARM_AFTER - timedelta(minutes=1)
+        ImportRequest.objects.update(
+            checksum_mismatch_since=first, checksum_mismatch_at=timezone.now() - timedelta(minutes=61),
+        )
+        with self.mismatch(), self.assertRaises(importer.ImportFailure):
+            schedule.run_daily(timezone.localtime())
+        self.assertEqual(self.alarms(), (1, 1))
+        job = self.job()
+        self.assertEqual(job.checksum_mismatch_since, first)
+        self.assertFalse(jobs.checksum_retry_due(job, timezone.now() + timedelta(hours=2)))
+
+    def test_another_failure_ends_the_run_of_mismatches(self):
+        ImportRequest.objects.update(
+            checksum_mismatch_since=timezone.now() - timedelta(hours=2),
+            checksum_mismatch_at=timezone.now() - timedelta(minutes=61),
+        )
+        with patch(IMPORT, side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            schedule.run_daily(timezone.localtime())
+        job = self.job()
+        self.assertEqual((job.checksum_mismatch_since, job.checksum_mismatch_at), (None, None))
+        self.assertEqual(self.alarms()[1], 1)
 
 
 @tag("mariadb")

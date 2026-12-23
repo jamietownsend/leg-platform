@@ -1672,9 +1672,11 @@ class DirectoryDatabaseTests(TestCase):
         bad = item_bytes(archive, **{"checksum:multihash": "1220" + "f" * 64})
         self.assertTrue(request_import())
         with patch.object(importer.requests, "Session", return_value=session_for(archive, metadata=bad)):
-            with self.assertLogs("leg_platform.addresses.jobs", level="ERROR"):
+            # A first mismatch is a WARNING and is tried again in an hour, without the alarm (D-154).
+            with self.assertLogs("leg_platform.addresses.jobs", level="WARNING") as logs:
                 with self.assertRaises(importer.ImportFailure):
                     process_one()
+        self.assertIn("tried again in an hour", logs.output[-1])
         self.assertEqual(Directory.objects.get(pk=1).generation, self.generation)
         self.assertEqual(ImportRequest.objects.get(pk=1).state, ImportRequest.State.FAILED)
 
@@ -3547,6 +3549,8 @@ class MigrateTests(SimpleTestCase):
                 ("addresses", "0029_drop_unused_address_indexes"),
                 # 0030 adds a column of the queue in MariaDB only (D-153); the directory file records it unchanged.
                 ("addresses", "0030_queue_entry_is_automatic"),
+                # 0031 adds two columns of the job row in MariaDB only (D-154).
+                ("addresses", "0031_importrequest_checksum_mismatch"),
                 ("addresses", "0014_housekeepingerror_housekeepingstatus_notify_email_and_more"),
                 ("addresses", "0013_housekeepingstatus"),
             })
