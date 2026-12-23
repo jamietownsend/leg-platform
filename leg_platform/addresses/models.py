@@ -351,6 +351,9 @@ class ImportQueueEntry(models.Model):
 
     source = models.CharField(max_length=12, choices=ImportRequest.Source, unique=True, editable=False)
     requested_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Put in by the daily run for the import worker (D-153): claimed as an automatic run (no repair, the attempt counts
+    # for the regular refresh), like the run the daily run would have started itself.
+    is_automatic = models.BooleanField(default=False, editable=False)
 
     class Meta:
         default_permissions = ()
