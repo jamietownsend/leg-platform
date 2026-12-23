@@ -455,6 +455,11 @@ class ChecksumMismatchTests(TestCase):
         # The other failure alarms as always; only a matching download ends the run of mismatches.
         self.assertEqual(self.alarms()[1], 1)
         self.assertEqual(self.job().checksum_mismatch_since, first)
+        # No hourly retry after it: the daily rule applies again, no download on every tick.
+        self.assertFalse(jobs.checksum_retry_due(self.job(), timezone.now() + timedelta(minutes=61)))
+        with patch(IMPORT) as download:
+            self.assertEqual(schedule.run_daily(timezone.localtime()), schedule.ALREADY_RAN)
+        download.assert_not_called()
 
     def test_with_the_automatic_run_off_a_mismatch_alarms_at_once(self):
         with override_settings(ADDRESS_IMPORT_AUTOMATIC=False):
@@ -477,6 +482,7 @@ class ChecksumMismatchTests(TestCase):
             columns_missing_at=timezone.now() - timedelta(days=1),
             checksum_mismatch_since=timezone.now() - timedelta(hours=2),
             checksum_mismatch_at=timezone.now() - timedelta(minutes=61),
+            last_address_state=State.FAILED, last_address_error=jobs.CHECKSUM_MISMATCH,
         )
         with patch(IMPORT, return_value=3) as download:
             self.assertEqual(schedule.run_daily(timezone.localtime()), schedule.IMPORTED)

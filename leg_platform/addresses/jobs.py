@@ -437,6 +437,10 @@ def checksum_retry_due(job, now):
     since, last = job.checksum_mismatch_since, job.checksum_mismatch_at
     if since is None or last is None or last - since >= CHECKSUM_ALARM_AFTER:
         return False
+    # Only while the last address run itself ended on the checksum: after another failure the daily rule applies again,
+    # never a download on every tick (re-check of #66).
+    if job.last_address_state != ImportRequest.State.FAILED or job.last_address_error != CHECKSUM_MISMATCH:
+        return False
     return now >= last + CHECKSUM_RETRY_INTERVAL
 
 
