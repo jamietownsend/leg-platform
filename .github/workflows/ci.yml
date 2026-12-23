@@ -211,3 +211,18 @@ jobs:
 
       - name: Run tests
         run: python manage.py test --settings=leg_platform.test_settings --verbosity 2
+
+  # One check with a fixed name for the ruleset "Protect main" (D-152). The names of the
+  # test jobs carry the versions and change with every version update; requiring them
+  # directly would leave every pull request waiting for a check that no longer exists.
+  result:
+    name: CI result
+    needs: test
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every test job to pass
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: test "$TEST_RESULT" = "success"

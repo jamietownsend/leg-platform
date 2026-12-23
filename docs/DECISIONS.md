@@ -2,12 +2,12 @@
 
 CURRENT binding decisions by topic. Not a log (history: `git log -- docs/DECISIONS.md`).
 
-* IDs like `(D-012, D-086)` are cited by code and docs. Every ID D-001..D-151 appears here once.
+* IDs like `(D-012, D-086)` are cited by code and docs. Every ID D-001..D-152 appears here once.
 * Conflict: the later or owner decision wins.
-* New decision: next free ID (D-152), entry `### D-xxx Title (date)` at the end of the file (a new numbered section for a new date), 3-8 bullets (Decision, Why/source, Consequence, Residual risk). Name owner and date for owner decisions, sources for facts (D-011). Open points: section 15.
+* New decision: next free ID (D-153), entry `### D-xxx Title (date)` at the end of the file (a new numbered section for a new date), 3-8 bullets (Decision, Why/source, Consequence, Residual risk). Name owner and date for owner decisions, sources for facts (D-011). Open points: section 15.
 * Merged decisions: the later number is the heading, the earlier one a pointer (section 17). Style: `AGENTS.md` section 7.
 
-Contents: 1 Stack; 2 Language; 3 Instances, hosting; 4 Roles; 5 Accounts; 6 Authentication; 7 Security log; 8 Mail; 9 Web security; 10 Address directory; 11 Design; 12 Portal settings; 13 Management area; 14 Operations, tests; 15 Open points; 16 Agent workflow; 17 Superseded IDs; 18 D-089 to D-102; 19 D-103 to D-105; 20 D-106; 21 D-107 to D-111; 22 D-112 to D-118; 23 D-119; 24 D-120 (log menu); 25 D-121; 26 D-122; 27 D-123 (neighbourhood page); 28 D-139; 29 D-140 to D-142 (walk-through 2026-11-27); 30 D-143 (SMTP delivery); 31 D-144 (LEG membership end); 32 D-145 (published vulnerabilities); 33 D-146 (earliest start one month); 34 D-147 (two instances on one host); 35 D-148 (findings of the stage conversion); 36 D-149 (address directory: fewer indexes, faster suggestions); 37 D-150 (the administration as a desktop interface); 38 D-151 (German README, status in docs/STATUS.md).
+Contents: 1 Stack; 2 Language; 3 Instances, hosting; 4 Roles; 5 Accounts; 6 Authentication; 7 Security log; 8 Mail; 9 Web security; 10 Address directory; 11 Design; 12 Portal settings; 13 Management area; 14 Operations, tests; 15 Open points; 16 Agent workflow; 17 Superseded IDs; 18 D-089 to D-102; 19 D-103 to D-105; 20 D-106; 21 D-107 to D-111; 22 D-112 to D-118; 23 D-119; 24 D-120 (log menu); 25 D-121; 26 D-122; 27 D-123 (neighbourhood page); 28 D-139; 29 D-140 to D-142 (walk-through 2026-11-27); 30 D-143 (SMTP delivery); 31 D-144 (LEG membership end); 32 D-145 (published vulnerabilities); 33 D-146 (earliest start one month); 34 D-147 (two instances on one host); 35 D-148 (findings of the stage conversion); 36 D-149 (address directory: fewer indexes, faster suggestions); 37 D-150 (the administration as a desktop interface); 38 D-151 (German README, status in docs/STATUS.md); 39 D-152 (main only through pull requests).
 
 ## 1. Stack, versions, licence
 
@@ -1185,3 +1185,13 @@ Look rules: `docs/DESIGN.md` section 6. Owner orders and designer reports of 202
 * **Screenshot:** `docs/images/login.png`, the login page of `stage.leg-ittigen.ch` (headless Edge, 1280 x 800, 2026-12-22; no personal data).
 * **VPS example:** only figures recorded in this repository (VPS Lite, 1 vCPU, 2 GB RAM, 19 GB disk, Ubuntu; D-147, `docs/DEPLOYMENT.md` 2.6); no prices, because the Infomaniak page could not be read without a browser.
 * **Consequence:** a new feature or status change updates `docs/STATUS.md`; `README.md` changes only when the public overview (features in outline, stage link, installation outline) changes.
+
+## 39. `main` only through pull requests (D-152)
+
+### D-152 `main` changes only through a pull request with a passed CI; no force push, no deletion (2026-12-22)
+
+* **Owner request (2026-12-22):** nobody pushes to `main` directly; every change goes through a pull request, so the owner keeps the overview. GitHub showed "Your main branch isn't protected": only secret scanning with push protection was on (D-027), which refuses secrets, not direct pushes.
+* **Decision:** GitHub ruleset "Protect main" (id 30267151) on the default branch, active, without bypass actors (the owner as admin included): pull request required, no required approval (one maintainer; GitHub does not let an author approve the own pull request), force push and deletion blocked, required status check "CI result".
+* **"CI result":** a job in `.github/workflows/ci.yml` that needs both test variants and passes only when they passed. The variant names contain the versions and change with every update; requiring them directly would leave pull requests waiting for a check that no longer exists.
+* **Consequence:** agents and people work on a branch and open a pull request (`AGENTS.md` git rules unchanged: branch first, push only when asked). The required check is added to the ruleset after this change is merged, because the check must have run once on `main`.
+* **Residual risk:** an admin can switch the ruleset off in the repository settings; that is the owner's decision, never an agent's.

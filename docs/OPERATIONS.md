@@ -39,11 +39,11 @@ The Ittigen instance is planned on an Infomaniak "VPS Lite 1" (D-008). Start eve
 
 ### B. Push to GitHub
 
-**NOT YET VERIFIED:** `git remote -v` (no password or token in the address), `git push`. A push to `main` starts CI; if a variant fails, do not deploy and tell the developer. GitHub secret scanning and push protection should be on (D-027; **NOT YET VERIFIED**).
+Nobody pushes to `main` directly, the owner included: every change goes through a pull request on a branch (GitHub ruleset "Protect main", no bypass; D-152). The ruleset also refuses force pushes and the deletion of `main`, and a pull request can only be merged when the CI check "CI result" passed. No approval is required (one maintainer; GitHub does not let an author approve the own pull request). `git remote -v` holds no password or token in the address. A merge into `main` starts CI again; if a variant fails, do not deploy and tell the developer. GitHub secret scanning and its push protection (a push containing a secret is refused) are on (D-027, checked 2026-12-22).
 
 ### C. What the automatic checks (CI) do
 
-`.github/workflows/ci.yml` (push or pull request to `main`; minimum and latest variant) runs the version, translation, installation, system, deployment and migration checks and the test suite. It does **not** deploy, has no access to stage or production, uses no repository secrets. `.github/dependabot.yml` proposes weekly updates for the developer to review.
+`.github/workflows/ci.yml` (push or pull request to `main`; minimum and latest variant) runs the version, translation, installation, system, deployment and migration checks and the test suite. The job "CI result" passes only when both variants passed; it is the required check of the ruleset, because the variant names change with the versions (D-152). It does **not** deploy, has no access to stage or production, uses no repository secrets. `.github/dependabot.yml` proposes weekly updates for the developer to review.
 
 ### D. Deploy to stage (first)
 
