@@ -52,7 +52,7 @@ Passkeys (D-106, D-112):
 
 * `passkeys.py`: WebAuthn primitives. `begin` needs an allowlisted registration mode (`another_device`, `this_device`); no automatic platform fallback.
 * `passkey_methods.py`: `allow_setup` (current-proof setup grant), atomic `activate` (never reads or writes device confirmation; keeps existing keys, notifies confirmed addresses), `remove` (one active key is always the minimum; ends all sessions).
-* `passkey_views.py`: `OptionsView`, `LoginView`, `SetupView` (wizard in `?step=`; a FURTHER passkey is activated in the same JSON request), `ManageView` (removal needs a fresh passkey proof). The flow-wide guards are in D-112; tests `A.test_proof_entry_points`. Scripts `static/js/passkeys.js` (ceremony), `passkey-setup.js` (panels only).
+* `passkey_views.py`: `OptionsView`, `LoginView`, `SetupView` (wizard in `?step=`; a FURTHER passkey is activated in the same JSON request), `ManageView` (removal needs a fresh passkey proof). The flow-wide guards are in D-112; tests `A.test_proof_entry_points`. Scripts `static/js/passkeys.js` (ceremony; the passkey autofill of the login page, D-156), `passkey-setup.js` (panels only).
 * `method_changes.py`, `method_views.py`: change of the sign-in method (routes `/sign-in-method/`, `/recovery/`, `/login/help/`).
 * `admin/users.py`: a promotion needs a completed factor (`UserAdminForm`, locked `save_model`); one active passkey suffices.
 * `second_factor_reset.process_reset_link` rechecks recipient and token under the account lock at dispatch; `find_link` / `confirm_link` require the token's `target_email` to match the current normalized login address; `email_change.confirm_change` revokes recovery tokens. Tests `test_second_factor_reset.py`.

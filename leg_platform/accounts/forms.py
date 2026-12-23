@@ -411,11 +411,18 @@ class RegistrationDetailsForm(PortalFormMixin, forms.ModelForm):
 
 
 class LoginForm(PortalFormMixin, AuthenticationForm):
-    """Login with the email address; every failure shows the same message."""
+    """Login with the email address; every failure shows the same message (D-156).
 
+    The message names the passkey button for every account alike, so it reveals nothing about the account: a person
+    who switched to a passkey has no password and would otherwise only learn that it is wrong.
+    """
+
+    # The id of the alert above the heading (``accounts/login.html``); the password field points to it.
+    ERROR_ID = "login-error"
+    LOGIN_FAILED = _("The email address or the password is incorrect. If you use a passkey, choose “%(button)s”.")
     error_messages = {
-        "invalid_login": _("The email address or the password is incorrect."),
-        "inactive": _("The email address or the password is incorrect."),
+        "invalid_login": LOGIN_FAILED,
+        "inactive": LOGIN_FAILED,
     }
     # What "remember me" means is decided by the login view (D-056).
     remember_me = forms.BooleanField(required=False, label=_("Stay signed in"))
@@ -425,21 +432,50 @@ class LoginForm(PortalFormMixin, AuthenticationForm):
         username = self.fields["username"]
         username.label = _("Email address")
         username.error_messages["required"] = _("Enter your email address.")
-        self.fields["password"].error_messages["required"] = _("Enter your password.")
+        # A required error has no parameters, so the button name is put in here.
+        self.fields["password"].error_messages["required"] = gettext(
+            "Enter your password. If you use a passkey, choose “%(button)s”."
+        ) % self.passkey_button()
         # ``novalidate`` stays: the server checks the address, not the browser.
+        # "webauthn" (last) lets the browser offer saved passkeys in the autofill of this field (D-156).
         attrs = {
             **username.widget.attrs,
             "inputmode": "email",
             "autocapitalize": "none",
             "spellcheck": "false",
-            "autocomplete": "username",
+            "autocomplete": "username webauthn",
         }
         username.widget = forms.EmailInput(attrs=attrs)
         self.fields["remember_me"].widget.attrs["class"] = "entry-check-input"
 
+    @staticmethod
+    def passkey_button():
+        """The label of the passkey button of the login page, for the messages that name it."""
+        return {"button": gettext("Sign in with a passkey")}
+
+    def get_invalid_login_error(self):
+        return ValidationError(self.error_messages["invalid_login"], code="invalid_login", params=self.passkey_button())
+
     def confirm_login_allowed(self, user):
         if not user.is_active:
-            raise ValidationError(self.error_messages["inactive"], code="inactive")
+            raise ValidationError(self.error_messages["inactive"], code="inactive", params=self.passkey_button())
+
+    def full_clean(self):
+        """The error state (D-156): after a failed login the password field has the focus and is described by the
+        alert; both fields are marked invalid. Otherwise the first field with an error has the focus."""
+        super().full_clean()
+        if not self.is_bound:
+            return
+        username = self.fields["username"].widget.attrs
+        password = self.fields["password"].widget.attrs
+        if self.non_field_errors():
+            username.pop("autofocus", None)
+            password["autofocus"] = True
+            password["aria-describedby"] = self.ERROR_ID
+            username["aria-invalid"] = password["aria-invalid"] = "true"
+        elif "password" in self.errors and "username" not in self.errors:
+            username.pop("autofocus", None)
+            password["autofocus"] = True
 
 
 class CodeForm(PortalFormMixin, forms.Form):

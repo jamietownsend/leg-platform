@@ -39,10 +39,20 @@ def payload(request):
     return data
 
 
-def limited(request):
+# The ceremonies (login, setup) per client address.
+REQUEST_SCOPE = "passkey-request"
+REQUEST_LIMITS = ((30, timedelta(minutes=5)), (200, timedelta(hours=1)))
+# The options requests have their own budget, so that the passkey autofill of open login pages behind one address cannot
+# use up the budget of the login itself (D-156). One open login page asks at most 10 times in 5 minutes (its own budget
+# in passkeys.js) and about 13 times an hour; these limits leave room for about six busy or thirty idle pages behind one
+# address. Each request writes at most one challenge row, which expires after five minutes.
+OPTIONS_SCOPE = "passkey-options"
+OPTIONS_LIMITS = ((60, timedelta(minutes=5)), (400, timedelta(hours=1)))
+
+
+def limited(request, scope=None, limits=None):
     return not rate_limits.consume(
-        "passkey-request", rate_limits.ip_key(axes_client_ip(request)),
-        ((30, timedelta(minutes=5)), (200, timedelta(hours=1))),
+        scope or REQUEST_SCOPE, rate_limits.ip_key(axes_client_ip(request)), limits or REQUEST_LIMITS,
     )
 
 
@@ -52,7 +62,7 @@ class OptionsView(View):
     http_method_names = ["post"]
 
     def post(self, request):
-        if limited(request):
+        if limited(request, OPTIONS_SCOPE, OPTIONS_LIMITS):
             return JsonResponse({"error": str(ERROR)}, status=429)
         try:
             data = payload(request)

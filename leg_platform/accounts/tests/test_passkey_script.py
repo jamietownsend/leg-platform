@@ -12,19 +12,39 @@ from django.conf import settings
 from django.test import SimpleTestCase
 
 
+def find_chrome():
+    """A Chrome or Chromium on the PATH or at the usual place on Windows and macOS, else None."""
+    found = next((
+        found for name in ("chrome", "google-chrome", "chromium", "chromium-browser")
+        if (found := shutil.which(name))
+    ), None)
+    return found or next((
+        path for path in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ) if Path(path).exists()
+    ), None)
+
+
+def run_page(test, chrome, page, budget=10000):
+    """Open the page in a headless Chrome and return the JSON the page wrote between RESULT and END."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "passkeys.html"
+        path.write_text(page, encoding="utf-8")
+        result = subprocess.run(
+            [chrome, "--headless=new", "--disable-gpu", f"--user-data-dir={folder}/profile",
+             "--allow-file-access-from-files", f"--virtual-time-budget={budget}", "--dump-dom", path.as_uri()],
+            capture_output=True, timeout=60, check=False,
+        )
+    match = re.search(r'<pre id="out">RESULT(.*?)END</pre>', result.stdout.decode("utf-8", "replace"), re.S)
+    test.assertIsNotNone(match, f"No browser result (exit {result.returncode}).")
+    return json.loads(html.unescape(match.group(1)))
+
+
 class PasskeyRegistrationScriptTests(SimpleTestCase):
     def test_modes_reach_native_options_without_fallback_and_platform_result_is_not_submitted(self):
-        chrome = next((
-            found for name in ("chrome", "google-chrome", "chromium", "chromium-browser")
-            if (found := shutil.which(name))
-        ), None)
-        if chrome is None:
-            chrome = next((
-                path for path in (
-                    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-                ) if Path(path).exists()
-            ), None)
+        chrome = find_chrome()
         if chrome is None:
             self.skipTest("no Chrome or Chromium found")
         static = Path(settings.BASE_DIR) / "leg_platform" / "static"
@@ -142,17 +162,7 @@ Object.defineProperty(navigator.credentials, "create", {value: async ({publicKey
 })();
 </script>
 """
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "passkeys.html"
-            path.write_text(page, encoding="utf-8")
-            result = subprocess.run(
-                [chrome, "--headless=new", "--disable-gpu", f"--user-data-dir={folder}/profile",
-                 "--allow-file-access-from-files", "--virtual-time-budget=10000", "--dump-dom", path.as_uri()],
-                capture_output=True, timeout=60, check=False,
-            )
-        match = re.search(r'<pre id="out">RESULT(.*?)END</pre>', result.stdout.decode("utf-8", "replace"), re.S)
-        self.assertIsNotNone(match, f"No browser result (exit {result.returncode}).")
-        out = json.loads(html.unescape(match.group(1)))
+        out = run_page(self, chrome, page)
         self.assertNotIn("failure", out)
         self.assertTrue(out["externalNameIsAssociated"])
         self.assertTrue(out["invalidNameRejected"])
@@ -195,3 +205,249 @@ Object.defineProperty(navigator.credentials, "create", {value: async ({publicKey
         )
         self.assertTrue(all(item["ceremony"] == "synthetic" for item in out["submissions"]))
         self.assertTrue(all(item["name"] == "Synthetic phone" for item in out["submissions"]))
+
+
+# The login page of the harness: the email field for the autofill and the passkey form of accounts/login.html.
+AUTOFILL_PAGE = """
+<!doctype html><meta charset="utf-8">
+<form id="login-password">
+  <input name="csrfmiddlewaretoken" value="synthetic-csrf">
+  <input type="email" name="username" id="id_username" autocomplete="username webauthn">
+  <input type="password" name="password" id="id_password">
+  <input type="checkbox" name="remember_me" id="id_remember_me">
+</form>
+<form method="post" action="/passkeys/login/" data-passkey-login data-remember-me="id_remember_me"
+  data-options="/options/" data-error="Not verified" data-pending="Signing in" data-unsupported="Unsupported">
+  <input name="csrfmiddlewaretoken" value="synthetic-csrf">
+  <button type="submit" data-passkey-submit>Sign in with a passkey</button>
+  <p role="status" data-passkey-status></p>
+</form><pre id="out"></pre>
+<script>
+const calls = [], gets = [], out = {};
+let loginOk = false, optionsStatus = 200, ceremonies = 0, hidden = false;
+const status = () => document.querySelector("[data-passkey-status]");
+const statusNow = () => ({role: status().getAttribute("role"), text: status().textContent});
+// An in-page channel: the real one does not deliver under the virtual time of the headless run.
+const channels = [];
+window.BroadcastChannel = class {
+  constructor(name) { this.name = name; this.listeners = []; channels.push(this); }
+  addEventListener(type, listener) { if (type === "message") this.listeners.push(listener); }
+  postMessage(data) {
+    setTimeout(() => channels.filter(other => other !== this && other.name === this.name)
+      .forEach(other => other.listeners.forEach(listener => listener({data}))), 0);
+  }
+  close() { channels.splice(channels.indexOf(this), 1); }
+};
+Object.defineProperty(document, "visibilityState", {configurable: true, get: () => hidden ? "hidden" : "visible"});
+Object.defineProperty(PublicKeyCredential, "isConditionalMediationAvailable", {
+  configurable: true, value: async () => true
+});
+window.fetch = async (url, request) => {
+  const data = JSON.parse(request.body);
+  calls.push({url, data, csrf: request.headers["X-CSRFToken"], credentials: request.credentials});
+  if (url === "/options/") {
+    if (optionsStatus !== 200) return {ok: false, status: optionsStatus, json: async () => ({})};
+    ceremonies += 1;
+    return {ok: true, json: async () => ({ceremony: "c" + ceremonies, options: {
+      challenge: "AQIDBA", rpId: "localhost", userVerification: "required", timeout: 300000
+    }})};
+  }
+  out.statusDuringLogin = statusNow();
+  return loginOk ? {ok: true, json: async () => ({redirect: "#signed-in"})}
+    : {ok: false, status: 400, json: async () => ({})};
+};
+Object.defineProperty(navigator.credentials, "get", {configurable: true, value: ({mediation, signal}) =>
+  new Promise((resolve, reject) => {
+    const entry = {conditional: mediation === "conditional", aborted: false, resolve, reject};
+    gets.push(entry);
+    signal.addEventListener("abort", () => {
+      entry.aborted = true;
+      reject(new DOMException("Synthetic abort", "AbortError"));
+    });
+  })
+});
+const assertion = () => ({
+  id: "AQIDBA", rawId: new Uint8Array([1, 2, 3, 4]).buffer, type: "public-key",
+  response: {authenticatorData: new ArrayBuffer(1), clientDataJSON: new ArrayBuffer(1),
+             signature: new ArrayBuffer(1), userHandle: new Uint8Array([5]).buffer},
+  getClientExtensionResults: () => ({}), authenticatorAttachment: "platform"
+});
+const optionCalls = () => calls.filter(call => call.url === "/options/").length;
+</script>
+"""
+
+AUTOFILL_STEPS = """
+<script>
+(async () => {
+  try {
+    const wait = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+    const form = document.querySelector("[data-passkey-login]"), button = form.querySelector("button");
+    const email = document.getElementById("id_username");
+    await wait();
+    out.start = {options: calls.map(call => call.data), gets: gets.map(entry => entry.conditional), status: statusNow()};
+    // 1. A picked passkey that the server refuses: the alert, the button active, the focus kept, a fresh request.
+    email.focus();
+    gets[0].resolve(assertion());
+    await wait();
+    out.refused = {
+      status: statusNow(), during: out.statusDuringLogin, ready: !button.disabled && !form.dataset.passkeyBusy,
+      focus: document.activeElement === email, login: calls[1],
+      restarted: gets.length === 2 && gets[1].conditional && optionCalls() === 2
+    };
+    email.blur();
+    // 2. The button: the autofill request is aborted, a modal request runs; cancelled: the alert, autofill again.
+    let before = gets.length;
+    form.requestSubmit(button);
+    await wait();
+    out.button = {abortedAutofill: gets[before - 1].aborted, modal: gets.length === before + 1 && !gets[before].conditional};
+    gets[before].reject(new DOMException("Synthetic cancellation", "NotAllowedError"));
+    await wait();
+    out.buttonCancelled = {
+      status: statusNow(), ready: !button.disabled && !form.dataset.passkeyBusy,
+      restarted: gets.length === before + 2 && gets[before + 1].conditional
+    };
+    // 3. Renewal before the challenge expires, while the page is visible.
+    let count = optionCalls();
+    before = gets.length;
+    await wait(275000);
+    out.renewed = {
+      options: optionCalls() - count, abortedOld: gets[before - 1].aborted,
+      fresh: gets.length === before + 1 && gets[before].conditional
+    };
+    // 4. Hidden: no renewal (the old request is ended); visible again: a new request at once.
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    count = optionCalls();
+    before = gets.length;
+    await wait(275000);
+    out.hidden = {options: optionCalls() - count, abortedOld: gets[before - 1].aborted};
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait();
+    out.visibleAgain = {options: optionCalls() - count, fresh: gets[gets.length - 1].conditional};
+    // 4a. Hidden only for a moment (another login tab may have replaced the challenge): a new request all the same.
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait();
+    hidden = false;
+    count = optionCalls();
+    before = gets.length;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait();
+    out.briefHide = {options: optionCalls() - count, abortedOld: gets[before - 1].aborted};
+    // 4b. Another login tab of the session asked for options: a new request when this window gets the focus.
+    count = optionCalls();
+    window.dispatchEvent(new Event("focus"));
+    await wait();
+    const unchanged = optionCalls() - count;
+    const other = new BroadcastChannel("leg-passkey-login"), heard = [];
+    other.addEventListener("message", event => heard.push(event.data));
+    other.postMessage("renewed");
+    await wait();
+    window.dispatchEvent(new Event("focus"));
+    await wait();
+    out.otherTab = {withoutMessage: unchanged, afterMessage: optionCalls() - count, told: heard};
+    other.close();
+    // 4c. While the email field has the focus (a pick may be under way) the renewal waits, at most until shortly
+    // before the challenge expires.
+    email.focus();
+    count = optionCalls();
+    await wait(275000);
+    out.deferred = {whileFocused: optionCalls() - count};
+    await wait(20000);
+    out.deferred.latest = optionCalls() - count;
+    email.blur();
+    // 5. A cancelled autofill whose new options request is refused: nothing is shown; the renewal tries again.
+    status().textContent = "";
+    status().setAttribute("role", "status");
+    optionsStatus = 429;
+    count = optionCalls();
+    gets[gets.length - 1].reject(new DOMException("Synthetic cancellation", "NotAllowedError"));
+    await wait();
+    out.refusedOptions = {status: statusNow(), options: optionCalls() - count};
+    optionsStatus = 200;
+    before = gets.length;
+    await wait(275000);
+    out.retried = {options: optionCalls() - count, fresh: gets.length === before + 1 && gets[before].conditional};
+    // 6. Success: "Stay signed in" is read when the passkey is picked; the status sentence while it is checked.
+    document.getElementById("id_remember_me").checked = true;
+    loginOk = true;
+    gets[gets.length - 1].resolve(assertion());
+    await wait();
+    const last = calls[calls.length - 1];
+    out.success = {
+      url: last.url, stay: last.data.stay, ceremony: last.data.ceremony, during: out.statusDuringLogin,
+      hash: location.hash, disabled: button.disabled
+    };
+    out.csrf = calls.every(call => call.csrf === "synthetic-csrf" && call.credentials === "same-origin");
+    out.optionBodies = calls.filter(call => call.url === "/options/").map(call => JSON.stringify(call.data));
+  } catch (error) { out.failure = String(error); }
+  document.getElementById("out").textContent = "RESULT" + JSON.stringify(out) + "END";
+})();
+</script>
+"""
+
+
+class PasskeyLoginAutofillScriptTests(SimpleTestCase):
+    """The passkey autofill of the login page (D-156) with stubbed credentials, in a headless Chrome."""
+
+    def test_autofill_is_silent_renewed_gives_way_to_the_button_and_signs_in(self):
+        chrome = find_chrome()
+        if chrome is None:
+            self.skipTest("no Chrome or Chromium found")
+        static = Path(settings.BASE_DIR) / "leg_platform" / "static"
+        page = (
+            AUTOFILL_PAGE
+            + f'<script src="{(static / "vendor/simplewebauthn/index.umd.min.js").as_uri()}"></script>'
+            + f'<script src="{(static / "js/passkeys.js").as_uri()}"></script>'
+            + AUTOFILL_STEPS
+        )
+        # Virtual time: the renewals after 4.5 minutes run without waiting.
+        out = run_page(self, chrome, page, budget=3_000_000)
+        self.assertNotIn("failure", out)
+        empty = {"role": "status", "text": ""}
+        self.assertEqual(out["start"], {"options": [{"purpose": "login"}], "gets": [True], "status": empty})
+        self.assertEqual(out["refused"]["status"], {"role": "alert", "text": "Not verified"})
+        self.assertEqual(out["refused"]["during"], {"role": "status", "text": "Signing in"})
+        self.assertTrue(out["refused"]["ready"])
+        self.assertTrue(out["refused"]["focus"])
+        # ``form.action`` is the absolute address of the form's action.
+        self.assertTrue(out["refused"]["login"]["url"].endswith("/passkeys/login/"))
+        self.assertEqual(out["refused"]["login"]["data"]["ceremony"], "c1")
+        self.assertIs(out["refused"]["login"]["data"]["stay"], False)
+        self.assertTrue(out["refused"]["restarted"])
+        self.assertEqual(out["button"], {"abortedAutofill": True, "modal": True})
+        self.assertEqual(out["buttonCancelled"]["status"], {"role": "alert", "text": "Not verified"})
+        self.assertTrue(out["buttonCancelled"]["ready"])
+        self.assertTrue(out["buttonCancelled"]["restarted"])
+        self.assertEqual(out["renewed"], {"options": 1, "abortedOld": True, "fresh": True})
+        self.assertEqual(out["hidden"], {"options": 0, "abortedOld": True})
+        self.assertEqual(out["visibleAgain"], {"options": 1, "fresh": True})
+        self.assertEqual(out["briefHide"], {"options": 1, "abortedOld": True})
+        self.assertEqual(out["otherTab"], {"withoutMessage": 0, "afterMessage": 1, "told": ["renewed"]})
+        self.assertEqual(out["deferred"], {"whileFocused": 0, "latest": 1})
+        self.assertEqual(out["refusedOptions"], {"status": empty, "options": 1})
+        self.assertEqual(out["retried"], {"options": 2, "fresh": True})
+        self.assertTrue(out["success"].pop("url").endswith("/passkeys/login/"))
+        self.assertEqual(out["success"], {
+            "stay": True, "ceremony": "c10",
+            "during": {"role": "status", "text": "Signing in"}, "hash": "#signed-in", "disabled": True,
+        })
+        self.assertTrue(out["csrf"])
+        # Ten autofill requests and the one of the button; none sends more than the purpose.
+        bodies = out["optionBodies"]
+        self.assertEqual(bodies.count('{"purpose":"login","action":""}'), 1)
+        self.assertEqual(bodies.count('{"purpose":"login"}'), 10)
+        self.assertEqual(len(bodies), 11)
+
+    def test_the_script_logs_nothing_and_writes_no_markup(self):
+        text = (Path(settings.BASE_DIR) / "leg_platform" / "static" / "js" / "passkeys.js").read_text(encoding="utf-8")
+        for forbidden in ("console.", "innerHTML", "eval(", "new Function", "localStorage", "sessionStorage"):
+            self.assertNotIn(forbidden, text)
+        self.assertIn("useBrowserAutofill: true", text)
+        self.assertIn("isConditionalMediationAvailable", text)
+        # The renewal comes before the challenge of the server expires (passkeys.LIFETIME).
+        from leg_platform.accounts import passkeys
+
+        renew = int(re.search(r"const RENEW_AFTER = (\d+);", text).group(1))
+        self.assertLess(renew, passkeys.LIFETIME.total_seconds() * 1000)
