@@ -7,7 +7,9 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from django.core.signals import request_finished, request_started
 from django.db.models.signals import post_migrate
+from django.utils import translation
 
 from .addresses.storage import mark_writer
 from .settings import *  # noqa: F403
@@ -85,3 +87,24 @@ def _store_test_mail_addresses(app_config, using="default", **_kwargs):
 
 
 post_migrate.connect(_store_test_mail_addresses, dispatch_uid="leg_platform_test_mail_addresses")
+
+
+# Every test-client request activates the language of its cookie in the test thread
+# (``language.ChosenLanguageMiddleware``, like Django's ``LocaleMiddleware``, never switches back). Without a reset the
+# language of the last request stays active for every later test in the process, and tests that expect the instance
+# language fail depending on the order of the modules. The language active before a request is restored after it, so a
+# test's own ``translation.override`` still holds.
+_languages_before_request = []
+
+
+def _remember_language(**_kwargs):
+    _languages_before_request.append(translation.get_language())
+
+
+def _restore_language(**_kwargs):
+    if _languages_before_request:
+        translation.activate(_languages_before_request.pop())
+
+
+request_started.connect(_remember_language, dispatch_uid="leg_platform_test_language_remember")
+request_finished.connect(_restore_language, dispatch_uid="leg_platform_test_language_restore")
