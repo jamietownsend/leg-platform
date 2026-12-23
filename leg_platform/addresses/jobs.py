@@ -12,6 +12,7 @@ import uuid
 from datetime import timedelta
 from typing import NamedTuple
 
+from django.conf import settings
 from django.db import DatabaseError, connections, transaction
 from django.db.models import F
 from django.utils import timezone
@@ -537,12 +538,12 @@ def record_failure(claimed, exc):
     mismatch = {}
     quiet = False
     if address and reason == CHECKSUM_MISMATCH:
-        # A run of mismatches (D-154): quiet while it is younger than ``CHECKSUM_ALARM_AFTER``.
+        # A run of mismatches (D-154): quiet while it is younger than ``CHECKSUM_ALARM_AFTER`` and only when the daily
+        # run will try again (it is off with ``ADDRESS_IMPORT_AUTOMATIC=False``: then the alarm comes at once). Only a
+        # matching download ends the run (``record_success``); another failure in between does not start it again.
         since = row.get("checksum_mismatch_since") or now
         mismatch = {"checksum_mismatch_since": since, "checksum_mismatch_at": now}
-        quiet = now - since < CHECKSUM_ALARM_AFTER
-    elif address:
-        mismatch = {"checksum_mismatch_since": None, "checksum_mismatch_at": None}
+        quiet = settings.ADDRESS_IMPORT_AUTOMATIC and now - since < CHECKSUM_ALARM_AFTER
     finished = ImportRequest.objects.filter(pk=1, claim_token=claimed.token).update(
         state=ImportRequest.State.FAILED, finished_at=now, heartbeat_at=None,
         phase="", last_error=reason[:255],

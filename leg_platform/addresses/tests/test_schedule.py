@@ -445,16 +445,42 @@ class ChecksumMismatchTests(TestCase):
         self.assertEqual(job.checksum_mismatch_since, first)
         self.assertFalse(jobs.checksum_retry_due(job, timezone.now() + timedelta(hours=2)))
 
-    def test_another_failure_ends_the_run_of_mismatches(self):
+    def test_another_failure_in_between_does_not_start_the_quiet_hours_again(self):
+        first = timezone.now() - timedelta(hours=2)
         ImportRequest.objects.update(
-            checksum_mismatch_since=timezone.now() - timedelta(hours=2),
-            checksum_mismatch_at=timezone.now() - timedelta(minutes=61),
+            checksum_mismatch_since=first, checksum_mismatch_at=timezone.now() - timedelta(minutes=61),
         )
         with patch(IMPORT, side_effect=RuntimeError), self.assertRaises(RuntimeError):
             schedule.run_daily(timezone.localtime())
-        job = self.job()
-        self.assertEqual((job.checksum_mismatch_since, job.checksum_mismatch_at), (None, None))
+        # The other failure alarms as always; only a matching download ends the run of mismatches.
         self.assertEqual(self.alarms()[1], 1)
+        self.assertEqual(self.job().checksum_mismatch_since, first)
+
+    def test_with_the_automatic_run_off_a_mismatch_alarms_at_once(self):
+        with override_settings(ADDRESS_IMPORT_AUTOMATIC=False):
+            self.assertTrue(jobs.request_import())
+            claimed = jobs.claim(web=True)
+            with self.mismatch(), self.assertRaises(importer.ImportFailure):
+                jobs.execute(claimed)
+        self.assertEqual(self.alarms(), (1, 1))
+
+    def test_a_manual_mismatch_is_quiet_and_retried_by_the_daily_run(self):
+        self.assertTrue(jobs.request_import())
+        claimed = jobs.claim(web=True)
+        with self.mismatch(), self.assertRaises(importer.ImportFailure):
+            jobs.execute(claimed)
+        self.assertEqual(self.alarms(), (0, 0))
+        self.assertTrue(jobs.checksum_retry_due(self.job(), timezone.now() + timedelta(minutes=61)))
+
+    def test_the_column_backoff_does_not_hold_back_the_checksum_retry(self):
+        ImportRequest.objects.update(
+            columns_missing_at=timezone.now() - timedelta(days=1),
+            checksum_mismatch_since=timezone.now() - timedelta(hours=2),
+            checksum_mismatch_at=timezone.now() - timedelta(minutes=61),
+        )
+        with patch(IMPORT, return_value=3) as download:
+            self.assertEqual(schedule.run_daily(timezone.localtime()), schedule.IMPORTED)
+        download.assert_called_once()
 
 
 @tag("mariadb")

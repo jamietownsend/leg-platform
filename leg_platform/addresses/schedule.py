@@ -180,12 +180,13 @@ def _run_address(now):
         ImportRequest.objects.get_or_create(pk=1)
         job = ImportRequest.objects.select_for_update().get(pk=1)
         # A checksum mismatch within its quiet hours is tried again every hour, at any time of day (D-154).
-        retry = jobs.checksum_retry_due(job, timezone.now())
+        retry = jobs.checksum_retry_due(job, now)
         if not retry and now.time() < import_run_time():
             return BEFORE_TIME
         if not retry and job.last_scheduled_run_on == today:
             return ALREADY_RAN
-        if job.columns_missing_at is not None and now < job.columns_missing_at + COLUMNS_RETRY_INTERVAL:
+        # The column backoff is about the content of a file that was read; a checksum retry never got that far (D-154).
+        if not retry and job.columns_missing_at is not None and now < job.columns_missing_at + COLUMNS_RETRY_INTERVAL:
             # The official file itself lacks a required column (jobs.COLUMN_FAILURES): the same download would
             # fail again. Wait a week; the button is not held back.
             ImportRequest.objects.filter(pk=1).update(last_scheduled_run_on=today)
