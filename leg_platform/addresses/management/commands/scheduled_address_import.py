@@ -1,9 +1,10 @@
 """The daily run, one of the tasks of ``run_scheduled_tasks`` (KONZEPT 3a, D-090, D-117).
 
 ``schedule.run_daily`` runs the address directory and then the plant register in this process. Does nothing before
-the configured time of day, once the day's check is done, or when nothing is due. When an import is due it runs it
-here (this process writes the directory file, so it needs the state directory and the network of the instance,
-``docs/DEPLOYMENT.md`` section 8.3). Prints one fixed word, never an address.
+the configured time of day, once the day's check is done, or when nothing is due. When an address import is due it
+goes to the import worker if that is alive (D-153), otherwise it runs here (this process writes the directory file, so
+it needs the state directory and the network of the instance, ``docs/DEPLOYMENT.md`` section 8.3). Prints one fixed
+word, never an address.
 """
 
 from django.core.management.base import BaseCommand, CommandError

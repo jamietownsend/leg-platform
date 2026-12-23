@@ -3545,6 +3545,8 @@ class MigrateTests(SimpleTestCase):
                 ("addresses", "0025_municipalities"), ("addresses", "0026_clear_service_postal_codes"),
                 ("addresses", "0027_service_municipalities"), ("addresses", "0028_directory_cantons"),
                 ("addresses", "0029_drop_unused_address_indexes"),
+                # 0030 adds a column of the queue in MariaDB only (D-153); the directory file records it unchanged.
+                ("addresses", "0030_queue_entry_is_automatic"),
                 ("addresses", "0014_housekeepingerror_housekeepingstatus_notify_email_and_more"),
                 ("addresses", "0013_housekeepingstatus"),
             })

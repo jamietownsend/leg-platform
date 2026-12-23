@@ -162,6 +162,13 @@ def mark_worker_seen():
         logger.warning("The import worker could not note that it is running.")
 
 
+def worker_is_alive(job, now=None):
+    """True when the import worker looked at the queue lately (D-133): a job put into the queue now is taken within seconds.
+    A worker busy with a long job writes no such sign meanwhile; the caller then finds that job running."""
+    now = now or timezone.now()
+    return job.worker_seen_at is not None and now < job.worker_seen_at + WORKER_STALE_AFTER
+
+
 def worker_is_missing(job, now=None):
     """True when imports wait and nobody takes them: no live job, and the worker has not looked at the queue lately.
 
@@ -214,8 +221,11 @@ def request_import():
 QUEUE_SOURCES = (ImportRequest.Source.ADDRESS, ImportRequest.Source.PLANT, ImportRequest.Source.TRANSFORMER)
 
 
-def enqueue(sources, *, in_order=False):
+def enqueue(sources, *, in_order=False, automatic=False):
     """Put the imports of ``sources`` into the durable queue (D-132); returns the sources that were added.
+
+    ``automatic`` (D-153): the daily run hands its due run to the import worker; the entry is claimed as an automatic
+    run. An entry that waits already keeps its kind.
 
     A source that runs now, or waits already (also as the legacy address request), is skipped: one entry per source at
     most. ``in_order`` (the full sync): waiting entries of these sources are put behind the others again in the order
@@ -238,25 +248,28 @@ def enqueue(sources, *, in_order=False):
                 continue
             if in_order:
                 ImportQueueEntry.objects.filter(source=source).delete()
-            _entry, created = ImportQueueEntry.objects.get_or_create(source=source)
+            _entry, created = ImportQueueEntry.objects.get_or_create(
+                source=source, defaults={"is_automatic": automatic},
+            )
             if created:
                 added.append(source)
     return added
 
 
-def requeue_first(source):
+def requeue_first(source, *, automatic=False):
     """Put ``source`` at the front of the queue again (D-133): the run that the stopped import service left behind runs
-    first when the service starts, before the entries that waited behind it. Same row lock as the claim."""
+    first when the service starts, before the entries that waited behind it. Same row lock as the claim. ``automatic``:
+    the stopped run was the daily run's (D-153); every entry keeps its kind."""
     with transaction.atomic():
         ImportRequest.objects.get_or_create(pk=1)
         ImportRequest.objects.select_for_update().get(pk=1)
         waiting = [
-            entry for entry in ImportQueueEntry.objects.order_by("id").values_list("source", flat=True)
-            if entry != source
+            entry for entry in ImportQueueEntry.objects.order_by("id").values_list("source", "is_automatic")
+            if entry[0] != source
         ]
         ImportQueueEntry.objects.all().delete()
-        for entry in [source, *waiting]:
-            ImportQueueEntry.objects.create(source=entry)
+        for entry, is_automatic in [(source, automatic), *waiting]:
+            ImportQueueEntry.objects.create(source=entry, is_automatic=is_automatic)
 
 
 def queued_sources():
@@ -332,6 +345,7 @@ def claim(*, schedule_automatic=False, scheduled=False, web=False, source=Import
             entry = ImportQueueEntry.objects.order_by("id").first()
             if entry is not None:
                 source = entry.source
+                from_automatic = entry.is_automatic
                 from_queue = True
             elif not (schedule_automatic or scheduled):
                 return None
@@ -340,7 +354,8 @@ def claim(*, schedule_automatic=False, scheduled=False, web=False, source=Import
         separate = source in (ImportRequest.Source.PLANT, ImportRequest.Source.TRANSFORMER)
         if from_queue:
             ImportQueueEntry.objects.filter(source=source).delete()
-            job.is_automatic = False
+            # The daily run's entry (D-153) stays an automatic run; every other entry is a manual one.
+            job.is_automatic = from_automatic
             job.requested_at = now
         elif separate:
             if job.state == ImportRequest.State.QUEUED or not scheduled:
@@ -545,7 +560,7 @@ def record_interruption(claimed, reason, *, requeue=False):
         " It is queued again." if requeue else "",
     )
     if requeue:
-        requeue_first(claimed.source)
+        requeue_first(claimed.source, automatic=not claimed.manual)
 
 
 def execute(claimed, progress=None):

@@ -16,7 +16,7 @@ from django.utils import timezone
 from leg_platform.accounts.management.commands import run_scheduled_tasks
 from leg_platform.accounts.models import SecurityEvent
 from leg_platform.addresses import importer, jobs, runner, schedule
-from leg_platform.addresses.models import Directory, ImportRequest
+from leg_platform.addresses.models import Directory, ImportQueueEntry, ImportRequest
 
 State = ImportRequest.State
 ZURICH = ZoneInfo("Europe/Zurich")
@@ -377,6 +377,79 @@ class DailyRunTests(TestCase):
         with patch(IMPORT, return_value=3) as download:
             self.assertEqual(schedule.run_daily(base + timedelta(days=2)), schedule.IMPORTED)
         download.assert_called_once()
+
+
+@tag("mariadb")
+@override_settings(ADDRESS_IMPORT_AUTOMATIC=True)
+class WorkerHandOffTests(TestCase):
+    """D-153: with a live import worker the daily run only queues the address import; the tasks unit never waits for it."""
+
+    databases = {"default", "addresses"}
+
+    def setUp(self):
+        self.enterContext(patch.object(schedule, "run_transformer_weekly", return_value=schedule.NOT_SATURDAY))
+        publish_directory()
+        ImportRequest.objects.create(pk=1, last_automatic_attempt_at=timezone.now() - timedelta(days=1))
+        jobs.set_update_flag()
+        jobs.mark_worker_seen()
+
+    def job(self):
+        return ImportRequest.objects.get(pk=1)
+
+    def test_a_due_import_is_queued_as_an_automatic_entry_and_the_day_is_used_up(self):
+        with patch(IMPORT) as download, patch("leg_platform.addresses.plants.import_plants") as plants:
+            self.assertEqual(schedule.run_daily(at(3, 0)), schedule.QUEUED)
+            self.assertEqual(schedule.run_daily(at(3, 15)), schedule.ALREADY_RAN)
+        download.assert_not_called()
+        # The plant register waits for the address import of the queue (D-117): its day is not used up.
+        plants.assert_not_called()
+        self.assertIsNone(self.job().last_plant_scheduled_run_on)
+        self.assertEqual(list(ImportQueueEntry.objects.values_list("source", "is_automatic")), [("address", True)])
+        self.assertEqual(self.job().last_scheduled_run_on, at(3).date())
+
+    def test_the_worker_claims_the_entry_as_an_automatic_run_without_repair(self):
+        schedule.run_daily(at(3, 0))
+        before = self.job().last_automatic_attempt_at
+        claimed = jobs.claim(web=True, queued=True)
+        self.assertEqual((claimed.source, claimed.manual), ("address", False))
+        job = self.job()
+        self.assertTrue(job.is_automatic)
+        self.assertGreater(job.last_automatic_attempt_at, before)
+        with patch(IMPORT, return_value=3) as download:
+            jobs.execute(claimed)
+        download.assert_called_once_with()  # no repair
+        self.assertIsNone(self.job().update_flag_set_at)
+
+    def test_the_fallback_of_the_tasks_leaves_the_queue_to_a_live_worker(self):
+        jobs.enqueue([ImportRequest.Source.ADDRESS])
+        with patch(IMPORT) as download:
+            self.assertEqual(schedule.run_queue(), 0)
+        download.assert_not_called()
+        self.assertTrue(ImportQueueEntry.objects.exists())
+
+    def test_without_a_live_worker_the_run_imports_itself_as_before(self):
+        ImportRequest.objects.update(worker_seen_at=timezone.now() - jobs.WORKER_STALE_AFTER - timedelta(seconds=1))
+        with patch(IMPORT, return_value=3) as download, patch.object(schedule, "run_plant_daily"):
+            self.assertEqual(schedule.run_daily(at(3, 0)), schedule.IMPORTED)
+        download.assert_called_once_with(progress=ANY)
+        self.assertFalse(ImportQueueEntry.objects.exists())
+
+    def test_an_address_import_that_waits_already_is_not_queued_twice_and_the_day_stays_open(self):
+        jobs.enqueue([ImportRequest.Source.ADDRESS])
+        with patch.object(schedule, "run_plant_daily"):
+            self.assertEqual(schedule.run_daily(at(3, 0)), schedule.BUSY)
+        self.assertEqual(list(ImportQueueEntry.objects.values_list("source", "is_automatic")), [("address", False)])
+        self.assertIsNone(self.job().last_scheduled_run_on)
+
+    def test_a_stopped_automatic_run_is_queued_again_as_an_automatic_one(self):
+        schedule.run_daily(at(3, 0))
+        jobs.enqueue([ImportRequest.Source.PLANT])
+        claimed = jobs.claim(web=True, queued=True)
+        jobs.record_interruption(claimed, jobs.STOPPED, requeue=True)
+        self.assertEqual(
+            list(ImportQueueEntry.objects.values_list("source", "is_automatic")),
+            [("address", True), ("plant", False)],
+        )
 
 
 @tag("mariadb")

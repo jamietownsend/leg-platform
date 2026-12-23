@@ -2,9 +2,11 @@
 
 ``manage.py run_scheduled_tasks`` (a systemd timer every 15 minutes) calls ``scheduled_address_import``, which calls
 ``run_daily``. From the configured time of day on (``import_run_time``, default 03:00 in the instance time zone) it
-looks, once per day, whether the directory is due for an update and then claims and runs the import in its own
-process, with the same claim as the button (``jobs.claim``): one import at a time over the web workers and this run,
-so no double download. At most one download per day.
+looks, once per day, whether the directory is due for an update. When the import worker is alive (D-133), the run
+only puts the import into the durable queue as an automatic entry and the worker runs it (D-153): the scheduled tasks
+unit has a start timeout and must not wait hours for a slow disk. Without a live worker the run claims and runs the
+import in its own process, as before. Both use the same claim as the button (``jobs.claim``): one import at a time over
+the web workers, the worker and this run, so no double download. At most one download per day.
 
 Due is: the update flag is set (a building was found neither locally nor at swisstopo, ``jobs.set_update_flag``);
 or the published directory has no building identifiers yet; or the regular refresh is due (90 days, 24 hours while
@@ -18,7 +20,7 @@ Already queued requests (including setup imports) are consumed first, even with 
 before the time, or after today's daily check. Without a queued request the daily run is idempotent.
 
 ``run_daily`` then calls ``run_plant_daily`` (D-117) in the same process: the plant register, once per day, after the
-address run, with the same claim. It also runs when the address import of the day has failed (owner decision of
+address run, with the same claim; it waits while the address import of the queue waits (D-153). It also runs when the address import of the day has failed (owner decision of
 2026-10-25); the first failure is raised afterwards.
 
 ``run_daily`` then calls ``run_transformer_weekly`` (D-118): the transformer station scan, on Saturdays only, once per
@@ -48,6 +50,7 @@ ALREADY_RAN = "already ran today"
 NOT_DUE = "nothing due"
 BUSY = "an import is running or queued"
 IMPORTED = "imported"
+QUEUED = "queued for the import service"
 NOT_SATURDAY = "not Saturday"
 BACKOFF = "waiting after a file without the required columns"
 # After an import that failed because the official file lacks BDG_EGID or ADR_EDID, the daily run tries again after
@@ -93,14 +96,27 @@ def refresh_is_due(job, now):
     return last is None or now >= last + interval
 
 
+def _worker_is_alive(now=None):
+    job = ImportRequest.objects.filter(pk=1).first()
+    return job is not None and jobs.worker_is_alive(job, now)
+
+
+def _address_waits():
+    """True while an address import waits in the queue: the plant register and the transformer scan run after it."""
+    return ImportQueueEntry.objects.filter(source=ImportRequest.Source.ADDRESS).exists()
+
+
 def run_queue():
     """Work off the durable queue of the data imports page (D-132), one job after the other, in this process.
 
     The import worker drains the queue (``worker``, D-133); this is the fallback when that service is not running, and
-    runs first in every call of the scheduled tasks. A failed job does not stop the rest; it is recorded by
-    ``jobs.execute``. Returns the number of jobs that ran."""
+    runs first in every call of the scheduled tasks. While the worker is alive it does nothing, so that a long import
+    never runs here (D-153). A failed job does not stop the rest; it is recorded by ``jobs.execute``. Returns the number
+    of jobs that ran."""
     ran = 0
     while ImportQueueEntry.objects.exists():
+        if _worker_is_alive():
+            return ran
         # A legacy address request (state QUEUED) is the daily run's own business (``_run_address``): leave it.
         if ImportRequest.objects.filter(pk=1, state=ImportRequest.State.QUEUED).exists():
             return ran
@@ -174,6 +190,14 @@ def _run_address(now):
         if not refresh_is_due(job, now):
             ImportRequest.objects.filter(pk=1).update(last_scheduled_run_on=today)
             return NOT_DUE
+        if jobs.worker_is_alive(job):
+            # The worker runs it (D-153); the tasks unit does not wait for the download and the load.
+            if not jobs.enqueue([ImportRequest.Source.ADDRESS], automatic=True):
+                # It runs or waits already: the day is not used up, the next call looks again.
+                return BUSY
+            # Committed with the entry, before the download: a failed import is not repeated today.
+            ImportRequest.objects.filter(pk=1).update(last_scheduled_run_on=today)
+            return QUEUED
         claimed = jobs.claim(scheduled=True, web=True)
         if claimed is None:
             # Another import runs or is queued: the day is not used up, the next call tries again.
@@ -201,6 +225,9 @@ def run_plant_daily(now=None):
         job = ImportRequest.objects.select_for_update().get(pk=1)
         if job.last_plant_scheduled_run_on == today:
             return ALREADY_RAN
+        if _address_waits():
+            # The address import of the queue first (D-117, D-153): the day is not used up.
+            return BUSY
         claimed = jobs.claim(scheduled=True, web=True, source=ImportRequest.Source.PLANT)
         if claimed is None:
             # Busy: the day is not used up, the next call tries again.
@@ -231,6 +258,8 @@ def run_transformer_weekly(now=None):
         job = ImportRequest.objects.select_for_update().get(pk=1)
         if job.last_transformer_scheduled_run_on == today:
             return ALREADY_RAN
+        if _address_waits():
+            return BUSY
         claimed = jobs.claim(scheduled=True, web=True, source=ImportRequest.Source.TRANSFORMER)
         if claimed is None:
             return BUSY
