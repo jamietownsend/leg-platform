@@ -76,6 +76,7 @@ class NotificationEmailPageTests(TestCase):
         event = SecurityEvent.objects.get(event=SecurityEvent.Event.STAFF_NOTIFICATION_EMAIL_CHANGED)
         self.assertEqual((event.actor_id, event.account_id), (self.staff.pk, None))
         self.assertIn(event.event, SecurityEvent.LONG_RETENTION)
+        self.assertTrue(event.long_retention)
 
     def test_the_same_address_writes_no_history_and_an_empty_one_switches_the_mails_off(self):
         self.client.post(URL, {"notification_email": ADDRESS})
@@ -152,5 +153,5 @@ class NotificationEmailPageTests(TestCase):
     def test_an_account_that_lost_its_staff_access_meanwhile_is_refused(self):
         with patch.object(settings_service, "staff_actor", side_effect=ApplicationError("not_allowed")):
             response = self.client.post(URL, {"notification_email": ADDRESS})
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 404)
         self.assertEqual(stored(), "")

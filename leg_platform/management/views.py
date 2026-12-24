@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied, SuspiciousOperation, ValidationError
+from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -257,7 +257,7 @@ class NotificationEmailView(SettingsView):
                 self.address_check(row.sender_address(), row.sender_suggestion_dismissed_for), notification_form=form,
             )
         except ApplicationError:
-            # The account lost its staff access since the access check of this request.
-            raise PermissionDenied from None
+            # The account lost its staff access since the access check of this request: refused like any non-staff one.
+            raise Http404 from None
         messages.success(request, _("Saved."))
         return redirect("management:settings")
