@@ -98,15 +98,20 @@ class StaffMailCase(TestCase):
         return [message for message in django_mail.outbox if message.to == [STAFF_ADDRESS]]
 
     def assert_no_personal_data(self, message, numbers=()):
-        text = f"{message.subject}\n{message.body}"
-        for value in (
+        values = (
             PROFILE["first_name"], PROFILE["last_name"], PROFILE["street"], PROFILE["town"],
-            str(PROFILE["swiss_postal_code"]), "555 66 77", EMAIL, "@", GOOD_IBAN, GOOD_IBAN[4:12],
-        ):
-            self.assertNotIn(value, text)
-        for number in numbers:
-            self.assertNotIn(number, text)
-            self.assertNotIn(number[-6:], text)
+            str(PROFILE["swiss_postal_code"]), "555 66 77", EMAIL, GOOD_IBAN, GOOD_IBAN[4:12],
+        )
+        text = f"{message.subject}\n{message.body}"
+        self.assertNotIn("@", text)
+        # The HTML alternative too ("@" is in its style sheet, "@media"; the full address is checked).
+        html = message.alternatives[0][0]
+        for part in (text, html):
+            for value in values:
+                self.assertNotIn(value, part)
+            for number in numbers:
+                self.assertNotIn(number, part)
+                self.assertNotIn(number[-6:], part)
 
     def assert_account_and_link(self, message, path):
         self.assertIn(f"Konto {self.person.customer_number_display}", message.subject)
@@ -232,6 +237,20 @@ class ApplicationTests(StaffMailCase):
         html = message.alternatives[0][0]
         self.assertIn("als E-Mail für neue Vorgänge eingetragen", html)
         self.assertNotIn("Ihr Konto", html)
+        # Said once in each part: the plain text ends with its sentence, the HTML has only the one of its footer.
+        self.assertEqual(html.count("als E-Mail für neue Vorgänge eingetragen"), 1)
+        self.assertTrue(message.body.endswith(
+            "\n\nSie erhalten diese E-Mail, weil diese Adresse in den Einstellungen der Verwaltung als E-Mail für neue "
+            "Vorgänge eingetragen ist."
+        ))
+
+    def test_an_address_that_became_the_sender_gets_no_mail(self):
+        self.submitted()
+        GraphConfiguration.load()
+        GraphConfiguration.objects.filter(id=1).update(sender_address=STAFF_ADDRESS.upper())
+        self.assertEqual(staff_notifications.recipient(), "")
+        self.assertEqual(self.send_all(), [])
+        self.assertEqual(staff_jobs(), [])
 
     def test_the_reference_is_kept_only_for_staff_kinds(self):
         mail_queue.enqueue(Kind.IBAN_CHANGED, EMAIL, reference=5)

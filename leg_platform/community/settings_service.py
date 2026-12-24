@@ -5,7 +5,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
-from leg_platform.accounts.models import GraphConfiguration, validate_sender_address
+from leg_platform.accounts import security_log
+from leg_platform.accounts.models import GraphConfiguration, SecurityEvent, validate_sender_address
 from leg_platform.community import history
 from leg_platform.community.application_common import staff_actor
 from leg_platform.community.history import HistoryEvent
@@ -93,7 +94,9 @@ def set_notification_email(value, actor):
     """Store the email for new processes (D-155; empty: no mail) for an active staff account; returns whether it changed.
 
     Checked again here (``clean_notification_email``). History ``notification_email_changed`` without the address (the
-    history holds no email address, ``history.PROTECTED_DETAIL_KEYS``); only whether one is set now."""
+    history holds no email address, ``history.PROTECTED_DETAIL_KEYS``); only whether one is set now. Also the security
+    event ``staff_notification_email_changed`` (actor only, no address): the change redirects the mails about every new
+    process, like the log notification (``log_notification_changed``, D-120)."""
     staff = staff_actor(actor)
     value = clean_notification_email(value)
     with transaction.atomic():
@@ -104,4 +107,5 @@ def set_notification_email(value, actor):
         row.notification_email = value
         row.save(update_fields=["notification_email", "updated_at"])
         history.record(row, HistoryEvent.NOTIFICATION_EMAIL_CHANGED, staff, {"set": bool(value)})
+        security_log.record(SecurityEvent.Event.STAFF_NOTIFICATION_EMAIL_CHANGED, actor=staff)
     return True

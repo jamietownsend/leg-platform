@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from django.contrib import admin, messages
-from django.core.exceptions import SuspiciousOperation
+from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -14,6 +14,7 @@ from django.views.generic import TemplateView
 
 from leg_platform.accounts.models import EmailText
 from leg_platform.community import addressing, grid_operator, problems, settings_service
+from leg_platform.community.application_common import ApplicationError
 from leg_platform.community.models import LEGAL_MINIMUM_QUOTA_PERCENT, GridOperator, ManagementSettings
 from leg_platform.community.settings_service import EDITABLE_FIELDS
 from leg_platform.management import navigation, overview_tasks
@@ -245,6 +246,18 @@ class NotificationEmailView(SettingsView):
                 request, ManagementSettingsForm(instance=row),
                 self.address_check(row.sender_address(), row.sender_suggestion_dismissed_for), notification_form=form,
             )
-        settings_service.set_notification_email(form.cleaned_data["notification_email"], request.user)
+        try:
+            settings_service.set_notification_email(form.cleaned_data["notification_email"], request.user)
+        except ValidationError as error:
+            # The service checks again: the sender may have been set to this address since the form check.
+            form.add_error("notification_email", error)
+            row = ManagementSettings.load()
+            return self.show(
+                request, ManagementSettingsForm(instance=row),
+                self.address_check(row.sender_address(), row.sender_suggestion_dismissed_for), notification_form=form,
+            )
+        except ApplicationError:
+            # The account lost its staff access since the access check of this request: refused like any non-staff one.
+            raise Http404 from None
         messages.success(request, _("Saved."))
         return redirect("management:settings")

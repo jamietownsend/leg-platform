@@ -33,7 +33,7 @@
   // Login tabs of one session share one login challenge on the server: a tab that asks for new options tells the
   // others, which ask again when they get the focus.
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("leg-passkey-login") : null;
-  // A local budget well below the options limit of the server (30 per 5 minutes per client address).
+  // A local budget well below the options limit of the server (60 per 5 minutes and 400 per hour per client address).
   const BUDGET = 10, BUDGET_WINDOW = 300000;
   const requests = [];
   let autofillOn = false, generation = 0, renewal = null, startedAt = 0, stale = false, inflight = null;
@@ -138,9 +138,13 @@
     await finishAutofill(options.ceremony, credential);
   }
 
-  // Visible again: always a fresh request, since another tab of the session may have replaced the challenge.
+  // Visible again: a fresh request only when the challenge may be gone: another login tab announced new options, a
+  // renewal fell due while hidden, or the challenge is old. A short hide (on a phone the passkey sheet or the biometric
+  // prompt covers the page) keeps the running request, so a pick in progress is not cancelled. Without BroadcastChannel
+  // the other tabs cannot tell, so every return renews.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && autofillOn) startAutofill();
+    if (document.visibilityState !== "visible" || !autofillOn) return;
+    if (!channel || stale || Date.now() - startedAt >= RENEW_AFTER) startAutofill();
   });
   if (channel) {
     channel.addEventListener("message", () => {

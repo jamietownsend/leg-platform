@@ -325,7 +325,7 @@ AUTOFILL_STEPS = """
     document.dispatchEvent(new Event("visibilitychange"));
     await wait();
     out.visibleAgain = {options: optionCalls() - count, fresh: gets[gets.length - 1].conditional};
-    // 4a. Hidden only for a moment (another login tab may have replaced the challenge): a new request all the same.
+    // 4a. Hidden only for a moment (a passkey sheet on a phone): the running request stays, no new options.
     hidden = true;
     document.dispatchEvent(new Event("visibilitychange"));
     await wait();
@@ -335,6 +335,19 @@ AUTOFILL_STEPS = """
     document.dispatchEvent(new Event("visibilitychange"));
     await wait();
     out.briefHide = {options: optionCalls() - count, abortedOld: gets[before - 1].aborted};
+    // 4a'. Hidden for a moment while another login tab of the session asked for options: a new request when visible.
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    const announcer = new BroadcastChannel("leg-passkey-login");
+    announcer.postMessage("renewed");
+    await wait();
+    announcer.close();
+    hidden = false;
+    count = optionCalls();
+    before = gets.length;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait();
+    out.briefHideAnnounced = {options: optionCalls() - count, abortedOld: gets[before - 1].aborted};
     // 4b. Another login tab of the session asked for options: a new request when this window gets the focus.
     count = optionCalls();
     window.dispatchEvent(new Event("focus"));
@@ -423,7 +436,8 @@ class PasskeyLoginAutofillScriptTests(SimpleTestCase):
         self.assertEqual(out["renewed"], {"options": 1, "abortedOld": True, "fresh": True})
         self.assertEqual(out["hidden"], {"options": 0, "abortedOld": True})
         self.assertEqual(out["visibleAgain"], {"options": 1, "fresh": True})
-        self.assertEqual(out["briefHide"], {"options": 1, "abortedOld": True})
+        self.assertEqual(out["briefHide"], {"options": 0, "abortedOld": False})
+        self.assertEqual(out["briefHideAnnounced"], {"options": 1, "abortedOld": True})
         self.assertEqual(out["otherTab"], {"withoutMessage": 0, "afterMessage": 1, "told": ["renewed"]})
         self.assertEqual(out["deferred"], {"whileFocused": 0, "latest": 1})
         self.assertEqual(out["refusedOptions"], {"status": empty, "options": 1})

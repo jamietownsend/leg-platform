@@ -266,6 +266,7 @@ class SecurityEvent(models.Model):
         VULNERABILITY_CHECK_FAILED = "vulnerability_check_failed", _("Check for vulnerabilities failed")
         SECURITY_UPDATE_SUCCEEDED = "security_update_succeeded", _("Automatic security update installed")
         SECURITY_UPDATE_FAILED = "security_update_failed", _("Automatic security update failed")
+        STAFF_NOTIFICATION_EMAIL_CHANGED = "staff_notification_email_changed", _("Email for new processes changed")
 
     # Kept for the long period: misuse is noticed late (D-018, D-006, D-056, D-084, D-087, D-092).
     LONG_RETENTION = frozenset(
@@ -302,6 +303,7 @@ class SecurityEvent(models.Model):
             Event.SECURITY_WATCH_CHANGED,
             Event.SECURITY_UPDATE_SUCCEEDED,
             Event.SECURITY_UPDATE_FAILED,
+            Event.STAFF_NOTIFICATION_EMAIL_CHANGED,
         }
     )
 

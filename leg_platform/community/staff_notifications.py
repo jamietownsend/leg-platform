@@ -27,7 +27,7 @@ from django.utils.translation import gettext
 
 from leg_platform.accounts import mail_queue
 from leg_platform.accounts.emails import absolute_url
-from leg_platform.accounts.models import MailJob
+from leg_platform.accounts.models import GraphConfiguration, MailJob
 from leg_platform.community import grid_operator
 from leg_platform.community.models import (
     Application,
@@ -46,10 +46,16 @@ def recipient():
     """The staff address of the management settings, or an empty string (no mail). Read only: creates no row.
 
     Checked again against the strict pattern: the raw table face of the administration (D-091) writes without the model
-    validators, and a stored value must never reach a mail header unchecked."""
+    validators, and a stored value must never reach a mail header unchecked. The sender of the portal is no address
+    either (as in ``settings_service.clean_notification_email``)."""
     address = ManagementSettings.objects.filter(id=1).values_list("notification_email", flat=True).first() or ""
     if address and not is_valid_sender_address(address):
         logger.warning("The email for new processes in the management settings is not a valid address; no mail.")
+        return ""
+    # The sender may have been set to the same address after it was saved here (D-143: nobody reads the sender mailbox).
+    sender = GraphConfiguration.objects.filter(id=1).values_list("sender_address", flat=True).first() or ""
+    if address and address.lower() == sender.lower():
+        logger.warning("The email for new processes in the management settings is the sender of the portal; no mail.")
         return ""
     return address
 
@@ -92,11 +98,14 @@ def _link_lines(text, path):
     return [text, absolute_url(path)]
 
 
-def _footer():
-    return gettext(
+def footer():
+    """The plain-text sentence why the staff address gets the mail, in the instance language. Added below the plain text
+    only: the HTML frame has its own sentence (``emails.send_staff_notice``), so the HTML says it once."""
+    with translation.override(settings.LANGUAGE_CODE):
+        return gettext(
         "You receive this email because this address is entered as the email for new processes in the settings of "
         "the management area."
-    )
+        )
 
 
 def _application(reference):
@@ -195,12 +204,12 @@ _BUILDERS = {
 
 
 def compose(kind, reference):
-    """``(subject, body)`` of the staff mail in the instance language, or None when there is nothing to tell (the
+    """``(subject, body)`` of the staff mail in the instance language (without the footer sentence, ``footer``), or None when there is nothing to tell (the
     application or the deregistration is gone meanwhile). Read when the mail is sent: the job holds only ``reference``."""
     with translation.override(settings.LANGUAGE_CODE):
         built = _BUILDERS[kind](reference)
         if built is None:
             return None
         subject, lines = built
-        body = "\n".join([*lines, "", _footer()])
+        body = "\n".join(lines)
     return subject, body

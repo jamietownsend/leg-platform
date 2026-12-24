@@ -92,6 +92,7 @@ MESSAGES = {
     Event.VULNERABILITY_CHECK_FAILED: "The check for published vulnerabilities failed",
     Event.SECURITY_UPDATE_SUCCEEDED: "An automatic security update was installed",
     Event.SECURITY_UPDATE_FAILED: "An automatic security update failed",
+    Event.STAFF_NOTIFICATION_EMAIL_CHANGED: "The email for new processes in the management settings was changed",
 }
 
 
