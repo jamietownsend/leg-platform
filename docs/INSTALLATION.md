@@ -20,6 +20,8 @@ The texts of the login and registration pages change only in `locale/<language>/
 
 **Grid operator (D-086):** a system administrator enters the name once in the administration ("Inhalte", "Netzbetreiber"). It is instance data, never part of code, migrations or the environment file. Until it is entered, the staff settings page shows a banner that asks for it. The transformer circuit number format (`TRA` and digits) is that of the current operator; another operator needs `numbers.TRANSFORMER_CIRCUIT_NUMBER` adapted.
 
+**Email for new processes (D-155):** optional instance data, set by the staff on the settings page of the management area (block "Benachrichtigungen"); empty means no staff mail. Use a mailbox of the LEG, never the sender mailbox (D-143).
+
 Supported browsers (D-003): Chrome and Edge 123, Firefox 128, Safari 17.5, Opera 109 or newer.
 
 ## Address Directory

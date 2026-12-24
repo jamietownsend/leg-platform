@@ -144,14 +144,14 @@ class MailDispatchTests(SimpleTestCase):
     def test_every_kind_has_a_handler_or_is_retired(self):
         handled = (
             self.EMAIL_CHANGE_KINDS | set(mail_queue.ACCOUNT_HANDLERS) | set(mail_queue.HANDLERS)
-            | mail_queue.RETIRED_KINDS
+            | set(mail_queue.STAFF_HANDLERS) | mail_queue.RETIRED_KINDS
         )
         self.assertEqual(set(MailJob.Kind) - handled, set())
 
     def test_no_kind_is_handled_twice(self):
         tables = [
             self.EMAIL_CHANGE_KINDS, set(mail_queue.ACCOUNT_HANDLERS), set(mail_queue.HANDLERS),
-            set(mail_queue.RETIRED_KINDS),
+            set(mail_queue.STAFF_HANDLERS), set(mail_queue.RETIRED_KINDS),
         ]
         self.assertEqual(sum(len(table) for table in tables), len(set().union(*tables)))
 

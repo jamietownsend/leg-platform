@@ -74,6 +74,11 @@ class MailJob(models.Model):
         LOG_NOTIFICATION = "log_notification", "Log notification"
         # The warnings about vulnerabilities of the installed packages (D-145): the notices are read when it is made.
         VULNERABILITY_NOTICE = "vulnerability_notice", "Vulnerability notice"
+        # The mails to the one address of the staff for new processes (D-155): ``reference`` holds the id of the
+        # application, the deregistration or the staff notice; the text is made from it when the mail is sent.
+        STAFF_APPLICATION_SUBMITTED = "staff_application_submitted", "Staff: application submitted"
+        STAFF_DEREGISTRATION_SUBMITTED = "staff_deregistration_submitted", "Staff: deregistration submitted"
+        STAFF_ACCOUNT_DELETED = "staff_account_deleted", "Staff: account deleted during a registration"
 
     # Notifications about a change of the account, as opposed to the requests of a person who
     # may have no account (D-038, D-040).
@@ -108,6 +113,13 @@ class MailJob(models.Model):
         Kind.APPLICATION_REJECTED_OPERATOR,
     )
 
+    # The mails to the staff address of the management settings (D-155): no account, no greeting, one object id.
+    STAFF_NOTICE_KINDS = (
+        Kind.STAFF_APPLICATION_SUBMITTED,
+        Kind.STAFF_DEREGISTRATION_SUBMITTED,
+        Kind.STAFF_ACCOUNT_DELETED,
+    )
+
     kind = models.CharField(max_length=32, choices=Kind, editable=False)
     # Empty for a suppressed job: it is discarded unseen.
     address = models.EmailField(max_length=EMAIL_MAX_LENGTH, blank=True, editable=False)
@@ -126,6 +138,9 @@ class MailJob(models.Model):
     greeting_name = models.CharField(
         max_length=GREETING_NAME_MAX_LENGTH, blank=True, default="", editable=False
     )
+    # The id of the object a staff mail is about (``STAFF_NOTICE_KINDS`` only, D-155): an application, a deregistration
+    # or a staff notice, by kind. A number, never personal data; the worker reads the object when it makes the mail.
+    reference = models.PositiveBigIntegerField(null=True, blank=True, editable=False)
     # A request above a limit is stored like any other and discarded by the worker.
     suppressed = models.BooleanField(default=False, editable=False)
     attempts = models.PositiveSmallIntegerField(default=0, editable=False)

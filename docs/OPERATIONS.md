@@ -112,6 +112,7 @@ The administration start page ("Verwaltung") has the box "Erste Schritte" with t
 | Host name, base URL, allowed hosts, email mode, database, secrets, retention, proxy settings; fallback values of the presentation | Operator only, via environment variables and the instance static directory (`docs/INSTALLATION.md`) | Read-only for system administrators in "Portal-Einstellungen", "Serverkonfiguration (nur lesen)" |
 | Texts of the emails (each of the 21 emails) | System administrator, or staff with "Mailtext: ansehen/ändern" | Administration, "Inhalte", "Mailtexte" |
 | Microsoft Graph, security log, blocked logins, groups | System administrator only | Administration, groups "System" and "Benutzer" |
+| Email for new processes: one address that gets a mail for every submitted application, deregistration and account deleted during a registration at the grid operator; customer number and link only (D-155). Not the sender address | Every staff account | Management area, "Einstellungen", block "Benachrichtigungen" (empty: no mail; a change also redirects mails still waiting to the new address; clearing stops them) |
 | **Texts of the login and registration pages** | **Operator only, through the translation files** (`locale/<language>/LC_MESSAGES/django.po`, compiled with `msgfmt`, then deploy) | Not editable in the administration |
 
 There are no ready-made groups or roles (`AGENTS.md`, section 6; D-012). A system administrator makes a group from the rights of the list (German names, e.g. "Mailtext: ändern").

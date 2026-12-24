@@ -19,15 +19,16 @@ Kind = ApplicationNotice.Kind
 def record(person, kind, *, egid=None, numbers=()):
     """Write the notice unless the same one is open or the account has too many open ones; returns it or None.
 
-    The notice ``OPERATOR_CONFIRMATION_LAPSED`` is exempt from the cap and from the deduplication and is always written:
-    the application it names is deleted, so the notice is the staff's only way to learn which registration at the grid
-    operator must be withdrawn. The notice ``OPERATOR_DATA_CHANGED`` (a staff correction after the registration at the
+    The notices ``OPERATOR_CONFIRMATION_LAPSED`` and ``ACCOUNT_DELETED`` are exempt from the cap and from the
+    deduplication and are always written: the application they name is deleted, so the notice is the staff's only way to
+    learn which registration at the grid operator must be withdrawn (before D-155 the cap could drop ``ACCOUNT_DELETED``
+    for an account with many open notices). The notice ``OPERATOR_DATA_CHANGED`` (a staff correction after the registration at the
     grid operator started, D-109) is exempt from the cap (the staff causes it, a customer cannot flood with it) and
     deduplicated like the others."""
     kind = Kind(kind).value
     numbers = sorted({str(number) for number in numbers})
     user_model = get_user_model()
-    must_write = kind == Kind.OPERATOR_CONFIRMATION_LAPSED
+    must_write = kind in (Kind.OPERATOR_CONFIRMATION_LAPSED, Kind.ACCOUNT_DELETED)
     with transaction.atomic():
         # The account row serialises the notices of one account.
         if not user_model._base_manager.select_for_update().filter(pk=person.pk).exists():

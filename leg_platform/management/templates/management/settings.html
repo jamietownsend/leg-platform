@@ -2,7 +2,8 @@
 {% load i18n static management_ui %}{% comment %}
 The settings page (LEG-Design-Vorgaben/verwaltung/einstellungen; D-077): three cards, one button that names them
 ("Save sender, metering points and quota"). Below them, each with its own form and button: the small block "Address directory" (the time of the daily
-run) and the chapter "Reminders and deadlines" (D-103). The banner (the suggestion of the address directory with "Accept" and "Do not accept") or the notice
+run) and the chapter "Reminders and deadlines" (D-103). Before them the small block "Notifications" (the email for new
+processes, D-155). The banner (the suggestion of the address directory with "Accept" and "Do not accept") or the notice
 (the directory does not know the address) is at the top of the first card; it is made on the server. The card
 "Metering points" starts with a read-only line that names the grid operator of the instance; for a system
 administrator the name is a link to its form in the administration, in a new tab so that unsaved entries stay
@@ -51,6 +52,7 @@ link for a system administrator).
     <div class="mgmt-actions"><button type="submit" name="action" value="save" class="btn btn-primary">{% translate "Save sender, metering points and quota" %}</button></div>
   </form>
 
+  {% include "management/_notification_email.html" %}
   {% include "management/_run_time.html" %}
   {% include "management/_deadlines.html" %}
 {% endblock %}

@@ -11014,3 +11014,94 @@ msgstr "L'aggiornamento non è riuscito (%(step)s). Nulla è stato modificato; l
 
 msgid "The new version did not work (%(step)s). The old version was restored and runs."
 msgstr "La nuova versione non ha funzionato (%(step)s). La versione precedente è stata ripristinata e funziona."
+
+# Staff notification mail for new processes (D-155)
+msgid "email for new processes"
+msgstr "e-mail per nuove pratiche"
+
+msgid "Email for new processes changed"
+msgstr "E-mail per nuove pratiche modificata"
+
+msgid "Email for new processes"
+msgstr "E-mail per nuove pratiche"
+
+msgid "Enter an address other than the sender of the portal. Nobody reads the sender mailbox."
+msgstr "Inserisca un indirizzo diverso dal mittente del portale. Nessuno legge la casella del mittente."
+
+msgid "Notifications"
+msgstr "Notifiche"
+
+msgid "This address receives an email for every new process: a submitted application, a deregistration, and an account deleted during a registration at the %(operator)s. The email names no person and no address, only the customer number, and links to the process. Leave the field empty for no emails."
+msgstr "Questo indirizzo riceve un'e-mail per ogni nuova pratica: una richiesta inoltrata, un'uscita e un account eliminato durante una registrazione presso %(operator)s. L'e-mail non nomina né persone né indirizzi, solo il numero cliente, e rimanda alla pratica. Lasci vuoto il campo per non ricevere e-mail."
+
+msgid "Save the address"
+msgstr "Salva l'indirizzo"
+
+msgid "You receive this email because this address is entered as the email for new processes in the settings of the management area."
+msgstr "Riceve questa e-mail perché questo indirizzo è inserito come e-mail per nuove pratiche nelle impostazioni della gestione."
+
+msgid "New application: %(account)s"
+msgstr "Nuova richiesta: %(account)s"
+
+msgid "New application"
+msgstr "Nuova richiesta"
+
+msgid "%(account)s submitted an application."
+msgstr "%(account)s ha inoltrato una richiesta."
+
+msgid "An account submitted an application."
+msgstr "Un account ha inoltrato una richiesta."
+
+msgid "Buildings: %(count)d"
+msgstr "Edifici: %(count)d"
+
+msgid "Metering points: %(count)d"
+msgstr "Punti di misura: %(count)d"
+
+msgid "Submitted on: %(date)s"
+msgstr "Inoltrata il: %(date)s"
+
+msgid "Open the application in the staff area (after you log in):"
+msgstr "Apra la richiesta nell'area collaboratori (dopo l'accesso):"
+
+msgid "New deregistration: %(account)s"
+msgstr "Nuova uscita: %(account)s"
+
+msgid "New deregistration"
+msgstr "Nuova uscita"
+
+msgid "%(account)s requested a deregistration."
+msgstr "%(account)s ha chiesto un'uscita."
+
+msgid "An account requested a deregistration."
+msgstr "Un account ha chiesto un'uscita."
+
+msgid "Desired date: %(date)s"
+msgstr "Data desiderata: %(date)s"
+
+msgid "Open the deregistration in the staff area (after you log in):"
+msgstr "Apra l'uscita nell'area collaboratori (dopo l'accesso):"
+
+msgid "Withdraw a registration: %(account)s"
+msgstr "Ritirare una registrazione: %(account)s"
+
+msgid "Withdraw a registration"
+msgstr "Ritirare una registrazione"
+
+msgid "%(account)s was deleted while its registration at the %(operator)s was in progress."
+msgstr "%(account)s è stato eliminato mentre la sua registrazione presso %(operator)s era in corso."
+
+msgid "An account was deleted while its registration at the %(operator)s was in progress."
+msgstr "Un account è stato eliminato mentre la sua registrazione presso %(operator)s era in corso."
+
+msgid "Withdraw the registration at the %(operator)s."
+msgstr "Ritiri la registrazione presso %(operator)s."
+
+msgid "Deleted on: %(date)s"
+msgstr "Eliminato il: %(date)s"
+
+msgid "Open the notices in the staff area (after you log in):"
+msgstr "Apra gli avvisi nell'area collaboratori (dopo l'accesso):"
+
+msgid "You are receiving this email because this address is entered as the email for new processes at %(name)s."
+msgstr "Riceve questa e-mail perché questo indirizzo è inserito come e-mail per nuove pratiche presso %(name)s."

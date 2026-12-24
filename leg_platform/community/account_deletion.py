@@ -14,7 +14,7 @@ The customer can always delete the account. Deleting it does implicitly what the
 The functions are called inside the transaction that holds the lock of the account (``accounts.profile_views``).
 """
 
-from leg_platform.community import application_notices, applications, deregistrations
+from leg_platform.community import application_notices, applications, deregistrations, staff_notifications
 from leg_platform.community.application_common import ApplicationError
 from leg_platform.community.models import (
     Application,
@@ -45,11 +45,14 @@ def has_participation(person):
 
 
 def _notice_for(person, application):
-    """The notice for the staff about a registration at the grid operator, with the EGID and the numbers."""
+    """The notice for the staff about a registration at the grid operator, with the EGID and the numbers, and the mail
+    to the staff address about it (D-155; no mail without the address)."""
     building = application.buildings.first()
     egid = building.egid if building is not None else None
     numbers = ApplicationMeteringPoint.objects.filter(building__application=application).values_list("number", flat=True)
-    application_notices.record(person, ApplicationNotice.Kind.ACCOUNT_DELETED, egid=egid, numbers=list(numbers))
+    notice = application_notices.record(person, ApplicationNotice.Kind.ACCOUNT_DELETED, egid=egid, numbers=list(numbers))
+    if notice is not None:
+        staff_notifications.queue_account_deleted(notice)
 
 
 def prepare(person, actor=None):

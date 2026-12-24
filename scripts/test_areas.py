@@ -438,7 +438,8 @@ AREAS: dict[str, Area] = {
             _labels(A, "test_mail_queue", "test_mail_addresses", "test_email_texts", "test_greeting", "test_scheduled_tasks",
                     "test_graph_test_email_limits", "test_invalid_link_redirect", "test_invitations", "test_mail_frame")
             + _labels(T, "test_mail_graph", "test_mail_smtp", "test_instance_configuration")
-            + _labels(C, "test_application_mail", "test_application_deadlines", "test_own_iban")
+            + _labels(C, "test_application_mail", "test_application_deadlines", "test_own_iban",
+                      "test_staff_notifications")
         ),
     ),
     "migrations": Area(

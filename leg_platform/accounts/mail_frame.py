@@ -152,7 +152,7 @@ def _header(portal, source, colours):
     )
 
 
-def _footer(portal, colours):
+def _footer(portal, colours, reason=None):
     labels = (
         (gettext("Website"), https_address(portal.website_url)),
         (gettext("Privacy notice"), https_address(portal.privacy_url)),
@@ -166,9 +166,10 @@ def _footer(portal, colours):
     )
     name = escape(portal.name, quote=True)
     automatic = escape(gettext("This is an automatic message. Replies are not read."))
-    reason = escape(gettext(
+    # ``reason`` replaces the sentence why the person gets the mail (a translated text with ``%(name)s``; D-155).
+    reason = escape((reason or gettext(
         "You are receiving this email because it concerns your account or an address you entered at %(name)s."
-    ) % {"name": portal.name}, quote=True)
+    )) % {"name": portal.name}, quote=True)
     link_row = f'<p style="margin:0 0 10px 0">{links}</p>' if links else ""
     return (
         f'<tr><td class="bg-warm fg-muted" bgcolor="{colours["warm"]}" style="background-color:{colours["warm"]};'
@@ -192,18 +193,19 @@ def _dark_style():
     )
 
 
-def build_html(subject, body, portal=None, logo=True):
+def build_html(subject, body, portal=None, logo=True, reason=None):
     """Return the HTML document of a system email: the logo header, ``body`` (composed plain text) and the footer.
 
     ``logo=False``, or a locked portal (fail closed: a lock state that cannot be read counts as locked), puts the name
-    as text into the header: the address of the logo would be answered with 503 (D-148).
+    as text into the header: the address of the logo would be answered with 503 (D-148). ``reason`` (optional, lazy
+    translated text with ``%(name)s``) replaces the footer sentence why the mail is sent.
     """
     portal = portal or portal_values()
     colours = _colours(portal)
     source = logo_source(portal) if logo and not lock.instance_is_locked() else ""
     with translation.override(settings.LANGUAGE_CODE):
         header = _header(portal, source, colours)
-        footer = _footer(portal, colours)
+        footer = _footer(portal, colours, str(reason) if reason is not None else None)
     rows = "".join(
         f'<tr><td class="fg" style="padding:0 28px 16px 28px;font-family:{FONT};font-size:16px;line-height:24px;'
         f'color:{LIGHT["fg"]}">{linkify(part, colours["link"])}</td></tr>'

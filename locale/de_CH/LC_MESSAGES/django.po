@@ -11266,3 +11266,94 @@ msgstr "Das Update ist fehlgeschlagen (%(step)s). Nichts wurde geändert; die al
 
 msgid "The new version did not work (%(step)s). The old version was restored and runs."
 msgstr "Die neue Version hat nicht funktioniert (%(step)s). Die alte Version wurde wiederhergestellt und läuft."
+
+# Staff notification mail for new processes (D-155)
+msgid "email for new processes"
+msgstr "E-Mail für neue Vorgänge"
+
+msgid "Email for new processes changed"
+msgstr "E-Mail für neue Vorgänge geändert"
+
+msgid "Email for new processes"
+msgstr "E-Mail für neue Vorgänge"
+
+msgid "Enter an address other than the sender of the portal. Nobody reads the sender mailbox."
+msgstr "Geben Sie eine andere Adresse als den Absender des Portals ein. Das Postfach des Absenders liest niemand."
+
+msgid "Notifications"
+msgstr "Benachrichtigungen"
+
+msgid "This address receives an email for every new process: a submitted application, a deregistration, and an account deleted during a registration at the %(operator)s. The email names no person and no address, only the customer number, and links to the process. Leave the field empty for no emails."
+msgstr "Diese Adresse erhält eine E-Mail für jeden neuen Vorgang: eine eingereichte Anmeldung, eine Abmeldung und ein Konto, das während einer Anmeldung bei %(operator)s gelöscht wurde. Die E-Mail nennt keine Person und keine Adresse, nur die Kundennummer, und verlinkt auf den Vorgang. Lassen Sie das Feld leer, wenn Sie keine E-Mails wünschen."
+
+msgid "Save the address"
+msgstr "Adresse speichern"
+
+msgid "You receive this email because this address is entered as the email for new processes in the settings of the management area."
+msgstr "Sie erhalten diese E-Mail, weil diese Adresse in den Einstellungen der Verwaltung als E-Mail für neue Vorgänge eingetragen ist."
+
+msgid "New application: %(account)s"
+msgstr "Neue Anmeldung: %(account)s"
+
+msgid "New application"
+msgstr "Neue Anmeldung"
+
+msgid "%(account)s submitted an application."
+msgstr "%(account)s hat eine Anmeldung eingereicht."
+
+msgid "An account submitted an application."
+msgstr "Ein Konto hat eine Anmeldung eingereicht."
+
+msgid "Buildings: %(count)d"
+msgstr "Gebäude: %(count)d"
+
+msgid "Metering points: %(count)d"
+msgstr "Messpunkte: %(count)d"
+
+msgid "Submitted on: %(date)s"
+msgstr "Eingereicht am: %(date)s"
+
+msgid "Open the application in the staff area (after you log in):"
+msgstr "Anmeldung im Mitarbeitenden-Bereich öffnen (nach dem Einloggen):"
+
+msgid "New deregistration: %(account)s"
+msgstr "Neue Abmeldung: %(account)s"
+
+msgid "New deregistration"
+msgstr "Neue Abmeldung"
+
+msgid "%(account)s requested a deregistration."
+msgstr "%(account)s hat eine Abmeldung beantragt."
+
+msgid "An account requested a deregistration."
+msgstr "Ein Konto hat eine Abmeldung beantragt."
+
+msgid "Desired date: %(date)s"
+msgstr "Gewünschtes Datum: %(date)s"
+
+msgid "Open the deregistration in the staff area (after you log in):"
+msgstr "Abmeldung im Mitarbeitenden-Bereich öffnen (nach dem Einloggen):"
+
+msgid "Withdraw a registration: %(account)s"
+msgstr "Anmeldung zurückziehen: %(account)s"
+
+msgid "Withdraw a registration"
+msgstr "Anmeldung zurückziehen"
+
+msgid "%(account)s was deleted while its registration at the %(operator)s was in progress."
+msgstr "%(account)s wurde gelöscht, während seine Anmeldung bei %(operator)s lief."
+
+msgid "An account was deleted while its registration at the %(operator)s was in progress."
+msgstr "Ein Konto wurde gelöscht, während seine Anmeldung bei %(operator)s lief."
+
+msgid "Withdraw the registration at the %(operator)s."
+msgstr "Ziehen Sie die Anmeldung bei %(operator)s zurück."
+
+msgid "Deleted on: %(date)s"
+msgstr "Gelöscht am: %(date)s"
+
+msgid "Open the notices in the staff area (after you log in):"
+msgstr "Hinweise im Mitarbeitenden-Bereich öffnen (nach dem Einloggen):"
+
+msgid "You are receiving this email because this address is entered as the email for new processes at %(name)s."
+msgstr "Sie erhalten diese E-Mail, weil diese Adresse bei %(name)s als E-Mail für neue Vorgänge eingetragen ist."
