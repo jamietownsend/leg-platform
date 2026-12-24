@@ -1452,8 +1452,9 @@ msgstr ""
 "Votre mot de passe a été modifié. Vous pouvez maintenant vous connecter."
 
 #: leg_platform/accounts/forms.py
-msgid "The email address or the password is incorrect."
-msgstr "L’adresse e-mail ou le mot de passe est incorrect."
+#, python-format
+msgid "The email address or the password is incorrect. If you use a passkey, choose “%(button)s”."
+msgstr "L’adresse e-mail ou le mot de passe est incorrect. Si vous utilisez une clé d’accès, choisissez « %(button)s »."
 
 msgid "Email address"
 msgstr "Adresse e-mail"
@@ -2021,8 +2022,9 @@ msgstr "Saisissez un mot de passe."
 msgid "Enter the password again."
 msgstr "Saisissez à nouveau le mot de passe."
 
-msgid "Enter your password."
-msgstr "Saisissez votre mot de passe."
+#, python-format
+msgid "Enter your password. If you use a passkey, choose “%(button)s”."
+msgstr "Saisissez votre mot de passe. Si vous utilisez une clé d’accès, choisissez « %(button)s »."
 
 msgid "Enter your current password."
 msgstr "Saisissez votre mot de passe actuel."
@@ -8069,6 +8071,9 @@ msgstr "Confirmer avec votre clé d’accès"
 
 msgid "The passkey could not be verified. Please try again."
 msgstr "La clé d’accès n’a pas pu être vérifiée. Veuillez réessayer."
+
+msgid "Signing you in with your passkey …"
+msgstr "Connexion avec votre clé d’accès en cours …"
 
 msgid "Confirm this change with your passkey when you continue."
 msgstr "Confirmez cette modification avec votre clé d’accès en continuant."

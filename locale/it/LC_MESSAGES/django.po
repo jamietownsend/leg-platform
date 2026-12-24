@@ -1419,8 +1419,9 @@ msgid "Your password was changed. You can now log in."
 msgstr "La Sua password è stata modificata. Ora può accedere."
 
 #: leg_platform/accounts/forms.py
-msgid "The email address or the password is incorrect."
-msgstr "L'indirizzo e-mail o la password non sono corretti."
+#, python-format
+msgid "The email address or the password is incorrect. If you use a passkey, choose “%(button)s”."
+msgstr "L'indirizzo e-mail o la password non sono corretti. Se utilizza una passkey, scelga «%(button)s»."
 
 msgid "Email address"
 msgstr "Indirizzo e-mail"
@@ -1983,8 +1984,9 @@ msgstr "Inserisca una password."
 msgid "Enter the password again."
 msgstr "Inserisca di nuovo la password."
 
-msgid "Enter your password."
-msgstr "Inserisca la Sua password."
+#, python-format
+msgid "Enter your password. If you use a passkey, choose “%(button)s”."
+msgstr "Inserisca la Sua password. Se utilizza una passkey, scelga «%(button)s»."
 
 msgid "Enter your current password."
 msgstr "Inserisca la Sua password attuale."
@@ -7926,6 +7928,9 @@ msgstr "Confermare con la Sua passkey"
 
 msgid "The passkey could not be verified. Please try again."
 msgstr "Non è stato possibile verificare la passkey. Riprovi."
+
+msgid "Signing you in with your passkey …"
+msgstr "Accesso con la passkey in corso …"
 
 msgid "Confirm this change with your passkey when you continue."
 msgstr "Confermi questa modifica con la Sua passkey quando continua."

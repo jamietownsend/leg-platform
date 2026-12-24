@@ -5,7 +5,7 @@
 {% block entry_card_class %} login-card{% endblock %}
 {% block form %}
   {% for error in form.non_field_errors %}
-    <div class="alert alert-danger" role="alert">{{ error }}</div>
+    <div class="alert alert-danger" role="alert"{% if forloop.first %} id="{{ form.ERROR_ID }}"{% endif %}>{{ error }}</div>
   {% endfor %}
   <h1>{% translate "Log in" %}</h1>
   <form id="login-password" class="login-password" method="post" novalidate>
@@ -31,7 +31,7 @@
   </form>
   <div class="login-actions">
     <button type="submit" form="login-password" class="btn btn-primary">{% translate "Log in" %}</button>
-    <form method="post" action="{% url 'accounts:passkey_login' %}" data-passkey-login data-remember-me="{{ form.remember_me.id_for_label }}" data-options="{% url 'accounts:passkey_options' %}" data-error="{% translate 'The passkey could not be verified. Please try again.' %}" data-unsupported="{% translate 'This browser does not support passkeys. Please log in with your password.' %}">
+    <form method="post" action="{% url 'accounts:passkey_login' %}" data-passkey-login data-remember-me="{{ form.remember_me.id_for_label }}" data-options="{% url 'accounts:passkey_options' %}" data-error="{% translate 'The passkey could not be verified. Please try again.' %}" data-pending="{% translate 'Signing you in with your passkey …' %}" data-unsupported="{% translate 'This browser does not support passkeys. Please log in with your password.' %}">
       {% csrf_token %}
       <button type="submit" class="btn btn-secondary-action" data-passkey-submit>{% translate "Sign in with a passkey" %}</button>
       <p role="status" data-passkey-status></p>

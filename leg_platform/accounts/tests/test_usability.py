@@ -953,7 +953,8 @@ class AlertAndMessageMarkupTests(TestCase):
     def test_a_form_error_alert_keeps_role_alert(self):
         response = self.client.post(LOGIN_URL, {"username": "a@example.org", "password": "x"}, REMOTE_ADDR="10.6.2.1")
 
-        self.assertContains(response, '<div class="alert alert-danger" role="alert">')
+        # The login alert also carries the id the password field points to (D-156).
+        self.assertContains(response, '<div class="alert alert-danger" role="alert" id="login-error">')
 
 
 @tag("mariadb")

@@ -118,6 +118,7 @@ AREAS: dict[str, Area] = {
             "leg_platform/accounts/method_changes.py", "leg_platform/accounts/method_views.py",
             "leg_platform/accounts/tests/test_method_changes.py",
             "leg_platform/accounts/tests/test_passkey_script.py",
+            "leg_platform/accounts/tests/test_login_passkey_hint.py",
             "leg_platform/accounts/tests/test_passkey_wizard.py",
             "leg_platform/accounts/tests/test_proof_entry_points.py",
             "leg_platform/accounts/templates/accounts/method*.html",
@@ -132,7 +133,7 @@ AREAS: dict[str, Area] = {
         ),
         tests=_labels(
             A, "test_passkeys", "test_passkey_script", "test_passkey_wizard", "test_proof_entry_points",
-            "test_method_changes", "test_login_methods",
+            "test_method_changes", "test_login_methods", "test_login_passkey_hint",
         ),
         checks=("makemigrations", "system-check"),
     ),
@@ -172,7 +173,7 @@ AREAS: dict[str, Area] = {
         "of the letter that Swiss German does not use.",
         paths=("locale/",),
         tests=(
-            _labels(A, "test_translations", "test_usability", "test_acceptance_final",
+            _labels(A, "test_translations", "test_login_passkey_hint", "test_usability", "test_acceptance_final",
                     "test_acceptance_owner_decisions", "test_admin_acceptance", "test_admin_frame",
                     "test_portal_branding", "test_portal_favicon")
             + _labels(T, "test_error_pages", "test_presentation", "test_language")
@@ -322,7 +323,7 @@ AREAS: dict[str, Area] = {
         tests=(
             _labels(A, "test_portal_views", "test_login_protection", "test_session_timeout",
                     "test_stay_signed_in", "test_password_reset", "test_security_log",
-                    "test_browser_origin", "test_failed_logins")
+                    "test_browser_origin", "test_failed_logins", "test_login_passkey_hint")
             + _FLOW_REVIEWS
         ),
     ),
