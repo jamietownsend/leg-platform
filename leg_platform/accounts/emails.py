@@ -169,16 +169,18 @@ def send_log_notification(address, notices):
     _deliver(address, subject, "\n".join(lines))
 
 
-def send_staff_notice(address, subject, body):
+def send_staff_notice(address, subject, body, footer=""):
     """A mail to the staff address about a new process (D-155). Subject and body are made by
     ``community.staff_notifications.compose`` in the instance language: the kind, the customer number, small counts, a
     date and the link to the staff page; never a name, an address, an email address, an IBAN, a metering point number or
     a note. Fixed texts (not editable, D-039 is for the mails to customers). The HTML footer says why the staff address
-    gets it, not "your account"."""
+    gets it, not "your account"; ``footer`` (the same reason as plain text) goes below the plain text only, so the HTML
+    says it once."""
     reason = gettext_lazy(
         "You are receiving this email because this address is entered as the email for new processes at %(name)s."
     )
-    _deliver(address, subject, body, html=mail_frame.build_html(subject, body, reason=reason))
+    html = mail_frame.build_html(subject, body, reason=reason)
+    _deliver(address, subject, f"{body}\n\n{footer}" if footer else body, html=html)
 
 
 def _finding_block(notice):

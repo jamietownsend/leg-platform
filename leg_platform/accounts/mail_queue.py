@@ -151,7 +151,7 @@ def _staff_notice(kind):
         if composed is None:
             return None
         subject, body = composed
-        return lambda: emails.send_staff_notice(current, subject, body)
+        return lambda: emails.send_staff_notice(current, subject, body, staff_notifications.footer())
 
     return handler
 

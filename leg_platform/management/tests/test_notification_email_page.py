@@ -2,10 +2,13 @@
 (D-086); one plain address or nothing; no display name, no list, no line break (no header injection), never the sender of
 the portal; the change is in the history without the address; customers and visitors cannot save it."""
 
+from unittest.mock import patch
+
 from django.core.exceptions import ValidationError
 from django.test import Client, TestCase, tag
 from django.urls import reverse
 
+from leg_platform.accounts.models import SecurityEvent
 from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user, instance_mail_addresses
 from leg_platform.community import history, settings_service
 from leg_platform.community.application_common import ApplicationError
@@ -69,6 +72,10 @@ class NotificationEmailPageTests(TestCase):
         self.assertEqual(entry.actor_id, self.staff.pk)
         self.assertNotIn("example.org", str(entry.detail))
         self.assertEqual(entry.subject_type, history.SETTINGS)
+        # Also a security event (the change redirects the mails about every new process), with the actor only.
+        event = SecurityEvent.objects.get(event=SecurityEvent.Event.STAFF_NOTIFICATION_EMAIL_CHANGED)
+        self.assertEqual((event.actor_id, event.account_id), (self.staff.pk, None))
+        self.assertIn(event.event, SecurityEvent.LONG_RETENTION)
 
     def test_the_same_address_writes_no_history_and_an_empty_one_switches_the_mails_off(self):
         self.client.post(URL, {"notification_email": ADDRESS})
@@ -79,6 +86,9 @@ class NotificationEmailPageTests(TestCase):
 
         self.assertEqual(stored(), "")
         self.assertEqual(entries(), [{"set": True}, {"set": False}])
+        self.assertEqual(
+            SecurityEvent.objects.filter(event=SecurityEvent.Event.STAFF_NOTIFICATION_EMAIL_CHANGED).count(), 2
+        )
 
     def test_only_one_plain_address_is_accepted(self):
         for bad in (
@@ -127,4 +137,20 @@ class NotificationEmailPageTests(TestCase):
             settings_service.set_notification_email(ADDRESS, self.plain)
         with self.assertRaises(ValidationError):
             settings_service.set_notification_email("processes@example.org\nBcc: other@example.org", self.staff)
+        self.assertEqual(stored(), "")
+
+    def test_a_refusal_of_the_service_after_the_form_check_is_shown_on_the_form(self):
+        # The sender may be set to the same address between the form check and the save: no error page, a message.
+        refusal = ValidationError(settings_service.SAME_AS_SENDER, code="same_as_sender")
+        with patch.object(settings_service, "clean_notification_email", side_effect=refusal):
+            response = self.client.post(URL, {"notification_email": ADDRESS})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "mgmt-field-error")
+        self.assertEqual(stored(), "")
+        self.assertEqual(entries(), [])
+
+    def test_an_account_that_lost_its_staff_access_meanwhile_is_refused(self):
+        with patch.object(settings_service, "staff_actor", side_effect=ApplicationError("not_allowed")):
+            response = self.client.post(URL, {"notification_email": ADDRESS})
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(stored(), "")
